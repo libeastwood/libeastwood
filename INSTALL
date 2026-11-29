@@ -31,6 +31,14 @@ at configure time to override the destination. For an isolated prefix, add
 that installed Python directory to PYTHONPATH to import pyeastwood directly;
 the installed eastwood launcher locates it automatically.
 
+A CMake project can consume the installed library by adding the installation
+prefix to CMAKE_PREFIX_PATH and the installed share/cmake/Modules directory
+to CMAKE_MODULE_PATH (under the configured data directory if overridden).
+Then use find_package(LibEastwood REQUIRED MODULE) and link to
+LibEastwood::LibEastwood. Older consumers can still use
+LIBEASTWOOD_INCLUDE_DIRS and LIBEASTWOOD_LIBRARIES. The find module uses
+pkg-config as a hint when available, but does not require it.
+
 Binary binding inputs and outputs use bytes (or bytes-like inputs). Text
 such as archive entry names, script mode, and decoded game strings uses str.
 To run the older integration suite, supply your own game archives under
