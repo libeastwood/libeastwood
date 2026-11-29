@@ -1,5 +1,7 @@
 #include <cmath>
 #include <limits>
+#include <memory>
+#include <vector>
 #include <samplerate.h>
 
 #include "eastwood/StdDef.h"
@@ -7,15 +9,6 @@
 
 #include "eastwood/OStream.h"
 #include "eastwood/Exception.h"
-
-#ifdef _MSC_VER
-inline long lround(double d) {
-  return (long)(d>0 ? d+0.5 : ceil(d-0.5));
-}
-#endif
-
-
-#define NUM_SAMPLES_OF_SILENCE 250
 
 namespace eastwood {
 
@@ -36,147 +29,158 @@ struct waveHeader {
 };
 
 Sound::Sound(uint32_t size, uint8_t *buffer, uint8_t channels, uint32_t frequency, AudioFormat format) :
-    _size(size), _buffer(new Bytes(buffer)), _channels(channels), _frequency(frequency), _format(format)
+    _size(size), _buffer(std::make_shared<Bytes>(buffer)), _channels(channels), _frequency(frequency), _format(format)
 {
+    if (_size && !buffer)
+        throw Exception(LOG_ERROR, "Sound", "missing PCM buffer");
 }
 
 Sound::Sound(const Sound &sound) :
-    _size(sound._size), _buffer(new Bytes(new uint8_t[sound._size])),
+    _size(sound._size), _buffer(),
     _channels(sound._channels), _frequency(sound._frequency), _format(sound._format)
 {
-    if(*this)
-    	memcpy(*this, sound, size());
+    auto copy = std::make_unique<uint8_t[]>(_size);
+    if (_size)
+        std::memcpy(copy.get(), static_cast<uint8_t *>(sound), _size);
+    _buffer = std::make_shared<Bytes>(copy.get());
+    copy.release();
 }
 
-Sound::~Sound()
+Sound::~Sound() = default;
+
+namespace {
+
+unsigned sampleBytes(AudioFormat format)
 {
-}
-
-#define __HALF_MAX_SIGNED(type) (static_cast<type>(1) << (sizeof(type)*8-2))
-#define __MAX_SIGNED(type) (__HALF_MAX_SIGNED(type) - 1 + __HALF_MAX_SIGNED(type))
-#define __MIN_SIGNED(type) (-1 - __MAX_SIGNED(type))
-
-#define __MIN(type) (static_cast<type>(-1) < 1?__MIN_SIGNED(type):static_cast<type>(0))
-#define __MAX(type) (static_cast<type>(~__MIN(type)))
-
-template <typename T>
-static inline T float2integer(float x) {
-    int32_t val = lround(x * static_cast<float>(__MAX_SIGNED(T)) + static_cast<float>(static_cast<T>(__MAX_SIGNED(T)+1)-__MIN(T)));
-    if(val < __MIN(T))
-	val = __MIN(T);
-    else if(val > __MAX(T))
-	val = __MAX(T);
-
-    return static_cast<T>(val);
-}
-
-template <typename T>
-void Sound::getSound(Sound &sound, uint32_t samples, float *dataFloat, int32_t silenceLength) {
-    T* data;
-    uint32_t sampleSize = sizeof(T) * sound._channels;
-    sound._size = samples * sampleSize;
-    sound._buffer.reset(new Bytes(reinterpret_cast<uint8_t*>(data = new T[(sound._size *sizeof(T))+1])));
-
-    for(uint32_t i=0; i < samples*sound._channels; i+=sound._channels) {
-	data[i] = float2integer<T>(dataFloat[(i/sound._channels)+silenceLength]);
-	if(sound._format == FMT_U16LE || sound._format == FMT_S16LE)
-	    data[i] = htole16(data[i]);
-	else if(sound._format == FMT_U16BE || sound._format == FMT_S16BE)
-	    data[i] = htobe16(data[i]);
-	if(sizeof(T) == sizeof(uint8_t))
-	    memset(reinterpret_cast<void*>(&data[i+1]), data[i], sound._channels);
-	else
-	    wmemset(reinterpret_cast<wchar_t*>(&data[i+1]), static_cast<wchar_t>(data[i]), sound._channels);
-    }
-}
-
-Sound Sound::getResampled(uint8_t channels, uint32_t frequency, AudioFormat format, Interpolator interpolator) {
-    uint32_t size;
-    uint32_t targetSamples,
-	     targetSamplesFloat;
-    float conversionRatio,
-	  distance,
-	  *dataFloat,
-	  *targetDataFloat;
-    int32_t silenceLength;
-    Sound sound = Sound(0, nullptr, channels, frequency, format);
-    SRC_DATA src_data;
-    uint8_t *buffer = *_buffer.get();
-
-    size = (_size+2*NUM_SAMPLES_OF_SILENCE)-1;
-    // Convert to floats
-    dataFloat = new float[size*sizeof(float)];
-
-    memset(dataFloat, 0, (NUM_SAMPLES_OF_SILENCE*sizeof(float)*sizeof(float)));
-    memset(&dataFloat[size-NUM_SAMPLES_OF_SILENCE], 0, (NUM_SAMPLES_OF_SILENCE*sizeof(float)*sizeof(float)));
-    for(uint32_t i=NUM_SAMPLES_OF_SILENCE; i < size-NUM_SAMPLES_OF_SILENCE; i++)
-	dataFloat[i] = (static_cast<float>(buffer[i-NUM_SAMPLES_OF_SILENCE])/128.0) - 1.0;
-
-
-    // Convert to audio device frequency
-    conversionRatio = static_cast<float>(frequency) / static_cast<float>(_frequency);
-    targetSamplesFloat = static_cast<uint32_t>(static_cast<float>(size) * conversionRatio) + 1;
-    targetDataFloat = new float[targetSamplesFloat*sizeof(float)];
-
-    src_data.data_in = dataFloat;
-    src_data.input_frames = size;
-    src_data.src_ratio = conversionRatio;
-    src_data.data_out = targetDataFloat;
-    src_data.output_frames = targetSamplesFloat;
-
-    if(src_simple(&src_data, interpolator, channels) != 0)
-	goto end;
-
-    targetSamples = src_data.output_frames_gen;
-
-
-    // Equalize if neccessary
-    distance = 0.0;
-    for(uint32_t i=0; i < targetSamples; i++)
-	if(fabs(targetDataFloat[i]) > distance)
-	    distance = fabs(targetDataFloat[i]);
-
-    //Equalize
-    if(distance > 1.0)
-	for(uint32_t i=0; i < targetSamples; i++)
-	    targetDataFloat[i] = targetDataFloat[i] / distance;
-
-    // Convert floats back to integers but leave out 3/4 of silence
-    silenceLength = static_cast<int32_t>((NUM_SAMPLES_OF_SILENCE * conversionRatio)*(3.0/4.0));
-    targetSamples -= 2*silenceLength;
-
-    switch(format) {
-    case FMT_U8:
-	getSound<uint8_t>(sound, targetSamples, targetDataFloat, silenceLength);
-	break;
-
-    case FMT_S8:
-	getSound<int8_t>(sound, targetSamples, targetDataFloat, silenceLength);
-	break;
-
-    case FMT_U16LE:
-	getSound<uint16_t>(sound, targetSamples, targetDataFloat, silenceLength);
-	break;
-
-    case FMT_S16LE:
-	getSound<int16_t>(sound, targetSamples, targetDataFloat, silenceLength);
-	break;
-
-    case FMT_U16BE:
-	getSound<uint16_t>(sound, targetSamples, targetDataFloat, silenceLength);
-	break;
-
-    case FMT_S16BE:
-	getSound<int16_t>(sound, targetSamples, targetDataFloat, silenceLength);
-	break;
+    switch (format) {
+    case FMT_U8: case FMT_S8:
+        return 1;
+    case FMT_U16LE: case FMT_S16LE: case FMT_U16BE: case FMT_S16BE:
+        return 2;
     default:
-	throw Exception(LOG_ERROR, __FUNCTION__, "Invalid format");
+        throw Exception(LOG_ERROR, "Sound", "unsupported PCM sample format");
+    }
+}
+
+bool isBigEndian(AudioFormat format)
+{
+    return format == FMT_U16BE || format == FMT_S16BE;
+}
+
+bool isSignedPcm(AudioFormat format)
+{
+    return format == FMT_S8 || format == FMT_S16LE || format == FMT_S16BE;
+}
+
+float readSample(const uint8_t *sample, AudioFormat format, unsigned bytes)
+{
+    const int midpoint = bytes == 1 ? 128 : 32768;
+    int value = sample[0];
+    if (bytes == 2)
+        value = isBigEndian(format) ? (value << 8) | sample[1] : value | (sample[1] << 8);
+    if (isSignedPcm(format)) {
+        if (value >= midpoint)
+            value -= 2 * midpoint;
+    } else {
+        value -= midpoint;
+    }
+    return static_cast<float>(value) / midpoint;
+}
+
+void writeSample(uint8_t *sample, float value, AudioFormat format, unsigned bytes)
+{
+    const int midpoint = bytes == 1 ? 128 : 32768;
+    const float clamped = std::max(-1.0f, std::min(1.0f, value));
+    int integer = std::min(midpoint - 1, static_cast<int>(std::lround(clamped * midpoint)));
+    if (!isSignedPcm(format))
+        integer += midpoint;
+    const auto word = static_cast<uint16_t>(integer);
+    if (bytes == 1) {
+        sample[0] = static_cast<uint8_t>(word);
+    } else {
+        const unsigned high = isBigEndian(format) ? 0 : 1;
+        sample[high] = static_cast<uint8_t>(word >> 8);
+        sample[1 - high] = static_cast<uint8_t>(word);
+    }
+}
+
+}
+
+Sound Sound::getResampled(uint8_t channels, uint32_t frequency, AudioFormat format, Interpolator interpolator)
+{
+    const auto inputBytes = sampleBytes(_format);
+    const auto outputBytes = sampleBytes(format);
+    if (!_channels || !channels || !_frequency || !frequency || _size % (_channels * inputBytes))
+        throw Exception(LOG_ERROR, __FUNCTION__, "invalid PCM metadata or incomplete audio frame");
+    if (_channels != channels && _channels != 1 && channels != 1)
+        throw Exception(LOG_ERROR, __FUNCTION__, "channel conversion requires a mono source or destination");
+    const double ratio = static_cast<double>(frequency) / _frequency;
+    if (!src_is_valid_ratio(ratio) || !src_get_name(interpolator))
+        throw Exception(LOG_ERROR, __FUNCTION__, "invalid resampling ratio or interpolator");
+    if (!_size)
+        return Sound(0, nullptr, channels, frequency, format);
+    if (_channels == channels && _frequency == frequency && _format == format)
+        return Sound(*this);
+
+    const auto *input = _buffer ? static_cast<uint8_t *>(*_buffer) : nullptr;
+    if (!input)
+        throw Exception(LOG_ERROR, __FUNCTION__, "missing PCM buffer");
+    const std::size_t inputFrames = _size / (_channels * inputBytes);
+    const std::size_t frameBytes = channels * outputBytes;
+    const std::size_t maxFrames = std::min({
+        static_cast<std::size_t>((std::numeric_limits<uint32_t>::max)()) / frameBytes,
+        static_cast<std::size_t>((std::numeric_limits<long>::max)()),
+        std::vector<float>().max_size() / channels
+    });
+    const double estimatedFrames = std::ceil(inputFrames * ratio);
+    if (estimatedFrames > maxFrames ||
+        inputFrames > static_cast<std::size_t>((std::numeric_limits<long>::max)()) ||
+        inputFrames > std::vector<float>().max_size() / channels)
+        throw Exception(LOG_ERROR, __FUNCTION__, "audio is too large to resample");
+
+    std::vector<float> inputFloats(inputFrames * channels);
+    for (std::size_t frame = 0; frame < inputFrames; ++frame) {
+        const auto *source = input + frame * _channels * inputBytes;
+        auto *dest = inputFloats.data() + frame * channels;
+        if (channels == _channels) {
+            for (unsigned c = 0; c < channels; ++c)
+                dest[c] = readSample(source + c * inputBytes, _format, inputBytes);
+        } else if (_channels == 1) {
+            std::fill_n(dest, channels, readSample(source, _format, inputBytes));
+        } else {
+            float sum = 0;
+            for (unsigned c = 0; c < _channels; ++c)
+                sum += readSample(source + c * inputBytes, _format, inputBytes);
+            dest[0] = sum / _channels;
+        }
     }
 
-    end:
-    delete [] dataFloat;
-    delete [] targetDataFloat;
+    auto outputFrames = inputFrames;
+    std::vector<float> converted;
+    const auto *result = inputFloats.data();
+    if (ratio != 1.0) {
+        const auto capacity = static_cast<std::size_t>(estimatedFrames);
+        converted.resize(capacity * channels);
+        SRC_DATA io{};
+        io.data_in = inputFloats.data();
+        io.data_out = converted.data();
+        io.input_frames = static_cast<long>(inputFrames);
+        io.output_frames = static_cast<long>(capacity);
+        io.src_ratio = ratio;
+        io.end_of_input = 1;
+        const int error = src_simple(&io, interpolator, channels);
+        if (error)
+            throw Exception(LOG_ERROR, __FUNCTION__, std::string(src_strerror(error)));
+        outputFrames = static_cast<std::size_t>(io.output_frames_gen);
+        result = converted.data();
+    }
 
+    const auto size = outputFrames * frameBytes;
+    auto buffer = std::make_unique<uint8_t[]>(size);
+    for (std::size_t i = 0; i < outputFrames * channels; ++i)
+        writeSample(buffer.get() + i * outputBytes, result[i], format, outputBytes);
+    Sound sound(static_cast<uint32_t>(size), buffer.get(), channels, frequency, format);
+    buffer.release();
     return sound;
 }
 
