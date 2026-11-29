@@ -1,6 +1,4 @@
-// TODO: This is *very* crude for now, need to figure out some neat way for
-// 	 python to deal with C++ streams ...
-#include <istream>
+#include <memory>
 #include <sstream>
 #include <stdexcept>
 #include "pyeastwood.h"
@@ -19,57 +17,58 @@
 using namespace eastwood;
 
 PyDoc_STRVAR(IcnFile_init__doc__,
-"IcnFile(data, map, palette) -> IcnFile object\n\
+"IcnFile(data [, palette [, map]]) -> IcnFile object\n\
 \n\
-Creates a IcnFile from data using map & palette specified.\n\
+Creates an IcnFile from data with an optional palette and tile map.\n\
 ");
 
 static int
 IcnFile_init(Py_IcnFile *self, PyObject *args)
 {
-    Py_buffer pdata;
+    struct Buffer {
+        Py_buffer view{};
+        ~Buffer() { if (view.obj) PyBuffer_Release(&view); }
+    } data;
     PyObject *palObject = nullptr;
-    if (!PyArg_ParseTuple(args, "y*|OO", &pdata, &palObject, &self->mapFile))
-	return -1;
+    PyObject *mapObject = nullptr;
+    if (!PyArg_ParseTuple(args, "y*|OO", &data.view, &palObject, &mapObject))
+        return -1;
 
-    self->stream = new std::istream(new std::stringbuf(std::string(reinterpret_cast<char*>(pdata.buf), pdata.len)));
-    if(!self->stream->good()) {
-	PyErr_SetFromErrno(PyExc_IOError);
-	goto error;
+    if (palObject && !PyObject_TypeCheck(palObject, &Palette_Type)) {
+        PyErr_SetString(PyExc_TypeError, "Second argument must be a Palette object");
+        return -1;
     }
-
-    if(palObject && !PyObject_TypeCheck(palObject, &Palette_Type)) {
-	PyErr_SetString(PyExc_TypeError, "Second argument must be a Palette object");
-	goto error;
-    }
-
-    if(self->mapFile && !PyObject_TypeCheck(self->mapFile, &MapFile_Type)) {
-	PyErr_SetString(PyExc_TypeError, "Third argument must be a MapFile object");
-	goto error;
+    if (mapObject && !PyObject_TypeCheck(mapObject, &MapFile_Type)) {
+        PyErr_SetString(PyExc_TypeError, "Third argument must be a MapFile object");
+        return -1;
     }
 
     try {
-	if(self->mapFile)
-    	    self->icnFile = new IcnFile(*self->stream, *((Py_Palette*)palObject)->palette, *((Py_MapFile*)self->mapFile)->mapFile);
-	else if(palObject)
-    	    self->icnFile = new IcnFile(*self->stream, *((Py_Palette*)palObject)->palette);
-	else
-    	    self->icnFile = new IcnFile(*self->stream);
-    } catch(Exception e) {
-	PyErr_Format(PyExc_Exception, "%s: %s", e.getLocation().c_str(), e.getMessage().c_str());
-	goto error;
+        // IcnFile consumes the stream and copies the palette and map.
+        std::istringstream stream(std::string(static_cast<const char*>(data.view.buf),
+                                              static_cast<std::size_t>(data.view.len)));
+        std::unique_ptr<IcnFile> replacement;
+        if (mapObject)
+            replacement = std::make_unique<IcnFile>(stream,
+                *reinterpret_cast<Py_Palette*>(palObject)->palette,
+                *reinterpret_cast<Py_MapFile*>(mapObject)->mapFile);
+        else if (palObject)
+            replacement = std::make_unique<IcnFile>(stream,
+                *reinterpret_cast<Py_Palette*>(palObject)->palette);
+        else
+            replacement = std::make_unique<IcnFile>(stream);
+
+        delete self->icnFile;
+        self->icnFile = replacement.release();
+        self->size = self->icnFile->size();
+        return 0;
+    } catch (Exception& error) {
+        PyErr_Format(PyExc_Exception, "%s: %s", error.getLocation().c_str(), error.getMessage().c_str());
+    } catch (const std::bad_alloc&) {
+        PyErr_NoMemory();
+    } catch (const std::exception& error) {
+        PyErr_SetString(PyExc_RuntimeError, error.what());
     }
-
-    self->size = self->icnFile->size();
-
-    if(self->mapFile)
-    	Py_INCREF(self->mapFile);
-
-    PyBuffer_Release(&pdata);
-    return 0;
-    
-error:
-    PyBuffer_Release(&pdata);
     return -1;
 }
 
@@ -79,9 +78,7 @@ IcnFile_alloc(PyTypeObject *type, Py_ssize_t nitems)
     Py_IcnFile *self = (Py_IcnFile *)PyType_GenericAlloc(type, nitems);
     if (!self)
         return nullptr;
-    self->stream = nullptr;
     self->icnFile = nullptr;
-    self->mapFile = nullptr;
 
     return (PyObject *)self;
 }
@@ -89,13 +86,7 @@ IcnFile_alloc(PyTypeObject *type, Py_ssize_t nitems)
 static void
 IcnFile_dealloc(Py_IcnFile *self)
 {
-    if(self->icnFile)
-	delete self->icnFile;
-    if(self->stream) {
-	delete self->stream->rdbuf();
-    	delete self->stream;
-    }
-    Py_XDECREF(self->mapFile);
+    delete self->icnFile;
     Py_TYPE(self)->tp_free(reinterpret_cast<PyObject*>(self));
 }
 
