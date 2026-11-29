@@ -68,6 +68,34 @@ class SmokeTest(unittest.TestCase):
         self.assertEqual(pak.read(), PAYLOAD[2:])
         self.assertEqual(pak.read(), b"")
 
+    def test_pak_shrink_and_delete(self):
+        path = self.directory / "shrink.pak"
+        pak = PakFile(str(path), create=True)
+        pak.open("FIRST.BIN", "w")
+        pak.write(b"old data")
+        pak.open("SECOND.BIN", "w")
+        pak.write(b"keep this")
+        pak.close()
+        del pak
+        original_size = path.stat().st_size
+
+        pak = PakFile(str(path))
+        pak.open("FIRST.BIN", "w")
+        pak.write(b"x")
+        del pak  # This must commit the pending write before it truncates.
+        self.assertEqual(path.stat().st_size, original_size - 7)
+
+        pak = PakFile(str(path))
+        pak.open("FIRST.BIN")
+        self.assertEqual(pak.read(), b"x")
+        pak.open("SECOND.BIN")
+        self.assertEqual(pak.read(), b"keep this")
+        pak.delete("FIRST.BIN")
+        pak.delete("SECOND.BIN")
+        pak.delete("MISSING.BIN")
+        del pak
+        self.assertEqual(path.stat().st_size, 0)
+
     def test_pak_cli(self):
         name = "DATA.BIN"
         source = self.directory / name

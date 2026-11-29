@@ -92,20 +92,21 @@ PakFile_close(Py_PakFile *self)
 static void
 PakFile_dealloc(Py_PakFile *self)
 {
-    if(self->pakFile) {
-    	int32_t sizediff = self->pakFile->sizediff();
-    	if(sizediff < 0)
-            truncateFile(PyBytes_AS_STRING(self->pakFileName), std::abs(sizediff));
+    int32_t sizediff = 0;
+    if (self->pakFile) {
+        // Finish a pending member write while the archive is still open.
+        self->pakFile->close();
+        sizediff = self->pakFile->sizediff();
+        delete self->pakFile;
     }
-
+    if (self->stream) {
+        self->stream->close();
+        if (!self->stream->fail() && sizediff < 0)
+            truncateFile(PyBytes_AS_STRING(self->pakFileName),
+                         static_cast<uint32_t>(-static_cast<int64_t>(sizediff)));
+        delete self->stream;
+    }
     Py_XDECREF(self->pakFileName);
-
-    if(self->pakFile)
-	delete self->pakFile;
-    if(self->stream) {
-	self->stream->close();
-	delete self->stream;
-    }
     Py_TYPE(self)->tp_free(reinterpret_cast<PyObject*>(self));
 }
 
