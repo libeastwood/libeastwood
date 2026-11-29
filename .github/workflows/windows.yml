@@ -46,10 +46,10 @@ jobs:
             -DLIBEASTWOOD_BUILD_SDL=OFF -DLIBEASTWOOD_BUILD_PYTHON=ON
           cmake --build build --parallel 2
 
-      - name: Test PAK extraction and archive resizing
+      - name: Test PAK CLI and binding regressions
         run: |
           set -euo pipefail
           cp /ucrt64/bin/libsamplerate-0.dll build/bin/
           PYTHONPATH="$(cygpath -m "$PWD/build/bin")" python -B \
             python/tests/test_smoke.py python/eastwood.py \
-            SmokeTest.test_pak_cli SmokeTest.test_pak_shrink_and_delete
+            -k test_pak_
