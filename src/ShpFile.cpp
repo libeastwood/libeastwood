@@ -38,26 +38,26 @@ ShpFile::~ShpFile()
 
 void ShpFile::readDuneIndex()
 {
-    const auto fileSize = _stream.sizeg();
+    const auto fileSize = streamSize();
     constexpr int frameHeaderSize = 10;
     if (fileSize < 6)
         throw Exception(LOG_ERROR, __FUNCTION__, "Incomplete SHP index");
 
-    _size = _stream.getU16LE();
+    _size = readU16LE();
     if (!_size)
         throw Exception(LOG_ERROR, __FUNCTION__, "SHP has no frames");
 
     // The original variant stores 16-bit offsets from the start of the file.
     // The later variant stores 32-bit offsets relative to the frame count.
     _stream.ignore(2);
-    const bool wideOffsets = _stream.getU16LE() == 0;
+    const bool wideOffsets = readU16LE() == 0;
     const uint32_t headerSize = 2u + (_size + 1u) * (wideOffsets ? 4u : 2u);
     if (fileSize < headerSize)
         throw Exception(LOG_ERROR, __FUNCTION__, "Incomplete SHP index");
 
     _stream.seekg(2, std::ios::beg);
     const auto readOffset = [&]() -> uint64_t {
-        return wideOffsets ? 2ull + _stream.getU32LE() : _stream.getU16LE();
+        return wideOffsets ? 2ull + readU32LE() : readU16LE();
     };
 
     if (fileSize > std::numeric_limits<uint32_t>::max())
@@ -93,7 +93,7 @@ void ShpFile::readDuneIndex()
 
 void ShpFile::readCnCIndex()
 {
-    uint32_t fileSize = _stream.sizeg();
+    uint32_t fileSize = streamSize();
     uint16_t offset = 0;
     uint32_t tmpint;
     uint32_t lrgframe = 0;
@@ -102,7 +102,7 @@ void ShpFile::readCnCIndex()
     uint32_t fmt80count = 0;
 
     // First get number of files in shp-file
-    _size = _stream.getU16LE();
+    _size = readU16LE();
     LOG_DEBUG("Size read from file was %d", _size);
     
     if(_size == 0)
@@ -117,8 +117,8 @@ void ShpFile::readCnCIndex()
     //skip 2 unknown int16
     _stream.ignore(4);
     
-    _width = _stream.getU16LE();
-    _height = _stream.getU16LE();
+    _width = readU16LE();
+    _height = readU16LE();
     
     //another unknown int32
     _stream.ignore(4);
@@ -127,10 +127,10 @@ void ShpFile::readCnCIndex()
 
     // now fill Index with start and end-offsets
     for(uint16_t i = 0; i < _size + 2; i++) {
-        tmpint = _stream.getU32LE();
+        tmpint = readU32LE();
         _index.at(i).startOffset = tmpint & 0x00FFFFFF;
         _index.at(i).imgFormat = tmpint >> 24;
-        tmpint = _stream.getU32LE();
+        tmpint = readU32LE();
         _index.at(i).refOffset = tmpint & 0x00FFFFFF;
         _index.at(i).refFormat = tmpint >> 24;
         //LOG_DEBUG("Frame %d Offset %d, format %d", i, _index.at(i).startOffset, _index.at(i).imgFormat);
@@ -244,15 +244,15 @@ Surface ShpFile::decodeDune(uint16_t fileIndex)
 	decodeDestination;
 
     _stream.seekg(_index.at(fileIndex).startOffset, std::ios::beg);
-    auto flags = _stream.getU16LE();
+    auto flags = readU16LE();
 
     GNUC_ATTRIBUTE(unused) auto slices = _stream.get();
-    auto width = _stream.getU16LE();
+    auto width = readU16LE();
     auto height = _stream.get();
 
-    GNUC_ATTRIBUTE(unused) auto fileSize = _stream.getU16LE();
+    GNUC_ATTRIBUTE(unused) auto fileSize = readU16LE();
     /* size and also checksum */
-    auto imageSize = _stream.getU16LE();
+    auto imageSize = readU16LE();
     auto imageOutSize = width*height;
     auto imageOut = new uint8_t[imageOutSize];
 

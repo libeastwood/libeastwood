@@ -14,10 +14,11 @@ namespace eastwood {
 CpsFile::CpsFile(std::istream &stream, Palette palette) :
     Decode(stream, 320, 200, palette), _format(UNCOMPRESSED)
 {
-    if(static_cast<uint16_t>(_stream.getU16LE()+_stream.gcount()) != _stream.sizeg())
+    const auto declaredSize = readU16LE();
+    if(static_cast<uint16_t>(declaredSize + _stream.gcount()) != streamSize())
 	throw(Exception(LOG_ERROR, __FUNCTION__, "Invalid file size"));
 
-    _format = static_cast<compressionFormat>(_stream.getU16LE());
+    _format = static_cast<compressionFormat>(readU16LE());
     switch(_format) {
 	case UNCOMPRESSED:
 	case FORMAT_80:
@@ -28,10 +29,11 @@ CpsFile::CpsFile(std::istream &stream, Palette palette) :
 	    throw(Exception(LOG_ERROR, __FUNCTION__, "Format not supported: %x", _format));
     }
 
-    if(_stream.getU16LE() + _stream.getU16LE() != _width*_height)
+    const auto imageSize = readU16LE();
+    if(imageSize + readU16LE() != _width*_height)
 	throw(Exception(LOG_ERROR, __FUNCTION__, "Invalid image size"));
 
-    if(_stream.getU16LE() == 768){
+    if(readU16LE() == 768){
 	LOG_DEBUG("%s", "CPS has embedded palette");
 	if(palette)
 	    _stream.ignore(768);

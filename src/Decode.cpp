@@ -23,7 +23,7 @@ enum fmtCmd {
 namespace eastwood {
 
 Decode::Decode(std::istream &stream, uint16_t width, uint16_t height, Palette palette) :
-    _stream(reinterpret_cast<IStream&>(stream)),
+    _stream(stream),
     _width(width), _height(height), _palette(palette)
 {
 }
@@ -31,6 +31,39 @@ Decode::Decode(std::istream &stream, uint16_t width, uint16_t height, Palette pa
 Decode::~Decode()
 {
 
+}
+
+namespace {
+
+uint16_t readU16LEFrom(std::istream &input)
+{
+    unsigned char bytes[2]{};
+    input.read(reinterpret_cast<char*>(bytes), sizeof(bytes));
+    return static_cast<uint16_t>(bytes[0] | (static_cast<uint16_t>(bytes[1]) << 8));
+}
+
+}
+
+uint16_t Decode::readU16LE()
+{
+    return readU16LEFrom(_stream);
+}
+
+uint32_t Decode::readU32LE()
+{
+    unsigned char bytes[4]{};
+    _stream.read(reinterpret_cast<char*>(bytes), sizeof(bytes));
+    return bytes[0] | (static_cast<uint32_t>(bytes[1]) << 8)
+        | (static_cast<uint32_t>(bytes[2]) << 16) | (static_cast<uint32_t>(bytes[3]) << 24);
+}
+
+std::streamsize Decode::streamSize()
+{
+    const auto pos = _stream.tellg();
+    _stream.seekg(0, std::ios::end);
+    const auto size = _stream.tellg();
+    _stream.seekg(pos);
+    return static_cast<std::streamsize>(size);
 }
 
 static inline void my_memcpy(uint8_t *dst, const uint8_t *src, uint16_t cnt)
@@ -84,10 +117,15 @@ void Decode::decodeRLE(uint8_t* image_out)
 
 int Decode::decode80(uint8_t *image_out, uint32_t checksum)
 {
-    return decode80(_stream, image_out, checksum);
+    return decode80From(_stream, image_out, checksum);
 }
 
 int Decode::decode80(IStream &input, uint8_t *image_out, uint32_t checksum)
+{
+    return decode80From(input, image_out, checksum);
+}
+
+int Decode::decode80From(std::istream &input, uint8_t *image_out, uint32_t checksum)
 {
     uint8_t *writep = image_out;
 
@@ -130,22 +168,22 @@ int Decode::decode80(IStream &input, uint8_t *image_out, uint32_t checksum)
 		if(count < 0x3e) {
 		    // 11cccccc p p (3)
 		    count += 3;
-		    pos = input.getU16LE();
+		    pos = readU16LEFrom(input);
 		    //printf("Cmd 3(0x%x), count: %d, pos: %d\n", command, count, pos);
 		    my_memcpy(writep, image_out + pos, count);
 		    writep += count;
 		    pos += count;
 		} else if (count == 0x3e) {
 		    // 11111110 c c v(4) 
-		    count = input.getU16LE();
+		    count = readU16LEFrom(input);
 		    uint8_t color = input.get();
 		    //printf("Cmd 4(0x%x), count: %d, color: %d\n", command, count, color);
 		    memset(writep, color, count);
 		    writep += count;
 		} else {
 		    // 11111111 c c p p (5)
-		    count = input.getU16LE();
-		    pos = input.getU16LE();
+		    count = readU16LEFrom(input);
+		    pos = readU16LEFrom(input);
 		    //printf("Cmd 5(0x%x), count: %d, pos: %d\n", command, count, pos);
 		    my_memcpy(writep, image_out + pos, count);
 		    writep += count;
