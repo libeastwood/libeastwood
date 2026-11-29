@@ -34,10 +34,10 @@ Decode(stream, 0, 0), _format(V30_STD)
         throw(Exception(LOG_ERROR, "PcxFile", "PCX of bit depth < 8 not handled"));
     //_Bpp = _bpp / 8;
     
-    x_min = _stream.getU16LE();
-    y_min = _stream.getU16LE();
-    x_max = _stream.getU16LE();
-    y_max = _stream.getU16LE();
+    x_min = readU16LE();
+    y_min = readU16LE();
+    x_max = readU16LE();
+    y_max = readU16LE();
     
     //ignore resolution and 16 color palette
     _stream.seekg(53, std::ios_base::cur);
@@ -46,11 +46,11 @@ Decode(stream, 0, 0), _format(V30_STD)
     if(_stream.get() != 1)
         throw(Exception(LOG_ERROR, "PcxFile", "Bitplanes > 1 not supported"));
     
-    linebytes = _stream.getU16LE();
+    linebytes = readU16LE();
     _height = (y_max - y_min) + 1;
     _width = linebytes;
     
-    _stream.seekg(_stream.sizeg() - 768, std::ios_base::beg);
+    _stream.seekg(streamSize() - 768, std::ios_base::beg);
     PalFile pal(_stream, true);
     _palette = pal.getPalette();
 }

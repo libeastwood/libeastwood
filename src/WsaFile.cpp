@@ -21,55 +21,55 @@ WsaFile::WsaFile(std::istream &stream, Palette palette,
     int offsetadjust = 0;
     bool newformat = false;
 
-    _frameCount = _stream.getU16LE();
+    _frameCount = readU16LE();
     LOG_DEBUG("numframes = %u", _frameCount);
 
-    _width = _stream.getU16LE();
-    _height = _stream.getU16LE();
+    _width = readU16LE();
+    _height = readU16LE();
     
     //These shorts will be 0 if a new format wsa for x and y pos
     if(!_width && !_height){
         //following shorts are actual dimensions
-        _width = _stream.getU16LE();
-        _height = _stream.getU16LE();
+        _width = readU16LE();
+        _height = readU16LE();
         newformat = true;
     }
     
     LOG_DEBUG("WsaFile size %d x %d", _width, _height);
     
     if(newformat){
-        _deltaBufferSize = _stream.getU32LE();
+        _deltaBufferSize = readU32LE();
         
         _frameOffsTable.resize(static_cast<size_t>(_frameCount) + 2);
         for (uint32_t i = 0; i < _frameOffsTable.size(); ++i) {
-            _frameOffsTable[i] = _stream.getU32LE();
+            _frameOffsTable[i] = readU32LE();
             if (_frameOffsTable[i])
                 _frameOffsTable[i] += 768; //offset to account for palette;
         }
         
     } else {
         
-        _deltaBufferSize = _stream.getU16LE();
+        _deltaBufferSize = readU16LE();
         
         // "Regular" WSA files shipped with the Dune 2 demo version does not have
         // 2 bytes padding here...
-        if(_stream.getU16LE())
+        if(readU16LE())
             _stream.seekg(-2, std::ios::cur);
 
-        frameDataOffs = _stream.getU16LE();
+        frameDataOffs = readU16LE();
         // "Continue" WSA files shipped with the Dune 2 demo version does not have
         // 2 bytes padding here...
-        if(_stream.getU16LE())
+        if(readU16LE())
             _stream.seekg(-2, std::ios::cur);
         
         if (frameDataOffs == 0) {
-            frameDataOffs = _stream.getU32LE();
+            frameDataOffs = readU32LE();
             if (_frameCount > 0)
                 --_frameCount;
         }
     _frameOffsTable.resize(static_cast<size_t>(_frameCount) + 2);
     for (auto i = 1; i < _frameOffsTable.size(); ++i) {
-	_frameOffsTable[i] = _stream.getU32LE() + offsetadjust;
+	_frameOffsTable[i] = readU32LE() + offsetadjust;
 	if (_frameOffsTable[i])
 	    _frameOffsTable[i] -= frameDataOffs;
         }
