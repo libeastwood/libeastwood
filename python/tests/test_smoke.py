@@ -2,6 +2,7 @@
 from pathlib import Path
 import io
 import os
+import stat
 import struct
 import subprocess
 import sys
@@ -113,6 +114,34 @@ class SmokeTest(unittest.TestCase):
         self.run_cli("--pak", path, "--extract-all", extracted)
         self.assertEqual((extracted / name).read_bytes(), PAYLOAD)
         self.assertNotEqual(self.run_cli("--pak", path, "--extract-all", extracted, check=False).returncode, 0)
+        self.assertEqual(path.read_bytes(), original)
+
+    def test_pak_read_only_archive(self):
+        path = self.directory / "read-only.pak"
+        target = self.directory / "out.bin"
+        source = self.directory / "DATA.BIN"
+        source.write_bytes(PAYLOAD)
+        self.run_cli("--pak", path, "--add", source)
+        original = path.read_bytes()
+        path.chmod(stat.S_IREAD)
+        self.addCleanup(path.chmod, stat.S_IREAD | stat.S_IWRITE)
+
+        with self.assertRaises(ValueError):
+            PakFile(str(path), create=True, read_only=True)
+        pak = PakFile(str(path), read_only=True)
+        self.assertEqual(pak.listfiles(), ("DATA.BIN",))
+        pak.open("DATA.BIN")
+        with self.assertRaises(PermissionError):
+            pak.open("DATA.BIN", "w")
+        with self.assertRaises(PermissionError):
+            pak.delete("DATA.BIN")
+        self.assertEqual(pak.read(), PAYLOAD)
+        del pak
+
+        self.assertEqual(self.run_cli("--pak", path, "--list").stdout.strip(),
+                         "DATA.BIN")
+        self.run_cli("--pak", path, "--extract", "DATA.BIN", "-o", target)
+        self.assertEqual(target.read_bytes(), PAYLOAD)
         self.assertEqual(path.read_bytes(), original)
 
     def test_pak_io_preserves_source_files(self):

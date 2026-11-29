@@ -14,6 +14,7 @@ struct Py_PakFile {
     eastwood::PakFile *pakFile;
     PyObject *pakFileName;
     std::ios_base::openmode mode;
+    bool readOnly;
 };
 
 #endif // EASTWOOD_PYTHON_PYPAKFILE_H
