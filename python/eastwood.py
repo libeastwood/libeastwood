@@ -102,7 +102,9 @@ class SurfaceOptionParser(SubOptionParser):
 
     def process(self):
         SubOptionParser.process(self)
+        self.load_palette()
 
+    def load_palette(self):
         if self.options.palfile:
             f = openFile(self.options.palfile)
             self.palette = PalFile(f.read()).getPalette()
@@ -259,30 +261,44 @@ class IcnOptionParser(SurfaceOptionParser):
                 dest="size", help="get number of pictures")
 
     def process(self):
-        SurfaceOptionParser.process(self)
+        SubOptionParser.process(self)
 
-        if self.options.mapfile:
-            f = openFile(self.options.mapfile)
-            self.map = MapFile(f.read())
-            f.close()
-        elif self.options.tiles is not None:
-            self.error("Tile map (--map) is required")
-
-        if not (self.options.index != None or self.options.tiles != None or self.options.size):
-            self.error("An index, size & tiles list or -n argument is required")
-
-        f = openFile(self.options.icnfile)
-        if self.options.mapfile:
-            icn = IcnFile(f.read(), self.palette, self.map)
-        elif self.palette:
-            icn = IcnFile(f.read(), self.palette)
-        f.close()
+        if not self.options.icnfile:
+            self.error("an ICN file is required")
 
         if self.options.size:
-            print(icn.size)
-        elif self.options.index != None:
+            f = openFile(self.options.icnfile)
+            try:
+                print(IcnFile(f.read()).size)
+            finally:
+                f.close()
+            return
+
+        if self.options.index is None and self.options.tiles is None:
+            self.error("An index, tile set or -n argument is required")
+        if self.options.tiles is not None and not self.options.mapfile:
+            self.error("Tile map (--map) is required")
+
+        self.load_palette()
+        if self.options.mapfile:
+            f = openFile(self.options.mapfile)
+            try:
+                tilemap = MapFile(f.read())
+            finally:
+                f.close()
+        else:
+            tilemap = None
+
+        f = openFile(self.options.icnfile)
+        try:
+            data = f.read()
+        finally:
+            f.close()
+
+        icn = IcnFile(data, self.palette, tilemap) if tilemap is not None else IcnFile(data, self.palette)
+        if self.options.index is not None:
             self.surface = icn.getSurface(self.options.index)
-        elif self.options.tiles != None:
+        else:
             self.surface = icn.getTiles(self.options.tiles, self.options.framebyframe)
 
 class ShpOptionParser(SurfaceOptionParser):

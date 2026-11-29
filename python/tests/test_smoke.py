@@ -47,6 +47,44 @@ class SmokeTest(unittest.TestCase):
         self.run_cli("--cps", src, "-o", output)
         self.assertEqual(output.read_bytes(), bmp)
 
+    def test_icn_count_and_rendering(self):
+        def chunk(tag, payload):
+            return tag + struct.pack(">I", len(payload)) + payload
+
+        # Two 8-by-8 indexed tiles, both using the first reference palette.
+        content = b"ICON" + b"".join((
+            chunk(b"SINF", bytes((1, 1, 3, 4))),
+            chunk(b"SSET", struct.pack("<HHI", 0, 64, 0) + bytes(64)),
+            chunk(b"RPAL", bytes(range(16))),
+            chunk(b"RTBL", bytes(2)),
+        ))
+        icn = self.directory / "tiles.icn"
+        icn.write_bytes(chunk(b"FORM", content))
+        self.assertEqual(self.run_cli("--icn", icn, "-n").stdout.strip(), "2")
+        archive = self.directory / "tiles.pak"
+        self.run_cli("--pak", archive, "--add", icn)
+        self.assertEqual(self.run_cli("--icn", f"{archive}:{icn.name}", "-n").stdout.strip(), "2")
+
+        missing_palette = self.run_cli("--icn", icn, "-i", "0", check=False)
+        self.assertEqual(missing_palette.returncode, 2)
+        self.assertIn("A palette is required", missing_palette.stderr)
+        missing_map = self.run_cli("--icn", icn, "--tiles", "0", check=False)
+        self.assertEqual(missing_map.returncode, 2)
+        self.assertIn("Tile map (--map) is required", missing_map.stderr)
+
+        palette = self.directory / "tiles.pal"
+        palette.write_bytes(bytes(768))
+        output = self.directory / "tile.bmp"
+        self.run_cli("--icn", icn, "-p", palette, "-i", "0", "-o", output)
+        bmp = output.read_bytes()
+        self.assertEqual(bmp[:2], b"BM")
+        self.assertEqual(struct.unpack_from("<ii", bmp, 18), (8, 8))
+
+        tilemap = self.directory / "tiles.map"
+        tilemap.write_bytes(struct.pack("<HHH", 1, 0, 1))
+        self.run_cli("--icn", icn, "-p", palette, "-m", tilemap, "--tiles", "0", "-o", output)
+        self.assertEqual(struct.unpack_from("<ii", output.read_bytes(), 18), (16, 8))
+
     def test_pak_binding(self):
         name = "DATA.BIN"
         path = self.directory / "data.pak"
