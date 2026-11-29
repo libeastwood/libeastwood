@@ -87,6 +87,42 @@ class SmokeTest(unittest.TestCase):
         self.assertNotEqual(self.run_cli("--pak", path, "--extract-all", extracted, check=False).returncode, 0)
         self.assertEqual(path.read_bytes(), original)
 
+    def test_pak_io_preserves_source_files(self):
+        source = self.directory / "DATA.BIN"
+        source.write_bytes(PAYLOAD)
+        archive = self.directory / "data.pak"
+        missing = self.directory / "MISSING.BIN"
+        result = self.run_cli("--pak", archive, "--add", missing, check=False)
+        self.assertEqual(result.returncode, 2)
+        self.assertFalse(archive.exists())
+
+        self.run_cli("--pak", archive, "--add", source)
+        original = archive.read_bytes()
+        alias = self.directory / "alias.pak"
+        os.link(archive, alias)
+        for target in (archive, alias):
+            result = self.run_cli("--pak", archive, "--extract", source.name,
+                                  "--output", target, check=False)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("cannot overwrite the source PAK archive", result.stderr)
+            result = self.run_cli("--pak", archive, "--add", target, check=False)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("cannot add a PAK archive to itself", result.stderr)
+            self.assertEqual(archive.read_bytes(), original)
+
+    @unittest.skipIf(os.name == "nt", "colon is not permitted in native Windows filenames")
+    def test_cli_file_and_archive_paths_with_colons(self):
+        data = struct.pack("<3H", 1, 9, 15)
+        raw = self.directory / "tiles:local.map"
+        raw.write_bytes(data)
+        self.assertEqual(self.run_cli("--map", raw, "-i", 0).stdout.strip(), "(9, 15)")
+        member = self.directory / "ICON.MAP"
+        member.write_bytes(data)
+        archive = self.directory / "game:data.pak"
+        self.run_cli("--pak", archive, "--add", member)
+        result = self.run_cli("--map", f"{archive}:ICON.MAP", "-i", 0)
+        self.assertEqual(result.stdout.strip(), "(9, 15)")
+
     def test_map_rows_and_cli(self):
         # Three 16-bit word offsets. The second row is intentionally empty.
         data = struct.pack("<7H", 3, 5, 5, 0x0001, 0x1234, 0x00ff, 0xabcd)

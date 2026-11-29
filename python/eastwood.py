@@ -3,17 +3,27 @@
 import sys
 from optparse import OptionGroup, OptionParser
 from pyeastwood import *
-from os.path import basename, exists, join
+from os.path import basename, exists, join, samefile
 from os import makedirs
 
 def openFile(filename):
-    fname = filename.split(":", 1)
-    if len(fname) == 2:
-        f = PakFile(fname[0])
-        f.open(fname[1])
-    else:
-        f = open(fname[0], "rb")
-    return f
+    # Existing files take precedence over the archive:member syntax. Split
+    # on the last colon so the archive path may itself contain a colon.
+    if exists(filename) or ":" not in filename:
+        return open(filename, "rb")
+    archive, member = filename.rsplit(":", 1)
+    if not exists(archive):
+        return open(filename, "rb")
+    stream = PakFile(archive)
+    stream.open(member)
+    return stream
+
+
+def same_existing_file(left, right):
+    try:
+        return samefile(left, right)
+    except FileNotFoundError:
+        return False
 
 
 class SubOptionParser(OptionParser):
@@ -137,42 +147,53 @@ class PakOptionParser(SubOptionParser):
     def process(self):
         SubOptionParser.process(self)
         
-        if not self.options.pakfile:
+        archive = self.options.pakfile
+        if not archive:
             self.error("a PAK file is required")
-        if not exists(self.options.pakfile) and self.options.addfile:
-            pak = PakFile(self.options.pakfile, create=True)
-        else:
-            pak = PakFile(self.options.pakfile)
-
         if self.options.addfile:
-            with open(self.options.addfile, "rb") as infile:
-                pak.open(basename(self.options.addfile), "w")
-                pak.write(infile.read())
+            source = self.options.addfile
+            if same_existing_file(archive, source):
+                self.error("cannot add a PAK archive to itself")
+            # Confirm the input is readable before creating or modifying the archive.
+            with open(source, "rb") as infile:
+                contents = infile.read()
+            pak = PakFile(archive, create=not exists(archive))
+            pak.open(basename(source), "w")
+            try:
+                pak.write(contents)
+            finally:
                 pak.close()
-    
-        elif self.options.extract:
-            if not self.options.output:
-                self.error("--extract requires --output")
-            pak.open(self.options.extract)
-            out = open(self.options.output, "wb")
-            out.write(pak.read())
-            out.close()
-            pak.close()
+            return
 
+        if self.options.extract:
+            output = self.options.output
+            if not output:
+                self.error("--extract requires --output")
+            if same_existing_file(archive, output):
+                self.error("cannot overwrite the source PAK archive")
+            pak = PakFile(archive)
+            pak.open(self.options.extract)
+            try:
+                contents = pak.read()
+            finally:
+                pak.close()
+            with open(output, "wb") as outfile:
+                outfile.write(contents)
         elif self.options.extractAll:
-            if not exists(self.options.extractAll):
-                makedirs(self.options.extractAll)
+            pak = PakFile(archive)
+            makedirs(self.options.extractAll, exist_ok=True)
             for f in pak.listfiles():
                 if f in ("", ".", "..") or "/" in f or "\\" in f:
                     self.error("invalid archive entry name: %r" % f)
                 pak.open(f)
-                out = open("%s" % join(self.options.extractAll, f), "xb")
-                out.write(pak.read())
-                out.close()
-                pak.close()
-        
+                try:
+                    contents = pak.read()
+                finally:
+                    pak.close()
+                with open(join(self.options.extractAll, f), "xb") as outfile:
+                    outfile.write(contents)
         elif self.options.listfiles:
-            for f in pak.listfiles():
+            for f in PakFile(archive).listfiles():
                 print(f)
 
 class MapOptionParser(SubOptionParser):
