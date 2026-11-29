@@ -1,0 +1,55 @@
+name: Windows PAK smoke tests
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pak:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-libsamplerate
+
+      - name: Build libeastwood and the Python binding
+        run: |
+          set -euo pipefail
+          python_exe=$(cygpath -m /ucrt64/bin/python.exe)
+          output=$(cygpath -m "$PWD/build/bin")
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ \
+            -DCMAKE_RUNTIME_OUTPUT_DIRECTORY="$output" \
+            -DCMAKE_LIBRARY_OUTPUT_DIRECTORY="$output" \
+            -DPython3_EXECUTABLE="$python_exe" \
+            -DLIBEASTWOOD_BUILD_SDL=OFF -DLIBEASTWOOD_BUILD_PYTHON=ON
+          cmake --build build --parallel 2
+
+      - name: Test PAK extraction and archive resizing
+        run: |
+          set -euo pipefail
+          cp /ucrt64/bin/libsamplerate-0.dll build/bin/
+          PYTHONPATH="$(cygpath -m "$PWD/build/bin")" python -B \
+            python/tests/test_smoke.py python/eastwood.py \
+            SmokeTest.test_pak_cli SmokeTest.test_pak_shrink_and_delete
