@@ -27,3 +27,7 @@ add_test(NAME opl-playback COMMAND eastwood-opl-smoke-test)
 add_executable(eastwood-pcx-test installed_pcx_test.cpp)
 target_link_libraries(eastwood-pcx-test PRIVATE eastwood)
 add_test(NAME pcx-indexed COMMAND eastwood-pcx-test)
+
+add_executable(eastwood-voc-test voc_test.cpp)
+target_link_libraries(eastwood-voc-test PRIVATE eastwood)
+add_test(NAME voc-pcm-blocks COMMAND eastwood-voc-test)
