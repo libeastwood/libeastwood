@@ -52,11 +52,11 @@ compile_args = []
 link_args = []
 libraries = ['eastwood']
 if get_default_compiler() in ('cygwin', 'emx', 'mingw32', 'unix'):
-    compile_args.extend(['-fno-strict-aliasing', '-I../include', '-std=gnu++14'])
+    compile_args.extend(['-fno-strict-aliasing', '-I../include', '-std=gnu++2c'])
     warnflags = ['-Wall', '-Wextra', '-pedantic', '-Weffc++']
     compile_args.extend(warnflags)
 elif get_default_compiler() in ('msvc'):
-    compile_args.append('/I../include')
+    compile_args.extend(['/I../include', '/std:c++latest'])
 
 
 extens=[Extension('pyeastwood', c_files, extra_compile_args=compile_args, libraries=libraries, extra_link_args=link_args, define_macros=version_define)]
