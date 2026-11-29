@@ -1,5 +1,7 @@
-To build libeastwood on Linux, install CMake 3.19 or later, a C/C++14
-toolchain, pkg-config, and the libsamplerate development package.
+To build libeastwood on Linux, install CMake 3.30 or later, a C compiler,
+a C++ compiler with GNU++26 mode (tested with GCC 14.2), pkg-config, and
+the libsamplerate development package. CMake requires C++26 and enables
+GNU extensions; older compilers cannot fall back to a lower standard.
 The Python bindings and CLI also require Python 3.9+ development headers.
 To build the optional SDL wrappers, install the SDL 1.2 and SDL_mixer 1.2
 development packages, or configure without SDL as shown below.

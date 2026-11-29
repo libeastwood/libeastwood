@@ -9,19 +9,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#ifndef _MSC_VER
-  #include <tr1/cinttypes>
-  #include <tr1/memory>
-  #include <tr1/shared_ptr.h>
-#else
-  #include <memory>
-  typedef signed char int8_t;
-  typedef unsigned char   uint8_t;
-  typedef short  int16_t;
-  typedef unsigned short  uint16_t;
-  typedef int  int32_t;
-  typedef unsigned   uint32_t;
-#endif
+#include <memory>
+#include <stdint.h>
 
 #ifndef offsetof
   #define offsetof(type, member)  __builtin_offsetof (type, member)
