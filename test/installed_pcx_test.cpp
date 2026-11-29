@@ -1,3 +1,4 @@
+#include <eastwood/Exception.h>
 #include <eastwood/PcxFile.h>
 
 #include <algorithm>
@@ -5,6 +6,30 @@
 #include <iterator>
 #include <sstream>
 #include <string>
+#include <string_view>
+
+namespace {
+
+bool rejectsTruncation(const std::string& pcx, std::size_t size,
+                       std::string_view label, std::string_view expected)
+{
+    // Model an interrupted write or copy of the same otherwise valid file.
+    std::istringstream input(pcx.substr(0, size));
+    try {
+        eastwood::PcxFile image(input);
+        (void)image.getSurface();
+    } catch (const eastwood::Exception& error) {
+        if (error.getLocation() == "PcxFile" && error.getMessage().starts_with(expected))
+            return true;
+        std::cerr << label << ": unexpected diagnostic: " << error.getMessage().c_str() << '\n';
+        return false;
+    }
+
+    std::cerr << label << ": decoder accepted a truncated file\n";
+    return false;
+}
+
+} // namespace
 
 int main()
 {
@@ -55,5 +80,10 @@ int main()
         std::cerr << "Unexpected compressed PCX pixels\n";
         return 1;
     }
+    if (!rejectsTruncation(pcx, 66, "Short header", "Invalid PCX dimensions") ||
+        !rejectsTruncation(pcx, 128, "Header only", "Image data or palette missing") ||
+        !rejectsTruncation(pcx, pcx.size() - 1, "Short palette",
+                           "256-color palette marker missing"))
+        return 1;
 
 }
