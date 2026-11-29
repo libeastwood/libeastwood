@@ -1,8 +1,15 @@
 #!@Python3_EXECUTABLE@
 from pathlib import Path
+import os
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parent / "@module_from_bin@"))
+bin_dir = Path(__file__).resolve().parent
+sys.path.insert(0, str(bin_dir / "@module_from_bin@"))
+
+if os.name == "nt":
+    # The library is installed in bin; MSYS2 dependencies live beside Python.
+    _dll_directories = [os.add_dll_directory(str(directory)) for directory in
+                        dict.fromkeys((bin_dir, Path(sys.executable).resolve().parent))]
 
 from eastwood import main
 main()

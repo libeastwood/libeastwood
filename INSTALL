@@ -36,6 +36,17 @@ LibEastwood::LibEastwood. Older consumers can still use
 LIBEASTWOOD_INCLUDE_DIRS and LIBEASTWOOD_LIBRARIES. The find module uses
 pkg-config as a hint when available, but does not require it.
 
+On Windows, the CI-supported toolchain is MSYS2 UCRT64 with its GCC, CMake,
+Ninja, Python and libsamplerate packages. Configure and install using that
+toolchain; the DLL and command launcher go into the install prefix's bin
+directory, and the C++ import library goes into its lib directory. Run
+<prefix>\bin\eastwood.cmd --help from a native command prompt. The launcher
+uses the same interpreter selected at configure time. For direct Python
+imports, set PYTHONPATH to the installed module directory and register the
+install prefix's bin directory and the UCRT64 bin directory with
+os.add_dll_directory before importing pyeastwood. Keep the returned handles
+alive. Add both bin directories to PATH to run a linked C++ program.
+
 Binary binding inputs and outputs use bytes (or bytes-like inputs). Text
 such as archive entry names, script mode, and decoded game strings uses str.
 To run the older integration suite, supply your own game archives under

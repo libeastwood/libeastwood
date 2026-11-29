@@ -43,7 +43,8 @@ jobs:
             -DCMAKE_RUNTIME_OUTPUT_DIRECTORY="$output" \
             -DCMAKE_LIBRARY_OUTPUT_DIRECTORY="$output" \
             -DPython3_EXECUTABLE="$python_exe" \
-            -DLIBEASTWOOD_BUILD_PYTHON=ON -DBUILD_TESTING=ON
+            -DLIBEASTWOOD_BUILD_PYTHON=ON -DBUILD_TESTING=ON \
+            -DLIBEASTWOOD_PYTHON_INSTALL_DIR=lib/eastwood-ci-python
           cmake --build build --parallel 2
 
       - name: Run C++ and Python tests
@@ -51,3 +52,23 @@ jobs:
           set -euo pipefail
           cp /ucrt64/bin/libsamplerate-0.dll build/bin/
           ctest --test-dir build --output-on-failure --no-tests=error
+
+      - name: Test installation outside the source tree
+        run: |
+          set -euo pipefail
+          src=$(cygpath -m "$PWD")
+          work=$(mktemp -d)
+          prefix=$(cygpath -m "$work/install")
+          cmake --install build --prefix "$prefix"
+          cd "$work"
+          prefix_bin=$(cygpath -u "$prefix/bin")
+          export PATH="$prefix_bin:$PATH"
+          export PYTHONPATH="$prefix/lib/eastwood-ci-python"
+          python -B -c 'import os, pathlib, sys; p=pathlib.Path(sys.argv[1]); dlls=[os.add_dll_directory(str(d)) for d in (p / "bin", pathlib.Path(sys.executable).parent)]; import pyeastwood; assert pathlib.Path(pyeastwood.__file__).resolve().parent == (p / "lib/eastwood-ci-python").resolve()' "$prefix"
+          MSYS2_ARG_CONV_EXCL='*' env -u PYTHONPATH cmd.exe /d /c eastwood.cmd --help
+          cmake -S "$src/test/installed-cmake-consumer" -B consumer -G Ninja \
+            -DCMAKE_MODULE_PATH="$prefix/share/cmake/Modules" \
+            -DCMAKE_PREFIX_PATH="$prefix" \
+            -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON
+          cmake --build consumer --parallel 2
+          ./consumer/eastwood-cmake-consumer.exe
