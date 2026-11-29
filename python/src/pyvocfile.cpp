@@ -91,7 +91,7 @@ VocFile_getSound(Py_VocFile *self)
     try {
         return Sound_wrap(new Sound(self->input->decoder.getSound()));
     } catch (Exception& error) {
-        PyErr_Format(PyExc_Exception, "%s: %s", error.getLocation().c_str(), error.getMessage().c_str());
+        PyErr_Format(PyExc_ValueError, "%s: %s", error.getLocation().c_str(), error.getMessage().c_str());
     } catch (const std::bad_alloc&) {
         PyErr_NoMemory();
     } catch (const std::exception& error) {

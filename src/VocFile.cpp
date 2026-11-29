@@ -148,15 +148,16 @@ Sound VocFile::getSound()
         return buffer.get() + size;
     };
 
-    while (!_stream.eof()) {
-	code = static_cast<VocCode>(_stream.get());
-	if(code == VOC_CODE_TERM) {
-	    //TODO: throw exception?
-	    break;
-	}
+    for (;;) {
+        const int next = _stream.get();
+        if (next == VOC_CODE_TERM || (next == std::char_traits<char>::eof() && _stream.eof()))
+            break;
+        code = static_cast<VocCode>(next);
 
-	len = _stream.getU16LE();
-	len |= static_cast<uint32_t>(_stream.get() << 16);
+        unsigned char length[3];
+        if (!_stream.read(reinterpret_cast<char*>(length), sizeof(length)))
+            throw Exception(LOG_ERROR, "VocFile", "Incomplete VOC block header");
+        len = uint32_t(length[0]) | (uint32_t(length[1]) << 8) | (uint32_t(length[2]) << 16);
 
 	switch (code) {
 	    case VOC_CODE_DATA:
@@ -164,9 +165,13 @@ Sound VocFile::getSound()
 
 		uint16_t packing;
 		if(code == VOC_CODE_DATA) {
-		    uint8_t time_constant = _stream.get();
-		    packing = _stream.get();
-		    len -= 2;
+		    unsigned char pcmHeader[2];
+		    if (len < sizeof(pcmHeader) ||
+		        !_stream.read(reinterpret_cast<char*>(pcmHeader), sizeof(pcmHeader)))
+		        throw Exception(LOG_ERROR, "VocFile", "Incomplete VOC PCM header");
+		    const auto time_constant = pcmHeader[0];
+		    packing = pcmHeader[1];
+		    len -= sizeof(pcmHeader);
 		    uint32_t tmp_rate = getSampleRateFromVOCRate(time_constant);
 		    if((frequency != 0) && (frequency != tmp_rate))
 			LOG_ERROR("This voc-file contains data blocks with different sampling rates: old rate: %d, new rate: %d", frequency, tmp_rate);
@@ -193,7 +198,8 @@ Sound VocFile::getSound()
 		//debug(9, "VOC Data Block: %d, %d, %d", rate, packing, len);
 		if (packing == 0) {
 		    auto* output = appendSpace(len);
-		    _stream.read(reinterpret_cast<char*>(output), len);
+		    if (!_stream.read(reinterpret_cast<char*>(output), len))
+		        throw Exception(LOG_ERROR, "VocFile", "Incomplete VOC PCM data");
 		    size += len;
 		    vocBeginLoop = size;
 		    vocEndLoop = size;
