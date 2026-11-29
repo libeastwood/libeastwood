@@ -1,6 +1,8 @@
 #include <eastwood/PcxFile.h>
 
+#include <algorithm>
 #include <iostream>
+#include <iterator>
 #include <sstream>
 #include <string>
 
@@ -35,4 +37,23 @@ int main()
         std::cerr << "Unexpected PCX pixel indices\n";
         return 1;
     }
+
+    // Ordinary compressed scan lines, including an escaped high color index.
+    pcx[8] = 3;
+    pcx[10] = 1;
+    pcx[66] = 4;
+    const std::string encoded{char(0xc3), char(9), char(12),
+                              char(0xc1), char(0xc0), char(0xc3), char(21)};
+    pcx.replace(128, 2, encoded);
+    std::istringstream compressed(pcx);
+    eastwood::PcxFile compressedImage(compressed);
+    auto decoded = compressedImage.getSurface();
+    const auto* decodedPixels = static_cast<uint8_t*>(decoded);
+    const uint8_t expected[] = {9, 9, 9, 12, 0xc0, 21, 21, 21};
+    if (decoded.width() != 4 || decoded.height() != 2 ||
+        !std::equal(std::begin(expected), std::end(expected), decodedPixels)) {
+        std::cerr << "Unexpected compressed PCX pixels\n";
+        return 1;
+    }
+
 }

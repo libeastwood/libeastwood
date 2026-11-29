@@ -1,3 +1,6 @@
+#include <algorithm>
+#include <limits>
+
 #include "eastwood/StdDef.h"
 
 #include "eastwood/Decode.h"
@@ -79,39 +82,38 @@ static inline void my_memcpy(uint8_t *dst, const uint8_t *src, uint16_t cnt)
 	dst[i] = src[i];
 }
 
-void Decode::decodeRLE(uint8_t* image_out)
+void Decode::decodeRLE(uint8_t *image_out)
 {
-    unsigned char Pixel;
-    unsigned char Number;
-    unsigned int y, x;
-    long Index;
-    unsigned int offset;
+    decodeRLE(image_out, std::numeric_limits<std::streamsize>::max());
+}
 
+void Decode::decodeRLE(uint8_t *image_out, std::streamsize encodedBytes)
+{
+    const auto readByte = [&]() {
+        if (encodedBytes <= 0)
+            throw Exception(LOG_ERROR, "decodeRLE", "Incomplete PCX scan line");
+        --encodedBytes;
+        const int byte = _stream.get();
+        if (byte == std::char_traits<char>::eof())
+            throw Exception(LOG_ERROR, "decodeRLE", "Incomplete PCX scan line");
+        return static_cast<uint8_t>(byte);
+    };
 
-    uint32_t Height = _height;
-    uint32_t Width = _width;
-
-    /* RLE (Run Length Encoding) */
-    offset = 128;
-    Index = 0;
-    y = 0;
-    while( y < Height ) {
-        x = 0;
-        while( x < Width ){
-            Pixel = _stream.get();
-            if( Pixel > 192 ){
-                Number = Pixel-192;
-                Pixel = _stream.get();
-                for( unsigned int i=0; i<Number; i++ ){
-                        image_out[Index++] = Pixel;
-                        x++;
-                }
-            }else{
-                image_out[Index++] = Pixel;
-                x++;
+    for (unsigned y = 0; y < _height; ++y) {
+        unsigned remaining = _width;
+        while (remaining) {
+            auto pixel = readByte();
+            unsigned count = 1;
+            if ((pixel & 0xc0) == 0xc0) {
+                count = pixel & 0x3f;
+                if (!count || count > remaining)
+                    throw Exception(LOG_ERROR, "decodeRLE", "Invalid PCX scan line run length");
+                pixel = readByte();
             }
+            std::fill_n(image_out, count, pixel);
+            image_out += count;
+            remaining -= count;
         }
-        y++;
     }
 }
 
