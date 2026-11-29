@@ -595,6 +595,20 @@ class SmokeTest(unittest.TestCase):
             strings.getString(4)
         self.assertEqual(self.run_cli("--string", source, "-i", "2").stdout.strip(), "Go")
 
+    def test_string_cli_index_errors(self):
+        source = self.directory / "briefing.eng"
+        source.write_bytes(b"\x02Ready\x00Set\x00Go\x00")
+        self.assertEqual(self.run_cli("--string", source, "-i", 0,
+                                      "-t", "description").stdout.strip(), "Ready")
+        for args in (("-i", -1), ("-i", 65536), ("-i", 4),
+                     ("-i", 1, "-t", "description")):
+            with self.subTest(args=args):
+                result = self.run_cli("--string", source, *args, check=False)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("StringFile index out of range", result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertEqual(result.stdout, "")
+
 
 if __name__ == "__main__":
     if len(sys.argv) > 1 and not sys.argv[1].startswith("-"):
