@@ -276,8 +276,12 @@ void PakFile::writeIndex(uint32_t firstOffset)
 
 bool truncateFile(const char *fileName, uint32_t size)
 {
+    return truncateFilePath(std::filesystem::path(fileName), size);
+}
+
+bool truncateFilePath(const std::filesystem::path &path, uint32_t size)
+{
     std::error_code error;
-    const std::filesystem::path path(fileName);
     const auto oldSize = std::filesystem::file_size(path, error);
     if (error || oldSize < size)
         return false;

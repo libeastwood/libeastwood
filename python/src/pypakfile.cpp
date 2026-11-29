@@ -3,6 +3,7 @@
 #include <istream>
 #include <fstream>
 #include <sstream>
+#include <string_view>
 
 #include "eastwood/StdDef.h"
 #include "eastwood/Exception.h"
@@ -41,26 +42,38 @@ PakFile_init(Py_PakFile *self, PyObject *args, PyObject *kwargs)
         PyErr_SetString(PyExc_ValueError, "cannot create a read-only PAK archive");
         return -1;
     }
-    self->readOnly = readOnly == Py_True;
-    self->pakFileName = PyBytes_FromString(fileName);
-    if (!self->pakFileName)
+    if (self->pakFile) {
+        PyErr_SetString(PyExc_RuntimeError, "PAK archive is already initialized");
         return -1;
-    if (!self->readOnly)
+    }
+    const bool archiveReadOnly = readOnly == Py_True;
+    if (!archiveReadOnly)
         mode |= std::ios_base::out;
     if (create == Py_True)
         mode |= std::ios_base::trunc;
 
-    self->stream = new std::fstream(fileName, mode);
-    if(!self->stream->good()) {
-	PyErr_SetFromErrno(PyExc_IOError);
-	goto error;
+    try {
+        // PyArg_ParseTuple's "s" supplies UTF-8, not the Windows ANSI code page.
+        // Keep the same native path for both opening and resizing the archive.
+        const std::string_view utf8(fileName);
+        auto path = std::make_unique<std::filesystem::path>(
+            std::u8string(utf8.begin(), utf8.end()));
+        auto stream = std::make_unique<std::fstream>(*path, mode);
+        if (!*stream) {
+            PyErr_SetFromErrnoWithFilename(PyExc_OSError, fileName);
+            return -1;
+        }
+        auto pakFile = std::make_unique<PakFile>(*stream);
+        self->readOnly = archiveReadOnly;
+        self->archivePath = path.release();
+        self->stream = stream.release();
+        self->pakFile = pakFile.release();
+        return 0;
+    } catch (const std::bad_alloc &) {
+        PyErr_NoMemory();
+    } catch (const std::exception &e) {
+        PyErr_SetString(PyExc_OSError, e.what());
     }
-
-    self->pakFile = new PakFile(*self->stream);
-
-    return 0;
-
-error:
     return -1;
 }
 
@@ -72,7 +85,7 @@ PakFile_alloc(PyTypeObject *type, Py_ssize_t nitems)
         return nullptr;
     self->pakFile = nullptr;
     self->stream = nullptr;
-    self->pakFileName = nullptr;
+    self->archivePath = nullptr;
     self->readOnly = false;
     self->mode = std::ios_base::binary;
 
@@ -112,11 +125,11 @@ PakFile_dealloc(Py_PakFile *self)
     if (self->stream) {
         self->stream->close();
         if (!self->stream->fail() && sizediff < 0)
-            truncateFile(PyBytes_AS_STRING(self->pakFileName),
+            truncateFilePath(*self->archivePath,
                          static_cast<uint32_t>(-static_cast<int64_t>(sizediff)));
         delete self->stream;
     }
-    Py_XDECREF(self->pakFileName);
+    delete self->archivePath;
     Py_TYPE(self)->tp_free(reinterpret_cast<PyObject*>(self));
 }
 

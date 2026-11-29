@@ -1,6 +1,7 @@
 #ifndef	EASTWOOD_PAKFILE_H
 #define	EASTWOOD_PAKFILE_H
 
+#include <filesystem>
 #include <map>
 #include <vector>
 
@@ -57,6 +58,7 @@ class PakFile : public IOStream
 };
 
 bool truncateFile(const char *fileName, uint32_t size);
+bool truncateFilePath(const std::filesystem::path &path, uint32_t size);
 
 }
 #endif // EASTWOOD_PAKFILE_H
