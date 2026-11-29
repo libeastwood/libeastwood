@@ -12,7 +12,7 @@ struct Py_PakFile {
     PyObject_HEAD
     std::fstream *stream;
     eastwood::PakFile *pakFile;
-    PyObject *pakFileName;
+    std::filesystem::path *archivePath;
     std::ios_base::openmode mode;
     bool readOnly;
 };
