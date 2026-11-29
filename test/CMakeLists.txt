@@ -31,3 +31,7 @@ add_test(NAME pcx-indexed COMMAND eastwood-pcx-test)
 add_executable(eastwood-voc-test voc_test.cpp)
 target_link_libraries(eastwood-voc-test PRIVATE eastwood)
 add_test(NAME voc-pcm-blocks COMMAND eastwood-voc-test)
+
+add_executable(eastwood-cps-test cps_test.cpp)
+target_link_libraries(eastwood-cps-test PRIVATE eastwood)
+add_test(NAME cps-indexed COMMAND eastwood-cps-test)
