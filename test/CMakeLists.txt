@@ -22,3 +22,8 @@ add_test(NAME pak-close-failure COMMAND eastwood-pak-close-test)
 add_executable(eastwood-opl-smoke-test opl_smoke_test.cpp)
 target_link_libraries(eastwood-opl-smoke-test PRIVATE eastwood)
 add_test(NAME opl-playback COMMAND eastwood-opl-smoke-test)
+
+# Also run the PCX regression in the build tree on all platforms.
+add_executable(eastwood-pcx-test installed_pcx_test.cpp)
+target_link_libraries(eastwood-pcx-test PRIVATE eastwood)
+add_test(NAME pcx-indexed COMMAND eastwood-pcx-test)

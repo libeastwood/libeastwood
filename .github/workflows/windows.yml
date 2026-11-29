@@ -1,4 +1,4 @@
-name: Windows PAK smoke tests
+name: Windows build and tests
 
 on:
   push:
@@ -43,13 +43,11 @@ jobs:
             -DCMAKE_RUNTIME_OUTPUT_DIRECTORY="$output" \
             -DCMAKE_LIBRARY_OUTPUT_DIRECTORY="$output" \
             -DPython3_EXECUTABLE="$python_exe" \
-            -DLIBEASTWOOD_BUILD_PYTHON=ON
+            -DLIBEASTWOOD_BUILD_PYTHON=ON -DBUILD_TESTING=ON
           cmake --build build --parallel 2
 
-      - name: Test PAK CLI and binding regressions
+      - name: Run C++ and Python tests
         run: |
           set -euo pipefail
           cp /ucrt64/bin/libsamplerate-0.dll build/bin/
-          PYTHONPATH="$(cygpath -m "$PWD/build/bin")" python -B \
-            python/tests/test_smoke.py python/eastwood.py \
-            -k test_pak_
+          ctest --test-dir build --output-on-failure --no-tests=error
