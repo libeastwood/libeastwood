@@ -47,6 +47,38 @@ class SmokeTest(unittest.TestCase):
         self.run_cli("--cps", src, "-o", output)
         self.assertEqual(output.read_bytes(), bmp)
 
+    def test_cps_reinitialization(self):
+        def make_cps(pixel, palette):
+            pixels = bytes([pixel]) * (320 * 200)
+            # Uncompressed CPS: size excludes its own 16-bit field.
+            header = struct.pack("<5H", 8 + len(palette) + len(pixels),
+                                 0, len(pixels), 0, len(palette))
+            return bytearray(header + palette + pixels)
+
+        original = make_cps(1, bytes(768))
+        cps_file = CpsFile(original)
+        original.clear()
+        old_surface = cps_file.getSurface()
+        self.assertEqual(old_surface.getPixels(), bytes([1]) * 64000)
+
+        replacement = make_cps(2, bytes(768))
+        cps_file.__init__(replacement)
+        replacement.clear()
+        # A palette-less CPS is valid with a supplied palette, but not alone.
+        needs_palette = make_cps(3, b"")
+        with self.assertRaisesRegex(Exception, "No palette provided"):
+            cps_file.__init__(needs_palette)
+        needs_palette.extend(b"\0")
+        del needs_palette[-1]
+        self.assertEqual(cps_file.getSurface().getPixels(), bytes([2]) * 64000)
+        self.assertEqual(old_surface.getPixels(), bytes([1]) * 64000)
+
+        palette = PalFile(bytes(768)).getPalette()
+        cps_file.__init__(needs_palette, palette)
+        del palette
+        needs_palette.clear()
+        self.assertEqual(cps_file.getSurface().getPixels(), bytes([3]) * 64000)
+
     def test_palette_reinitialization(self):
         original = bytes(768)
         replacement = bytearray(b"\x01\x02\x03" * 256)
