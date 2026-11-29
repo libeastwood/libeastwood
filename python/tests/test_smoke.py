@@ -440,6 +440,26 @@ class SmokeTest(unittest.TestCase):
                              (11025, 1, 1))
             self.assertEqual(parsed.readframes(100), pcm)
 
+    def test_voc_interrupted_copy(self):
+        complete = self.make_voc(b"\x00\x40\x80\xc0\xff")
+        shortened = complete[:-3]  # The copy stopped in the final PCM block.
+        with self.assertRaisesRegex(ValueError, "Incomplete VOC PCM data"):
+            VocFile(shortened).getSound()
+
+        source = self.directory / "interrupted.voc"
+        source.write_bytes(shortened)
+        output = self.directory / "interrupted.wav"
+        result = self.run_cli("--voc", source, "-o", output, check=False)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Incomplete VOC PCM data", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertFalse(output.exists())
+
+        output.write_bytes(b"existing recording")
+        result = self.run_cli("--voc", source, "-o", output, check=False)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(output.read_bytes(), b"existing recording")
+
     def test_voc_reinitialization(self):
         original_pcm = bytes((0, 64, 128, 192, 255))
         original = bytearray(self.make_voc(original_pcm))
