@@ -47,6 +47,24 @@ class SmokeTest(unittest.TestCase):
         self.run_cli("--cps", src, "-o", output)
         self.assertEqual(output.read_bytes(), bmp)
 
+    def test_cps_interrupted_copy(self):
+        shortened = (FIXTURES / "palette.cps").read_bytes()[:-1]
+        with self.assertRaisesRegex(ValueError, "Invalid file size"):
+            CpsFile(shortened)
+        source = self.directory / "interrupted.cps"
+        source.write_bytes(shortened)
+        output = self.directory / "output.bmp"
+        result = self.run_cli("--cps", source, "-o", output, check=False)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Invalid file size", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertFalse(output.exists())
+
+        output.write_bytes(b"previous export")
+        result = self.run_cli("--cps", source, "-o", output, check=False)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(output.read_bytes(), b"previous export")
+
     def test_cps_reinitialization(self):
         def make_cps(pixel, palette):
             pixels = bytes([pixel]) * (320 * 200)
