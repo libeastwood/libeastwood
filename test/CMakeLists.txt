@@ -25,3 +25,7 @@ add_test(NAME wav-pcm COMMAND eastwood-wav-test)
 add_executable(eastwood-resample-test resample_test.cpp)
 target_link_libraries(eastwood-resample-test PRIVATE eastwood)
 add_test(NAME resample-pcm COMMAND eastwood-resample-test)
+
+add_executable(eastwood-pak-close-test pak_close_test.cpp)
+target_link_libraries(eastwood-pak-close-test PRIVATE eastwood)
+add_test(NAME pak-close-failure COMMAND eastwood-pak-close-test)

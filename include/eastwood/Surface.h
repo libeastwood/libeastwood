@@ -24,13 +24,17 @@ class Surface {
 	Surface(uint8_t *buffer, int32_t width, int32_t height, uint8_t bpp, Palette palette);
 	virtual ~Surface();
 
-	Surface(const Surface &surface);
+        Surface(const Surface &surface);
+        Surface(Surface &&surface);
+        Surface &operator=(const Surface &surface);
+        Surface &operator=(Surface &&surface);
+
 
 	virtual operator uint8_t*() const {
-	    return *_pixels.get();
+	    return _pixels ? static_cast<uint8_t*>(*_pixels) : nullptr;
 	}
 	virtual operator void*() const {
-            return *_pixels.get();
+            return _pixels ? static_cast<uint8_t*>(*_pixels) : nullptr;
         }
 
 	virtual operator bool() const {
@@ -48,6 +52,9 @@ class Surface {
 	bool scalePrecondition(Scaler scale);
 	Surface getScaled(Scaler scale);
 	bool saveBMP(std::ostream &output);
+
+    private:
+        void swap(Surface &surface);
 
     protected:
 	uint8_t _bpp,

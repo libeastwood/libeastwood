@@ -21,7 +21,6 @@
 #
 import sys, os
 from setuptools import setup, Extension
-from distutils.ccompiler import get_default_compiler
 
 descr = "Python bindings for libeastwood"
 long_descr = """PyEastwood provides a python interface for the libeastwood
@@ -51,11 +50,11 @@ c_files = [os.path.join("src", name) for name in c_files]
 compile_args = []
 link_args = []
 libraries = ['eastwood']
-if get_default_compiler() in ('cygwin', 'emx', 'mingw32', 'unix'):
+if os.name != 'nt':
     compile_args.extend(['-fno-strict-aliasing', '-I../include', '-std=gnu++2c'])
     warnflags = ['-Wall', '-Wextra', '-pedantic', '-Weffc++']
     compile_args.extend(warnflags)
-elif get_default_compiler() in ('msvc'):
+else:
     compile_args.extend(['/I../include', '/std:c++latest'])
 
 

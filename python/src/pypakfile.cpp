@@ -14,6 +14,36 @@
 
 using namespace eastwood;
 
+namespace {
+
+void setPakError(const Exception &error)
+{
+    PyErr_Format(PyExc_OSError, "%s: %s", error.getLocation().c_str(), error.getMessage().c_str());
+}
+
+template <auto method, typename... Args>
+PyObject *pakMethod(Py_PakFile *self, Args... args)
+{
+    if (!self->pakFile) {
+        PyErr_SetString(PyExc_ValueError, "PAK archive is not initialized");
+        return nullptr;
+    }
+
+    // These methods keep the GIL while accessing the shared member stream.
+    try {
+        return method(self, args...);
+    } catch (const Exception &error) {
+        setPakError(error);
+    } catch (const std::bad_alloc &) {
+        PyErr_NoMemory();
+    } catch (const std::exception &error) {
+        PyErr_SetString(PyExc_OSError, error.what());
+    }
+    return nullptr;
+}
+
+}
+
 PyDoc_STRVAR(PakFile_init__doc__,
 "PakFile(filename=name [, create=False, read_only=False]) -> file object.\n\
 \n\
@@ -69,6 +99,8 @@ PakFile_init(Py_PakFile *self, PyObject *args, PyObject *kwargs)
         self->stream = stream.release();
         self->pakFile = pakFile.release();
         return 0;
+    } catch (const Exception &error) {
+        setPakError(error);
     } catch (const std::bad_alloc &) {
         PyErr_NoMemory();
     } catch (const std::exception &e) {
@@ -101,11 +133,11 @@ than once without error.\n\
 ");
 
 static PyObject *
-PakFile_close(Py_PakFile *self)
+PakFile_close(Py_PakFile *self, PyObject *)
 {
 
-    self->pakFile->close();
     self->mode = std::ios_base::binary;
+    self->pakFile->close();
 
 
     Py_RETURN_NONE;
@@ -117,9 +149,13 @@ PakFile_dealloc(Py_PakFile *self)
     int32_t sizediff = 0;
     if (self->pakFile) {
         // Finish a pending member write while the archive is still open.
-        self->pakFile->close();
-        if (!self->readOnly)
-            sizediff = self->pakFile->sizediff();
+        try {
+            self->pakFile->close();
+            if (!self->readOnly)
+                sizediff = self->pakFile->sizediff();
+        } catch (...) {
+            // Deallocation must release the archive even after a write failure.
+        }
         delete self->pakFile;
     }
     if (self->stream) {
@@ -140,7 +176,7 @@ Returns the names of the files available in the archive.\n\
 ");
 
 static PyObject *
-PakFile_listfiles(Py_PakFile *self)
+PakFile_listfiles(Py_PakFile *self, PyObject *)
 {
     PyObject *fileList = PyTuple_New(self->pakFile->entries());
     if (!fileList)
@@ -212,13 +248,9 @@ PakFile_open(Py_PakFile *self, PyObject *args, PyObject *kwargs)
         return nullptr;
     }
 
-    try {
-        self->pakFile->open(name, requestedMode);
-        self->mode = requestedMode;
-    } catch(FileException e) {
-	PyErr_Format(PyExc_IOError, "%s: %s", e.getLocation().c_str(), e.getMessage().c_str());
-	return nullptr;
-    }
+    self->mode = std::ios_base::binary;
+    self->pakFile->open(name, requestedMode);
+    self->mode = requestedMode;
 
     Py_RETURN_TRUE;
 }
@@ -320,10 +352,16 @@ PakFile_write(Py_PakFile *self, PyObject *args)
 	goto cleanup;
     }
 
-    self->pakFile->write(buf, len);
-
-    Py_INCREF(Py_None);
-    ret = Py_None;
+    try {
+        if (self->pakFile->write(buf, len)) {
+            Py_INCREF(Py_None);
+            ret = Py_None;
+        } else
+            PyErr_SetString(PyExc_OSError, "could not write PAK member");
+    } catch (...) {
+        PyBuffer_Release(&pbuf);
+        throw;
+    }
 
 cleanup:
     PyBuffer_Release(&pbuf);
@@ -450,23 +488,23 @@ PakFile_tellp(Py_PakFile *self, __attribute__((unused)) PyObject *args)
 }
 
 static PyMethodDef PakFile_methods[] = {
-    {"listfiles", (PyCFunction)PakFile_listfiles, METH_NOARGS, PakFile_listfiles__doc__},
-    {"open", (PyCFunction)PakFile_open, METH_VARARGS|METH_KEYWORDS, PakFile_open__doc__},
-    {"close", (PyCFunction)PakFile_close, METH_NOARGS, PakFile_close__doc__},
-    {"delete", (PyCFunction)PakFile_delete, METH_VARARGS, PakFile_delete__doc__},
-    {"read", (PyCFunction)PakFile_read, METH_VARARGS, PakFile_read__doc__},
-    {"write", (PyCFunction)PakFile_write, METH_VARARGS, PakFile_write__doc__},
-    {"seekg", (PyCFunction)PakFile_seekg, METH_VARARGS, PakFile_seekg__doc__},
-    {"seekp", (PyCFunction)PakFile_seekp, METH_VARARGS, PakFile_seekp__doc__},
-    {"tellg", (PyCFunction)PakFile_tellg, METH_NOARGS, PakFile_tellg__doc__},
-    {"tellp", (PyCFunction)PakFile_tellp, METH_NOARGS, PakFile_tellp__doc__},
+    {"listfiles", (PyCFunction)pakMethod<PakFile_listfiles, PyObject*>, METH_NOARGS, PakFile_listfiles__doc__},
+    {"open", (PyCFunction)pakMethod<PakFile_open, PyObject*, PyObject*>, METH_VARARGS|METH_KEYWORDS, PakFile_open__doc__},
+    {"close", (PyCFunction)pakMethod<PakFile_close, PyObject*>, METH_NOARGS, PakFile_close__doc__},
+    {"delete", (PyCFunction)pakMethod<PakFile_delete, PyObject*>, METH_VARARGS, PakFile_delete__doc__},
+    {"read", (PyCFunction)pakMethod<PakFile_read, PyObject*>, METH_VARARGS, PakFile_read__doc__},
+    {"write", (PyCFunction)pakMethod<PakFile_write, PyObject*>, METH_VARARGS, PakFile_write__doc__},
+    {"seekg", (PyCFunction)pakMethod<PakFile_seekg, PyObject*>, METH_VARARGS, PakFile_seekg__doc__},
+    {"seekp", (PyCFunction)pakMethod<PakFile_seekp, PyObject*>, METH_VARARGS, PakFile_seekp__doc__},
+    {"tellg", (PyCFunction)pakMethod<PakFile_tellg, PyObject*>, METH_NOARGS, PakFile_tellg__doc__},
+    {"tellp", (PyCFunction)pakMethod<PakFile_tellp, PyObject*>, METH_NOARGS, PakFile_tellp__doc__},
     {0, 0, 0, 0}
 };
 
 static PyObject *
 PakFile_get_closed(Py_PakFile *self, __attribute__((unused)) void *closure)
 {
-    return PyBool_FromLong(!self->pakFile->is_open());
+    return PyBool_FromLong(!self->pakFile || !self->pakFile->is_open());
 }
 
 static PyGetSetDef PakFile_getset[] = {

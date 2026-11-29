@@ -18,15 +18,8 @@ class Buffer
 	inline Buffer(T* buffer, BufferAllocator alloc = BufNewArray) :
 	    _buffer(buffer), _alloc(alloc) {}
 
-	inline Buffer(const Buffer& buffer) {
-	    *this = buffer;
-	}
-
-	inline Buffer &operator=(const Buffer &buffer) {
-	    _buffer = buffer._buffer;
-	    _alloc = buffer._alloc;
-	    return *this;
-	} 
+        Buffer(const Buffer&) = delete;
+        Buffer& operator=(const Buffer&) = delete;
 
 	inline virtual ~Buffer() {
 	    if(_buffer)

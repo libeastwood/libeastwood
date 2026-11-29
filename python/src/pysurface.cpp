@@ -56,22 +56,18 @@ Available scalers to use are Scale* constants.\n\
 static PyObject *
 Surface_getScaled(Py_Surface *self, PyObject *args)
 {
-    Scaler scaler;
-    Surface *scaled;
-    if (!PyArg_ParseTuple(args, "I", &scaler))
-	return nullptr;
+    unsigned int scaler;
+    if (!PyArg_ParseTuple(args, "I:getScaled", &scaler))
+        return nullptr;
 
-    //TODO: throw exception
-    if(!self->surface->scalePrecondition(scaler))
-	return nullptr;
     try {
-    	scaled = new Surface(self->surface->getScaled(scaler));
-    } catch(Exception e) {
-	PyErr_Format(PyExc_Exception, "%s: %s", e.getLocation().c_str(), e.getMessage().c_str());
-	return nullptr;
+        return Surface_wrap(new Surface(self->surface->getScaled(static_cast<Scaler>(scaler))));
+    } catch (const Exception &error) {
+        PyErr_SetString(PyExc_ValueError, error.getMessage().c_str());
+    } catch (const std::bad_alloc &) {
+        PyErr_NoMemory();
     }
-
-    return Surface_wrap(scaled);
+    return nullptr;
 }
 
 PyDoc_STRVAR(Surface_saveBMP__doc__,

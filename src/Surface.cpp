@@ -7,30 +7,94 @@
 
 namespace eastwood {
 
-Surface::Surface(int32_t width, int32_t height, uint8_t bpp, Palette palette) :
-    _bpp(bpp), _Bpp(bpp/8), _width(width), _height(height), _pitch(width*(bpp/8)),
-    _pixels(new Bytes(new uint8_t[(width*(_Bpp)) * _height])),
-    _palette(palette)
+namespace {
+
+uint16_t checkedPitch(int32_t width, int32_t height, uint8_t bytesPerPixel)
 {
-    memset(*this, 0, size());
+    if (width <= 0 || height <= 0 || !bytesPerPixel ||
+        width > std::numeric_limits<uint16_t>::max() / bytesPerPixel ||
+        height > std::numeric_limits<int32_t>::max() / (width * bytesPerPixel))
+        throw Exception(LOG_ERROR, "Surface", "Unsupported surface dimensions");
+    return static_cast<uint16_t>(width * bytesPerPixel);
+}
+
+BytesPtr ownPixels(std::unique_ptr<uint8_t[]> pixels)
+{
+    auto buffer = std::make_shared<Bytes>(pixels.get());
+    pixels.release();
+    return buffer;
+}
+
+}
+
+Surface::Surface(int32_t width, int32_t height, uint8_t bpp, Palette palette) :
+    _bpp(bpp), _Bpp(bpp % 8 == 0 ? bpp / 8 : 0), _width(width), _height(height),
+    _pitch(checkedPitch(width, height, _Bpp)),
+    _pixels(ownPixels(std::make_unique<uint8_t[]>(size()))),
+    _palette(std::move(palette))
+{
 }
 
 Surface::Surface(uint8_t *buffer, int32_t width, int32_t height, uint8_t bpp, Palette palette) :
-    _bpp(bpp), _Bpp(bpp/8), _width(width), _height(height), _pitch(width*(_Bpp)),
-    _pixels(new Bytes(buffer)), _palette(palette)
+    // Adopt the array before validation, including when construction fails.
+    _bpp(bpp), _Bpp(bpp % 8 == 0 ? bpp / 8 : 0), _width(width), _height(height), _pitch(0),
+    _pixels(ownPixels(std::unique_ptr<uint8_t[]>(buffer))), _palette(std::move(palette))
 {
+    _pitch = checkedPitch(width, height, _Bpp);
+    if (!buffer)
+        throw Exception(LOG_ERROR, "Surface", "Missing pixel buffer");
 }
 
 Surface::Surface(const Surface &surface) :
     _bpp(surface._bpp), _Bpp(surface._Bpp), _width(surface._width), _height(surface._height),
-    _pitch(surface._pitch), _pixels(new Bytes(new uint8_t[surface.size()])), _palette(surface._palette)
+    _pitch(surface._pitch), _pixels(), _palette(surface._palette)
 {
-    if(*this)
-       memcpy(*this, surface, size());
+    if (surface._pixels)
+    {
+        auto copy = std::make_unique_for_overwrite<uint8_t[]>(size());
+        std::memcpy(copy.get(), static_cast<uint8_t*>(surface), size());
+        _pixels = ownPixels(std::move(copy));
+    }
 }
 
-Surface::~Surface() {
+Surface::Surface(Surface &&surface) : Surface()
+{
+    swap(surface);
 }
+
+Surface &Surface::operator=(const Surface &surface)
+{
+    if (this != &surface)
+    {
+        Surface copy(surface);
+        swap(copy);
+    }
+    return *this;
+}
+
+Surface &Surface::operator=(Surface &&surface)
+{
+    if (this != &surface)
+    {
+        Surface moved(std::move(surface));
+        swap(moved);
+    }
+    return *this;
+}
+
+void Surface::swap(Surface &surface)
+{
+    using std::swap;
+    swap(_palette, surface._palette);
+    swap(_bpp, surface._bpp);
+    swap(_Bpp, surface._Bpp);
+    swap(_width, surface._width);
+    swap(_height, surface._height);
+    swap(_pitch, surface._pitch);
+    swap(_pixels, surface._pixels);
+}
+
+Surface::~Surface() = default;
 
 bool Surface::scalePrecondition(Scaler scaler)
 {
@@ -39,18 +103,15 @@ bool Surface::scalePrecondition(Scaler scaler)
 
 Surface Surface::getScaled(Scaler scaler)
 {
-    Surface scaled;
-    switch(scaler) {
-	case Scale2X:
-	case Scale2X3:
-	case Scale2X4:
-	case Scale3X:
-	case Scale4X:
-	    scaled = Surface(_width * (scaler & ((1<<8)-1)), _height * (scaler>>8), _bpp, _palette);
-    	break;
-	default:
-	    throw(Exception(LOG_ERROR, __FUNCTION__, "getScaled(): Unsupported scaler"));
-    }
+    if (!scalePrecondition(scaler))
+        throw Exception(LOG_ERROR, __FUNCTION__, "Unsupported scaler or input dimensions");
+
+    const int sx = scaler & 0xff;
+    const int sy = scaler >> 8;
+    if (_height > std::numeric_limits<int32_t>::max() / sy)
+        throw Exception(LOG_ERROR, __FUNCTION__, "Scaled image is too large");
+
+    Surface scaled(_width * sx, _height * sy, _bpp, _palette);
     scale(scaler, static_cast<uint8_t*>(scaled), scaled._pitch, static_cast<uint8_t*>(*this), _pitch, _Bpp, _width, _height);
     return scaled;
 }

@@ -10,7 +10,7 @@ import tempfile
 import unittest
 import wave
 
-from pyeastwood import CpsFile, FMT_S16LE, I_LINEAR, MapFile, PakFile, PalFile, StringFile, VocFile
+from pyeastwood import CpsFile, FMT_S16LE, I_LINEAR, MapFile, PakFile, PalFile, ShpFile, StringFile, VocFile, WsaFile
 
 CLI = Path(__file__).resolve().parents[1] / "eastwood.py"
 FIXTURES = Path(__file__).resolve().parents[2] / "test"
@@ -84,6 +84,46 @@ class SmokeTest(unittest.TestCase):
         tilemap.write_bytes(struct.pack("<HHH", 1, 0, 1))
         self.run_cli("--icn", icn, "-p", palette, "-m", tilemap, "--tiles", "0", "-o", output)
         self.assertEqual(struct.unpack_from("<ii", output.read_bytes(), 18), (16, 8))
+
+    def test_wsa_count_index_and_continuation(self):
+        def make_animation(path, first, second):
+            header = struct.pack("<6H3I", 2, 4, 4, 1024, 24, 0, 0, 0, 0)
+            frames = b"".join(bytes((0x85, 1, color, 0x80, 0, 0, 0x80))
+                              for color in (first, second))
+            path.write_bytes(header + frames)
+
+        palette = self.directory / "test.pal"
+        palette.write_bytes(bytes(768))
+        first = self.directory / "first.wsa"
+        second = self.directory / "second.wsa"
+        make_animation(first, 0x11, 0x22)
+        make_animation(second, 0x44, 0x88)
+        pal = PalFile(palette.read_bytes()).getPalette()
+        animation = WsaFile(first.read_bytes(), pal)
+        self.assertEqual(animation.getSurface(1).getPixels()[0], 0x33)
+        self.assertEqual(animation.getSurface(0).getPixels()[0], 0x11)
+        self.assertEqual(animation.getSurface(1).getPixels()[0], 0x33)
+        self.assertEqual(self.run_cli("--wsa", first, "-p", palette, "-c", second, "-n").stdout.strip(), "4")
+
+        continued = WsaFile(second.read_bytes(), pal, animation.getSurface(1))
+        output = self.directory / "last.bmp"
+        self.run_cli("--wsa", first, "-p", palette, "-c", second, "-i", "-1", "-o", output)
+        self.assertEqual(output.read_bytes(), continued.getSurface(1).saveBMP())
+        self.run_cli("--wsa", first, "-p", palette, "-c", second, "--all", "frame")
+        self.assertEqual((self.directory / "frame-02.bmp").read_bytes(),
+                         continued.getSurface(0).saveBMP())
+
+    def test_shp_reused_frames_and_cli_tiles(self):
+        palette = FIXTURES / "temperat.pal"
+        sprite = FIXTURES / "mouse.shp"
+        shp = ShpFile(sprite.read_bytes(), PalFile(palette.read_bytes()).getPalette())
+        self.assertGreater(shp.getSurface(31).width, 0)
+        first = shp.getSurface(0)
+        output = self.directory / "tiles.bmp"
+        self.run_cli("--shp", sprite, "-p", palette, "--size", "2x1", "--tiles", "0,0",
+                     "-o", output)
+        self.assertEqual(struct.unpack_from("<ii", output.read_bytes(), 18),
+                         (first.width * 2, first.height))
 
     def test_pak_binding(self):
         name = "DATA.BIN"
