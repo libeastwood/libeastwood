@@ -16,6 +16,7 @@ public:
 
 protected:
     void decodeRLE(uint8_t *image_out);
+    void decodeRLE(uint8_t *image_out, std::streamsize encodedBytes);
     int decode80(uint8_t *image_out, uint32_t checksum);
     static int decode80(IStream &input, uint8_t *image_out, uint32_t checksum);
     static int decode40(const unsigned char *image_in, unsigned char *image_out);

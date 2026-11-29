@@ -368,8 +368,19 @@ static void set_algorythm( OPL_CH *CH)
 	CH->connect2 = carrier;
 }
 
+enum { LAST_RATE_BASE = 15 * 4, MAX_KEY_SCALE_RATE = 15 };
+
+INLINE INT32 envelope_rate(const INT32 *table, const INT32 *rates, int ksr)
+{
+	/* The highest effective rate is already saturated at the preceding entry.
+	 * Reuse it without changing the public FM_OPL layout. */
+	if (rates == table + LAST_RATE_BASE && ksr == MAX_KEY_SCALE_RATE)
+		--ksr;
+	return rates[ksr];
+}
+
 /* ---------- frequency counter for operater update ---------- */
-INLINE void CALC_FCSLOT(OPL_CH *CH,OPL_SLOT *SLOT)
+INLINE void CALC_FCSLOT(FM_OPL *OPL,OPL_CH *CH,OPL_SLOT *SLOT)
 {
 	int ksr;
 
@@ -381,9 +392,9 @@ INLINE void CALC_FCSLOT(OPL_CH *CH,OPL_SLOT *SLOT)
 	{
 		SLOT->ksr = ksr;
 		/* attack , decay rate recalcration */
-		SLOT->evsa = SLOT->AR[ksr];
-		SLOT->evsd = SLOT->DR[ksr];
-		SLOT->evsr = SLOT->RR[ksr];
+		SLOT->evsa = envelope_rate(OPL->AR_TABLE, SLOT->AR, ksr);
+		SLOT->evsd = envelope_rate(OPL->DR_TABLE, SLOT->DR, ksr);
+		SLOT->evsr = envelope_rate(OPL->DR_TABLE, SLOT->RR, ksr);
 	}
 	SLOT->TLL = SLOT->TL + (CH->ksl_base>>SLOT->ksl);
 }
@@ -399,7 +410,7 @@ INLINE void set_mul(FM_OPL *OPL,int slot,int v)
 	SLOT->eg_typ = (v&0x20)>>5;
 	SLOT->vib    = (v&0x40);
 	SLOT->ams    = (v&0x80);
-	CALC_FCSLOT(CH,SLOT);
+	CALC_FCSLOT(OPL,CH,SLOT);
 }
 
 /* set ksl & tl */
@@ -427,11 +438,11 @@ INLINE void set_ar_dr(FM_OPL *OPL,int slot,int v)
 	int dr = v&0x0f;
 
 	SLOT->AR = ar ? &OPL->AR_TABLE[ar<<2] : RATE_0;
-	SLOT->evsa = SLOT->AR[SLOT->ksr];
+	SLOT->evsa = envelope_rate(OPL->AR_TABLE, SLOT->AR, SLOT->ksr);
 	if( SLOT->evm == ENV_MOD_AR ) SLOT->evs = SLOT->evsa;
 
 	SLOT->DR = dr ? &OPL->DR_TABLE[dr<<2] : RATE_0;
-	SLOT->evsd = SLOT->DR[SLOT->ksr];
+	SLOT->evsd = envelope_rate(OPL->DR_TABLE, SLOT->DR, SLOT->ksr);
 	if( SLOT->evm == ENV_MOD_DR ) SLOT->evs = SLOT->evsd;
 }
 
@@ -446,7 +457,7 @@ INLINE void set_sl_rr(FM_OPL *OPL,int slot,int v)
 	SLOT->SL = SL_TABLE[sl];
 	if( SLOT->evm == ENV_MOD_DR ) SLOT->eve = SLOT->SL;
 	SLOT->RR = &OPL->DR_TABLE[rr<<2];
-	SLOT->evsr = SLOT->RR[SLOT->ksr];
+	SLOT->evsr = envelope_rate(OPL->DR_TABLE, SLOT->RR, SLOT->ksr);
 	if( SLOT->evm == ENV_MOD_RR ) SLOT->evs = SLOT->evsr;
 }
 
@@ -597,7 +608,7 @@ static void init_timetables( FM_OPL *OPL , int ARRATE , int DRRATE )
 		OPL->AR_TABLE[i] = rate / ARRATE;
 		OPL->DR_TABLE[i] = rate / DRRATE;
 	}
-	for (i = 60;i < 76;i++)
+	for (i = LAST_RATE_BASE; i < (int)(sizeof(OPL->AR_TABLE) / sizeof(OPL->AR_TABLE[0])); ++i)
 	{
 		OPL->AR_TABLE[i] = EG_AED-1;
 		OPL->DR_TABLE[i] = OPL->DR_TABLE[60];
@@ -981,8 +992,8 @@ static void OPLWriteReg(FM_OPL *OPL, int r, int v)
 			CH->fc = OPL->FN_TABLE[fnum]>>blockRv;
 			CH->kcode = CH->block_fnum>>9;
 			if( (OPL->mode&0x40) && CH->block_fnum&0x100) CH->kcode |=1;
-			CALC_FCSLOT(CH,&CH->SLOT[SLOT1]);
-			CALC_FCSLOT(CH,&CH->SLOT[SLOT2]);
+			CALC_FCSLOT(OPL,CH,&CH->SLOT[SLOT1]);
+			CALC_FCSLOT(OPL,CH,&CH->SLOT[SLOT2]);
 		}
 		return;
 	case 0xc0:

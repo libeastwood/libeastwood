@@ -18,3 +18,7 @@ add_test(NAME resample-pcm COMMAND eastwood-resample-test)
 add_executable(eastwood-pak-close-test pak_close_test.cpp)
 target_link_libraries(eastwood-pak-close-test PRIVATE eastwood)
 add_test(NAME pak-close-failure COMMAND eastwood-pak-close-test)
+
+add_executable(eastwood-opl-smoke-test opl_smoke_test.cpp)
+target_link_libraries(eastwood-opl-smoke-test PRIVATE eastwood)
+add_test(NAME opl-playback COMMAND eastwood-opl-smoke-test)
