@@ -1,3 +1,4 @@
+#include <cstdio>
 #include <iostream>
 #include "eastwood/StdDef.h"
 #include "eastwood/Exception.h"
@@ -216,8 +217,8 @@ std::string StringFile::decodeString(uint16_t offset)
                                case 0x1B: out += static_cast<uint8_t>(220) /*"Ue"*/; break;
                                case 0x62: out += static_cast<uint8_t>(223) /*"ss"*/; break;
                                default: {
-                                            char tmp[20];
-                                            sprintf(tmp,"---Unknown char:%X---",special);
+                                            char tmp[24];
+                                            std::snprintf(tmp, sizeof(tmp), "---Unknown char:%X---", static_cast<unsigned>(special));
                                             out += tmp;
                                         } break;
                            };
@@ -228,8 +229,8 @@ std::string StringFile::decodeString(uint16_t offset)
 
             default: {
                          if((databyte & 0x80) == 0x80) {
-                             char tmp[20];
-                             sprintf(tmp,"---Unknown char:%X---",databyte);
+                             char tmp[24];
+                             std::snprintf(tmp, sizeof(tmp), "---Unknown char:%X---", static_cast<unsigned>(databyte));
                              out += tmp;
                          } else {
                              out += databyte;
