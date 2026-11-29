@@ -10,7 +10,7 @@ import tempfile
 import unittest
 import wave
 
-from pyeastwood import CpsFile, FMT_S16LE, I_LINEAR, MapFile, PakFile, PalFile, ShpFile, StringFile, VocFile, WsaFile
+from pyeastwood import CpsFile, FMT_S16LE, I_LINEAR, IcnFile, MapFile, PakFile, PalFile, ShpFile, StringFile, VocFile, WsaFile
 
 CLI = Path(__file__).resolve().parents[1] / "eastwood.py"
 FIXTURES = Path(__file__).resolve().parents[2] / "test"
@@ -63,7 +63,8 @@ class SmokeTest(unittest.TestCase):
             pal_file.__init__("not a bytes-like object")
         self.assertEqual(pal_file.getPalette().savePAL(), expected)
 
-    def test_icn_count_and_rendering(self):
+    @staticmethod
+    def make_icn():
         def chunk(tag, payload):
             return tag + struct.pack(">I", len(payload)) + payload
 
@@ -74,8 +75,11 @@ class SmokeTest(unittest.TestCase):
             chunk(b"RPAL", bytes(range(16))),
             chunk(b"RTBL", bytes(2)),
         ))
+        return chunk(b"FORM", content)
+
+    def test_icn_count_and_rendering(self):
         icn = self.directory / "tiles.icn"
-        icn.write_bytes(chunk(b"FORM", content))
+        icn.write_bytes(self.make_icn())
         self.assertEqual(self.run_cli("--icn", icn, "-n").stdout.strip(), "2")
         archive = self.directory / "tiles.pak"
         self.run_cli("--pak", archive, "--add", icn)
@@ -100,6 +104,27 @@ class SmokeTest(unittest.TestCase):
         tilemap.write_bytes(struct.pack("<HHH", 1, 0, 1))
         self.run_cli("--icn", icn, "-p", palette, "-m", tilemap, "--tiles", "0", "-o", output)
         self.assertEqual(struct.unpack_from("<ii", output.read_bytes(), 18), (16, 8))
+
+    def test_icn_binding_ownership(self):
+        original = bytearray(self.make_icn())
+        palette = PalFile(bytes(768)).getPalette()
+        tilemap = MapFile(struct.pack("<HHH", 1, 0, 1))
+        references = sys.getrefcount(tilemap)
+        image = IcnFile(original, palette, tilemap)
+        original.extend(b"\x00")
+        self.assertEqual(sys.getrefcount(tilemap), references)
+        self.assertEqual(image.size, 2)
+        self.assertEqual(image.getTiles(0).width, 16)
+
+        rejected = bytearray(self.make_icn())
+        with self.assertRaises(TypeError):
+            image.__init__(rejected, palette, object())
+        rejected.extend(b"\x00")
+        self.assertEqual(image.getTiles(0).width, 16)
+
+        image.__init__(self.make_icn(), palette)
+        self.assertEqual(image.getSurface(0).width, 8)
+        self.assertEqual(sys.getrefcount(tilemap), references)
 
     def test_wsa_count_index_and_continuation(self):
         def make_animation(path, first, second):
