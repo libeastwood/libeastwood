@@ -1,9 +1,4 @@
-#ifndef _WIN32
-#include <sys/types.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#include <fcntl.h>
-#endif
+#include <filesystem>
 
 #include "eastwood/StdDef.h"
 
@@ -13,8 +8,38 @@
 
 namespace eastwood {
 
+namespace {
+
+std::streamoff streamSize(std::istream &stream)
+{
+    const auto pos = stream.tellg();
+    stream.seekg(0, std::ios::end);
+    const auto size = stream.tellg();
+    stream.seekg(pos);
+    return static_cast<std::streamoff>(size);
+}
+
+uint32_t readOffset(std::istream &stream)
+{
+    unsigned char bytes[4] = {};
+    if (!stream.read(reinterpret_cast<char*>(bytes), sizeof(bytes)))
+        return 0;
+    return static_cast<uint32_t>(bytes[0]) |
+        (static_cast<uint32_t>(bytes[1]) << 8) |
+        (static_cast<uint32_t>(bytes[2]) << 16) |
+        (static_cast<uint32_t>(bytes[3]) << 24);
+}
+
+void writeOffset(std::ostream &stream, uint32_t value)
+{
+    for (unsigned shift = 0; shift < 32; shift += 8)
+        stream.put(static_cast<char>((value >> shift) & 0xff));
+}
+
+} // namespace
+
 PakFile::PakFile(std::iostream &stream) :
-    _mode(std::ios::in), _currentFile(), _stream(reinterpret_cast<IOStream&>(stream)), _fileEntries(),
+    _mode(std::ios::in), _currentFile(), _stream(stream), _fileEntries(),
     _fileNames()
 {
     readIndex();
@@ -39,6 +64,7 @@ void PakFile::close() {
                 else
                     insertPadding(_currentFile->second.first, size - _currentFile->second.second);
                 _currentFile->second.second = size;
+                writeIndex(_fileEntries[_fileNames[0]].first);
             }
 
             _stream.seekp(_currentFile->second.first, std::ios::beg);
@@ -116,13 +142,12 @@ void PakFile::open(std::string fileName, std::ios::openmode mode)
 
 bool PakFile::erase(std::string fileName)
 {
-    uint32_t startOffset = _fileEntries[_fileNames[0]].first;
-
     std::transform( fileName.begin(), fileName.end(), fileName.begin(), ::toupper );
 
     _currentFile = _fileEntries.find(fileName);
     if(_currentFile == _fileEntries.end())
         return false;
+    const uint32_t startOffset = _fileEntries[_fileNames[0]].first;
     removeBytes(_currentFile->second.first, _currentFile->second.second);
     for(std::vector<std::string>::iterator it = _fileNames.begin();
             it != _fileNames.end(); ++it) {
@@ -145,7 +170,7 @@ int32_t PakFile::sizediff()
         actualSize = (entry.first + entry.second);
     } else
         actualSize = 0;
-    return (actualSize - _stream.sizeg());
+    return (actualSize - streamSize(_stream));
 }
 
 
@@ -191,17 +216,18 @@ void PakFile::removeBytes(uint32_t offset, uint32_t n)
         left -= nb;
         offset += nb;
     }
-    while(_stream.tellg() != end)
+    _stream.seekp(end - static_cast<std::streamoff>(n));
+    for (uint32_t i = 0; i < n && _stream; ++i)
         _stream.put(0);
 
 }
 
 void PakFile::readIndex()
 {
-    if(!_stream.sizeg())
+    if(!streamSize(_stream))
         return;
     char name[256];
-    uint32_t offset = _stream.getU32LE();
+    uint32_t offset = readOffset(_stream);
 
     while(offset) {
         uint32_t start = offset,
@@ -210,7 +236,7 @@ void PakFile::readIndex()
 	_stream.getline(name, 256, 0);
         LOG_DEBUG("Found file %s", name);
 
-        size = ((offset = _stream.getU32LE()) != 0 ? offset : _stream.sizeg()) - start;
+        size = ((offset = readOffset(_stream)) != 0 ? offset : streamSize(_stream)) - start;
         _fileEntries.insert(make_pair(name, FileEntry(start, size)));
         _fileNames.push_back(name);
     }
@@ -226,11 +252,11 @@ void PakFile::writeIndex(uint32_t firstOffset)
         offset += sizeof(uint32_t) + it->size() + 1;
     }
 
-    if(_stream.sizep() && (move = offset - firstOffset)) {
+    if(streamSize(_stream) && (move = offset - firstOffset)) {
         if(move < 0)
             removeBytes(offset, std::abs(move));
         else
-            insertPadding(offset, move);
+            insertPadding(firstOffset, move);
     }
 
     _stream.seekp(0, std::ios::beg);
@@ -241,54 +267,22 @@ void PakFile::writeIndex(uint32_t firstOffset)
         entry.first = (offset += size);
         size = entry.second;
 
-        _stream.putU32LE(entry.first);
+        writeOffset(_stream, entry.first);
         _stream.write(it->c_str(), it->size());
         _stream.put(0);
     }
-    _stream.putU32LE(0);
+    writeOffset(_stream, 0);
 }
 
 bool truncateFile(const char *fileName, uint32_t size)
 {
-#ifdef _WIN32 // Not tested...
-    HANDLE filehand;
-    uint32_t result;
-
-    /* Modify the file's length */
-    filehand = CreateFile(
-            fileName,
-            GENERIC_READ|GENERIC_WRITE,
-            0,
-            nullptr,
-            OPEN_EXISTING,
-            FILE_FLAG_RANDOM_ACCESS,
-            nullptr
-            );
-    if (filehand == INVALID_HANDLE_VALUE) return false;
-
-    result = SetFilePointer(
-            filehand,
-            size,
-            nullptr,
-            FILE_END
-            ) != INVALID_SET_FILE_POINTER;
-
-    if (result) result = SetEndOfFile( filehand );
-
-    CloseHandle( filehand );
-    return result;
-#else
-    struct stat fileData;
-    uint32_t fileSize;
-    int fd;
-    bool ret = false;
-    if (stat(fileName, &fileData)) return ret;
-    fileSize = fileData.st_size - size;
-    fd = open(fileName, O_RDWR);
-    ret = truncate(fileName, fileSize) == 0;
-    close(fd);
-    return ret;
-#endif
+    std::error_code error;
+    const std::filesystem::path path(fileName);
+    const auto oldSize = std::filesystem::file_size(path, error);
+    if (error || oldSize < size)
+        return false;
+    std::filesystem::resize_file(path, oldSize - size, error);
+    return !error;
 }
 
 }

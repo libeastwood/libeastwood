@@ -51,7 +51,7 @@ class PakFile : public IOStream
 
         std::ios_base::openmode _mode;
         std::map<std::string, FileEntry>::iterator _currentFile;
-        IOStream &_stream;
+        std::iostream &_stream;
         std::map<std::string, FileEntry> _fileEntries;
         std::vector<std::string> _fileNames;
 };
