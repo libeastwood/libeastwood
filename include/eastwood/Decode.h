@@ -27,7 +27,12 @@ protected:
 
 
 
-    IStream &_stream;
+    uint16_t readU16LE();
+    uint32_t readU32LE();
+    std::streamsize streamSize();
+
+    // Read and seek through the caller's original stream, including its state.
+    std::istream &_stream;
     uint16_t _width,
              _height;
     Palette _palette;

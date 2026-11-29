@@ -22,6 +22,10 @@ int main()
     std::istringstream stream(pcx);
     eastwood::PcxFile image(stream);
     auto surface = image.getSurface();
+    if (!stream.good() || stream.tellg() != std::streampos(130) || stream.gcount() != 1) {
+        std::cerr << "Unexpected caller stream state after PCX decoding\n";
+        return 1;
+    }
     if (surface.width() != 2 || surface.height() != 1 || surface.bpp() != 8) {
         std::cerr << "Unexpected PCX surface dimensions or depth\n";
         return 1;
