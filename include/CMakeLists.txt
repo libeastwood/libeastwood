@@ -22,6 +22,7 @@ SET( LIBEASTWOOD_HEADERS
   eastwood/OStream.h
   eastwood/PakFile.h
   eastwood/Palette.h
+  eastwood/PcxFile.h
   eastwood/PalFile.h
   eastwood/ShpFile.h
   eastwood/Sound.h

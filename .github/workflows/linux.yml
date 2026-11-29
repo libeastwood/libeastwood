@@ -57,3 +57,15 @@ jobs:
           env -u PYTHONPATH "$install/bin/eastwood" --help
           PYTHONPATH="$install/lib/eastwood-ci-python" "$PYTHON" -B \
             "$GITHUB_WORKSPACE/python/tests/test_smoke.py" "$install/bin/eastwood"
+
+      - name: Build and run a C++ consumer of the installed library
+        run: |
+          install="$RUNNER_TEMP/eastwood-install"
+          export PKG_CONFIG_PATH="$install/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+          cd "$RUNNER_TEMP"
+          flags=$(pkg-config --cflags --libs libeastwood)
+          libdir=$(pkg-config --variable=libdir libeastwood)
+          "$CXX" -std=gnu++26 "$GITHUB_WORKSPACE/test/installed_pcx_test.cpp" \
+            $flags -o eastwood-pcx-consumer
+          LD_LIBRARY_PATH="$libdir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+            ./eastwood-pcx-consumer
