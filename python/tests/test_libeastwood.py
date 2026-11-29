@@ -115,8 +115,8 @@ class TestPakFile(unittest.TestCase):
             knowngood[f] = [len(data), md5(data).hexdigest()]
         size = getsize(self.filename2)
 
-        buf = "123456789"
-        for i in xrange(0, len(filelist), 2):
+        buf = b"123456789"
+        for i in range(0, len(filelist), 2):
             self.pak2.open(filelist[i], "a+")
             self.pak2.write(buf)
             bufmd5 = md5(self.pak2.read()).hexdigest()
@@ -144,9 +144,9 @@ class TestPakFile(unittest.TestCase):
             knowngood[f] = [len(data), md5(data).hexdigest()]
         size = getsize(self.filename2)
 
-        buf = "123456789"
+        buf = b"123456789"
         bufmd5 = md5(buf).hexdigest()
-        for i in xrange(0, len(filelist), 2):
+        for i in range(0, len(filelist), 2):
             self.pak2.open(filelist[i], "r")
             size -= len(self.pak2.read())
             self.pak2.close()
@@ -189,7 +189,7 @@ class TestPakFile(unittest.TestCase):
         self.pak.delete(f)
         filelist.remove(f)
         
-        buf = "123456789"
+        buf = b"123456789"
         newname = "TEST.TXT"
         self.pak.open(newname, "w")
         self.pak.write(buf)
@@ -212,10 +212,10 @@ class TestPakFile(unittest.TestCase):
     def test_create_new(self): #FIXME:
         pak = PakFile("test-TEST.PAK", True)
         pak.open("SOMEFILE.TXT", "w")
-        pak.write("123456789")
+        pak.write(b"123456789")
         pak.close()
         pak.open("FILETWO.TXT", "w")
-        pak.write("abcdefghijklmnopqrstuvwxyz")
+        pak.write(b"abcdefghijklmnopqrstuvwxyz")
         pak.close()
 
     def tearDown(self):
@@ -304,13 +304,13 @@ class TestMapFile(unittest.TestCase):
 
     def test_total_size(self):
         totalsize = 0
-        for i in xrange(len(self.map)):
+        for i in range(len(self.map)):
             totalsize += len(self.map[i])
         self.assertEqual(totalsize, 716)
 
     def test_total_value(self):
         totalsize = 0
-        for i in xrange(len(self.map)):
+        for i in range(len(self.map)):
             for j in self.map[i]:
                 totalsize += j
         self.assertEqual(totalsize, 168192)
@@ -360,10 +360,10 @@ class TestIcnFile(unittest.TestCase):
                 '4421d8fa47fcd1812b6bef532604d917'
                 )
 
-        for i in xrange(len(self.map)):
+        for i in range(len(self.map)):
             surface = self.icn.getTiles(i, False)
             self.assertEqual(md5(surface.getPixels()).hexdigest(), md5sums[i])
-        for i in xrange(len(self.map)):
+        for i in range(len(self.map)):
             surface = self.icn.getTiles(i, False)
             self.assertEqual(md5(surface.getPixels()).hexdigest(), md5sums[i])
 
@@ -398,7 +398,7 @@ class TestIcnFile(unittest.TestCase):
                 '8c7338dea7bd1d3f459d30ff695304eb',
                 '66c62f25456d518682ac76a279f36515'
                 )
-        for i in xrange(len(self.map)):
+        for i in range(len(self.map)):
             surface = self.icn.getTiles(i, True)
             self.assertEqual(md5(surface.getPixels()).hexdigest(), md5sums[i])
 
@@ -418,7 +418,7 @@ class TestPalette(unittest.TestCase):
         self.assertEqual(len(self.file), len(PAL))
         self.assertEqual(md5(self.file).hexdigest(), md5(PAL).hexdigest())
         newPalette = PalFile(PAL).getPalette()
-        for i in xrange(len(self.palette)):
+        for i in range(len(self.palette)):
             self.assertEqual(self.palette[i], newPalette[i])
 
 class TestShpFile(unittest.TestCase):
@@ -520,7 +520,7 @@ class TestShpFile(unittest.TestCase):
                 (1334, '654bb6f502a66c5bb4ee0e668bdf2f17'),
                 (1334, '561a6b741db474dd1450ba912cde367f')
                 )
-        for i in xrange(self.shp.size):
+        for i in range(self.shp.size):
             surface = self.shp.getSurface(i)
             # We test with saveBMP() to have saveBMP() tested as well 
             bmp = surface.saveBMP()
@@ -623,7 +623,7 @@ class TestSound(unittest.TestCase):
                 'df7033f4be5eca2a53d29808cd13927a',
                 '08191f84cc8b21a877556a2b71dbb522'
                 )
-        for i in xrange(I_SINC_BEST_QUALITY, I_LINEAR+1):
+        for i in range(I_SINC_BEST_QUALITY, I_LINEAR+1):
             resampled = self.sound.getResampled(2, 44100, FMT_S16LE, i)
             self.assertEqual(md5(resampled.getBuffer()).hexdigest(), md5sum[i])
 
@@ -727,7 +727,7 @@ class TestWsaFile(unittest.TestCase):
                 'efa7cc26e0fbb49f2961a880ce7efe63'
                 )
 
-        for i in xrange(self.wsa.size):
+        for i in range(self.wsa.size):
             surface = self.wsa.getSurface(i)
             self.assertEqual(knowngood[i], md5(surface.getPixels()).hexdigest())
 
@@ -757,7 +757,7 @@ class TestWsaFile(unittest.TestCase):
         self.pak.open("INTRO8B.WSA")
         wsa = WsaFile(self.pak.read(), self.pal, firstFrame)
 
-        for i in xrange(wsa.size):
+        for i in range(wsa.size):
             surface = wsa.getSurface(i)
             self.assertEqual(knowngood[i], md5(surface.getPixels()).hexdigest())
 
@@ -795,26 +795,11 @@ class TestWsaFile(unittest.TestCase):
         self.pak.open("INTRO8C.WSA")
         wsa = WsaFile(self.pak.read(), self.pal, firstFrame)
 
-        for i in xrange(wsa.size):
+        for i in range(wsa.size):
             surface = wsa.getSurface(i)
             self.assertEqual(knowngood[i], md5(surface.getPixels()).hexdigest())
 
-def test_main():
-    from test import test_support
-    test_support.run_unittest(TestPakFile)
-    test_support.run_unittest(TestCpsFile)
-    test_support.run_unittest(TestEmcFile)
-    test_support.run_unittest(TestMapFile)
-    test_support.run_unittest(TestIcnFile)
-    test_support.run_unittest(TestPalette)
-    test_support.run_unittest(TestShpFile)
-    test_support.run_unittest(TestSound)    
-    test_support.run_unittest(TestStringFile)
-    test_support.run_unittest(TestSurface)
-    test_support.run_unittest(TestVocFile)
-    test_support.run_unittest(TestWsaFile)
-
 if __name__ == "__main__":
-    test_main()
+    unittest.main()
 
 # vim:ts=4:sw=4:et

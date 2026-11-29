@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 #
 # Python Bindings for libeastwood
@@ -26,7 +26,7 @@ from distutils.ccompiler import get_default_compiler
 descr = "Python bindings for libeastwood"
 long_descr = """PyEastwood provides a python interface for the libeastwood
 library to read and write several data formats used by old Westwood games."""
-version = '0.3.1'
+version = '0.3.2'
 version_define = [('VERSION', '"%s"' % version)]
 
 modules = ['eastwood']
@@ -46,8 +46,7 @@ c_files = [
         'pyvocfile.cpp',
         'pywsafile.cpp'
         ]
-for i in xrange(len(c_files)):
-    c_files[i] = os.path.join("src", c_files[i])
+c_files = [os.path.join("src", name) for name in c_files]
 
 compile_args = []
 link_args = []
@@ -56,10 +55,8 @@ if get_default_compiler() in ('cygwin', 'emx', 'mingw32', 'unix'):
     compile_args.extend(['-fno-strict-aliasing', '-I../include', '-std=gnu++14'])
     warnflags = ['-Wall', '-Wextra', '-pedantic', '-Weffc++']
     compile_args.extend(warnflags)
-    # rpath is really lame, but whatever...
-    link_args.extend(['-L../build/src', '-Wl,-rpath=../build/src'])
 elif get_default_compiler() in ('msvc'):
-    compile_args.append(os.environ['CPPFLAGS'].encode('mbcs'))
+    compile_args.append('/I../include')
 
 
 extens=[Extension('pyeastwood', c_files, extra_compile_args=compile_args, libraries=libraries, extra_link_args=link_args, define_macros=version_define)]
@@ -77,14 +74,14 @@ setup(
     platforms = sys.platform,
     classifiers = [
         'Development Status :: 4 - Beta',
-        'Programming Language :: Python',
+        'Programming Language :: Python :: 3',
         'Topic :: Software Development :: Libraries :: Python Modules',
         'Intended Audience :: Developers',
         'License :: OSI Approved :: GNU General Public License (GPL)',
     ],
     py_modules = modules,
     ext_modules = extens,
-    test_suite = 'tests',
+    python_requires = '>=3.9',
     entry_points = {'console_scripts': ['eastwood=eastwood:main']}
 )
 

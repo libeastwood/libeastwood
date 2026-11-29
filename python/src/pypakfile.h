@@ -14,9 +14,6 @@ struct Py_PakFile {
     eastwood::PakFile *pakFile;
     PyObject *pakFileName;
     std::ios_base::openmode mode;
-#ifdef WITH_THREAD
-    PyThread_type_lock lock;
-#endif
 };
 
 #endif // EASTWOOD_PYTHON_PYPAKFILE_H

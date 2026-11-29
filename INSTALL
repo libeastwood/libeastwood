@@ -1,28 +1,32 @@
-To build this library you need the following:
+To build libeastwood on Linux, install CMake 3.19 or later, a C/C++14
+toolchain, pkg-config, and the libsamplerate development package.
+The Python bindings and CLI also require Python 3.9+ development headers.
+To build the optional SDL wrappers, install the SDL 1.2 and SDL_mixer 1.2
+development packages, or configure without SDL as shown below.
 
-* cmake (http://www.cmake.org)
-* libsamplerate (http://www.mega-nerd.com/SRC/index.html)
+Build and run the smoke tests (no external game data required):
 
-To build the python bindings (required for the command line tool) you
-additionally need:
+    cmake -S . -B build -DLIBEASTWOOD_BUILD_SDL=OFF -DLIBEASTWOOD_BUILD_PYTHON=ON
+    cmake --build build
+    ctest --test-dir build --output-on-failure
 
-* python (http://www.python.org/)
+Run the CLI from the build tree:
 
-To build the SDL_eastwood library you also need:
+    PYTHONPATH="$PWD/build/python" python3 python/eastwood.py --pak FILE.PAK --list
 
-* SDL (http://www.libsdl.org/)
-* SDL_mixer (http://www.libsdl.org/projects/SDL_mixer/)
+Or install to a separate prefix and run it from any directory:
 
-Building of the optional features can be enabled and disabled by the following
-variables:
-LIBEASTWOOD_BUILD_SDL
-LIBEASTWOOD_BUILD_PYTHON
+    cmake --install build --prefix "$HOME/.local"
+    "$HOME/.local/bin/eastwood" --help
 
-For building ie. with python bindings, but without SDL_eastwood on *nix:
-cmake -DLIBEASTWOOD_BUILD_SDL=0 -DLIBEASTWOOD_BUILD_PYTHON=1
-make
+The bindings and eastwood.py are installed in the selected interpreter's
+prefix-relative Python library directory. Set LIBEASTWOOD_PYTHON_INSTALL_DIR
+at configure time to override the destination. For an isolated prefix, add
+that installed Python directory to PYTHONPATH to import pyeastwood directly;
+the installed eastwood launcher locates it automatically.
 
-Additional build instructions might also be found at:
-
-* http://dunelegacy.sourceforge.net/wiki/index.php/Linux-howto
-
+Binary binding inputs and outputs use bytes (or bytes-like inputs). Text
+such as archive entry names, script mode, and decoded game strings uses str.
+To run the older integration suite, supply your own game archives under
+DUNE2/ and set PYTHONPATH to the build's python directory before running
+python/tests/test_libeastwood.py.

@@ -1,36 +1,29 @@
-#!/bin/env python
+#!/usr/bin/env python3
 
-from sys import argv
-from optparse import *
+import sys
+from optparse import OptionGroup, OptionParser
 from pyeastwood import *
-from os.path import exists, join
+from os.path import basename, exists, join
 from os import makedirs
 
 def openFile(filename):
-    fname = filename.split(":")
+    fname = filename.split(":", 1)
     if len(fname) == 2:
         f = PakFile(fname[0])
         f.open(fname[1])
     else:
-        f = open(fname[0])
+        f = open(fname[0], "rb")
     return f
 
 
 class SubOptionParser(OptionParser):
     def __init__(self, *args, **kwargs):
-        usage = "usage: %%prog %s [options] arg" % argv[1]
+        usage = "usage: %prog [options]"
         OptionParser.__init__(self, usage, *args, **kwargs)
         self.add_option("-o", "--output", dest="output", help="save to OUTPUT")
 
-    def parse_args(self, args):
-        if len(args) == 1 or args[1] == '-h' or args[1] == '--help':
-            args.pop(0)
-        if len(args) == 0:
-            args.append("--help")
-        return OptionParser.parse_args(self, args)
-
     def process(self):
-        (self.options, self.args) = self.parse_args(argv[1:])
+        self.options, self.args = self.parse_args(self.command_args or ["--help"])
 
     def postProcess(self):
         pass
@@ -82,9 +75,9 @@ class SoundOptionParser(SubOptionParser):
                 elif self.options.resample == "sinc_best_quality":
                     interpolator = I_SINC_BEST_QUALITY
                 else:
-                    parser.error("Invalid resampler: %s" % self.options.resample)
+                    self.error("Invalid resampler: %s" % self.options.resample)
                 self.sound = self.sound.getResampled(channels, frequency, format, interpolator)
-            out = open(self.options.output, "w")
+            out = open(self.options.output, "wb")
             out.write(self.sound.saveWAV())
             out.close()
 
@@ -123,9 +116,9 @@ class SurfaceOptionParser(SubOptionParser):
                 elif self.options.scale == "4x":
                     scaler = Scale4X
                 else:
-                    parser.error("Invalid scaler: %s" % self.options.scale)
+                    self.error("Invalid scaler: %s" % self.options.scale)
                 self.surface = self.surface.getScaled(scaler)
-            out = open(self.options.output, "w")
+            out = open(self.options.output, "wb")
             out.write(self.surface.saveBMP())
             out.close()
 
@@ -144,41 +137,43 @@ class PakOptionParser(SubOptionParser):
     def process(self):
         SubOptionParser.process(self)
         
+        if not self.options.pakfile:
+            self.error("a PAK file is required")
         if not exists(self.options.pakfile) and self.options.addfile:
             pak = PakFile(self.options.pakfile, create=True)
         else:
             pak = PakFile(self.options.pakfile)
 
         if self.options.addfile:
-            pak.open(self.options.addfile, "w")
-            f = open(options.addfile, "r")
-            pak.write(f.read())
-            f.close()
-            pak.close()
+            with open(self.options.addfile, "rb") as infile:
+                pak.open(basename(self.options.addfile), "w")
+                pak.write(infile.read())
+                pak.close()
     
-        elif self.options.extract and self.options.output:
-            pak = PakFile(self.options.pakfile)
+        elif self.options.extract:
+            if not self.options.output:
+                self.error("--extract requires --output")
             pak.open(self.options.extract)
-            out = open(self.options.output, "w")
+            out = open(self.options.output, "wb")
             out.write(pak.read())
             out.close()
             pak.close()
 
         elif self.options.extractAll:
-            pak = PakFile(self.options.pakfile)
             if not exists(self.options.extractAll):
                 makedirs(self.options.extractAll)
             for f in pak.listfiles():
+                if f in ("", ".", "..") or "/" in f or "\\" in f:
+                    self.error("invalid archive entry name: %r" % f)
                 pak.open(f)
-                out = open("%s" % join(self.options.extractAll, f), "w")
+                out = open("%s" % join(self.options.extractAll, f), "xb")
                 out.write(pak.read())
                 out.close()
                 pak.close()
         
         elif self.options.listfiles:
-            pak = PakFile(self.options.pakfile)
             for f in pak.listfiles():
-                print f
+                print(f)
 
 class MapOptionParser(SubOptionParser):
     def __init__(self, *args, **kwargs):
@@ -198,9 +193,9 @@ class MapOptionParser(SubOptionParser):
         map = MapFile(f.read())
 
         if self.options.size:
-            print len(map)
+            print(len(map))
         if self.options.index != None:
-            print map[self.options.index]
+            print(map[self.options.index])
 
 class CpsOptionParser(SurfaceOptionParser):
     def __init__(self, *args, **kwargs):
@@ -241,7 +236,7 @@ class IcnOptionParser(SurfaceOptionParser):
             f = openFile(self.options.mapfile)
             self.map = MapFile(f.read())
             f.close()
-        elif self.options.tiles:
+        elif self.options.tiles is not None:
             self.error("Tile map (--map) is required")
 
         if not (self.options.index != None or self.options.tiles != None or self.options.size):
@@ -255,7 +250,7 @@ class IcnOptionParser(SurfaceOptionParser):
         f.close()
 
         if self.options.size:
-            print icn.size
+            print(icn.size)
         elif self.options.index != None:
             self.surface = icn.getSurface(self.options.index)
         elif self.options.tiles != None:
@@ -268,7 +263,7 @@ class ShpOptionParser(SurfaceOptionParser):
         self.add_option("-i", "--index", type="int", dest="index", default=None,
                 help="get surface at INDEX")
         self.add_option("--size", help="Size in format pictures WxH", dest="shpsize")
-        self.add_option("--tiles", type="int", dest="tiles", default=None,
+        self.add_option("--tiles", dest="tiles", default=None,
                 help="What tiles to use, a list of indexes in the form n,n,...,n")
         self.add_option("-n", action="store_true", default=False,
                 dest="size", help="get number of pictures")
@@ -284,15 +279,13 @@ class ShpOptionParser(SurfaceOptionParser):
         f.close()
 
         if self.options.size:
-            print shp.size
+            print(shp.size)
         elif self.options.index != None:
             self.surface = shp.getSurface(self.options.index)
         elif self.options.shpsize and self.options.tiles != None:
-            w, h = self.options.shpsize.split("x")
-            tiles = self.options.tiles.split(",")
-            for i in xrange(len(tiles)):
-                tiles[i] = int(tiles[i])
-            self.surface = shp.getTiles(w, h, tiles)
+            w, h = (int(value) for value in self.options.shpsize.split("x"))
+            tiles = tuple(int(value) for value in self.options.tiles.split(","))
+            self.surface = shp.getSurfaceArray(w, h, tiles)
 
 class WsaOptionParser(SurfaceOptionParser):
     def __init__(self, *args, **kwargs):
@@ -319,7 +312,7 @@ class WsaOptionParser(SurfaceOptionParser):
 
         surfaces = []
         size = wsa.size
-        for i in xrange(wsa.size):
+        for i in range(wsa.size):
             surfaces.append(wsa.getSurface(i))
 
         if self.options.cont:
@@ -328,11 +321,11 @@ class WsaOptionParser(SurfaceOptionParser):
                 wsa = WsaFile(f.read(), self.palette, surfaces[len(surfaces)-1])
                 f.close()
                 size += wsa.size
-                for i in xrange(wsa.size):
+                for i in range(wsa.size):
                     surfaces.append(wsa.getSurface(i))
 
         if self.options.size:
-            print size
+            print(size)
         elif self.options.index != None:
             self.surface = surfaces[self.options.index]
         elif self.options.all:
@@ -350,8 +343,8 @@ class WsaOptionParser(SurfaceOptionParser):
                     scaler = Scale4X
                 else:
                     self.error("Invalid scaler: %s" % self.options.scale)
-            for i in xrange(len(surfaces)):
-                f = open("%s-%.2d.bmp" % (self.options.all, i), "w")
+            for i in range(len(surfaces)):
+                f = open("%s-%.2d.bmp" % (self.options.all, i), "wb")
                 surface = surfaces[i]
                 if scaler:
                     surface = surface.getScaled(scaler)
@@ -369,6 +362,10 @@ class EmcOptionParser(SubOptionParser):
     def process(self):
         SubOptionParser.process(self)
 
+        if self.options.assemble == self.options.disassemble:
+            self.error("specify exactly one of --assemble and --disassemble")
+        if not self.options.output:
+            self.error("EMC conversion requires --output")
         f = openFile(self.options.emcfile)
         emc = None
         if self.options.assemble:
@@ -378,7 +375,7 @@ class EmcOptionParser(SubOptionParser):
         else:
             self.error("need to specify either --assemble or --disassemble")
         f.close()
-        out = open(self.options.output, "w")
+        out = open(self.options.output, "wb")
         out.write(emc.get())
         out.close()
 
@@ -401,7 +398,7 @@ class StringOptionParser(SubOptionParser):
         f.close()
 
         if self.options.size:
-            print str.size
+            print(str.size)
         elif self.options.index != None:
             if self.options.type:
                 type = None
@@ -415,9 +412,9 @@ class StringOptionParser(SubOptionParser):
                     type = MISSION_WIN
                 else:
                     self.error("Invalid mission type: %s" % self.options.type)
-                print str.getMissionString(self.options.index, type)
+                print(str.getMissionString(self.options.index, type))
             else:
-                print str.getString(self.options.index)
+                print(str.getString(self.options.index))
 
 class VocOptionParser(SoundOptionParser):
     def __init__(self, *args, **kwargs):
@@ -433,7 +430,8 @@ class VocOptionParser(SoundOptionParser):
 
         self.sound = voc.getSound()
 
-def main(argv = argv):
+def main(argv=None):
+    argv = sys.argv if argv is None else argv
     usage = "usage: %prog [options] arg"
     palette = None
     surface = None
@@ -485,11 +483,17 @@ def main(argv = argv):
     elif options.voc:
         subParser = VocOptionParser()
     else:
-        error("Invalid option: %s" % locargs[0])
+        parser.error("Invalid option: %s" % locargs[0])
 
-    if subParser:
+    # Accept both "--pak FILE" and the historical "--pak --pak FILE" style.
+    subParser.command_args = list(argv[1:])
+    if len(argv) == 2 or argv[2].startswith("-"):
+        subParser.command_args.pop(0)
+    try:
         subParser.process()
         subParser.postProcess()
+    except (OSError, ValueError) as exc:
+        subParser.error(str(exc))
         
 
 if __name__ == "__main__":

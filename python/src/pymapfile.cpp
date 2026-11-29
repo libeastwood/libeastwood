@@ -24,7 +24,7 @@ MapFile_init(Py_MapFile *self, PyObject *args)
 {
     Py_buffer pdata;
     uint16_t size;
-    if (!PyArg_ParseTuple(args, "s*", &pdata))
+    if (!PyArg_ParseTuple(args, "y*", &pdata))
 	return -1;
 
     self->stream = new std::istream(new std::stringbuf(std::string(reinterpret_cast<char*>(pdata.buf), pdata.len)));
@@ -55,6 +55,8 @@ static PyObject *
 MapFile_alloc(PyTypeObject *type, Py_ssize_t nitems)
 {
     Py_MapFile *self = (Py_MapFile *)PyType_GenericAlloc(type, nitems);
+    if (!self)
+        return nullptr;
     self->stream = nullptr;
     self->mapFile = nullptr;
     self->tuple = nullptr;
@@ -93,53 +95,16 @@ static PyMappingMethods MapFile_as_mapping = {
     0
 };
 
-PyTypeObject MapFile_Type = {
-    PyObject_HEAD_INIT(nullptr)
-    0,						/*ob_size*/
-    "pyeastwood.MapFile",			/*tp_name*/
-    sizeof(Py_MapFile),				/*tp_basicsize*/
-    0,						/*tp_itemsize*/
-    (destructor)MapFile_dealloc,		/*tp_dealloc*/
-    0,						/*tp_print*/
-    0,						/*tp_getattr*/
-    0,						/*tp_setattr*/
-    0,						/*tp_compare*/
-    0,						/*tp_repr*/
-    0,						/*tp_as_number*/
-    0,						/*tp_as_sequence*/
-    &MapFile_as_mapping,			/*tp_as_mapping*/
-    0,						/*tp_hash*/
-    0,						/*tp_call*/
-    0,						/*tp_str*/
-    PyObject_GenericGetAttr,			/*tp_getattro*/
-    PyObject_GenericSetAttr,			/*tp_setattro*/
-    0,						/*tp_as_buffer*/
-    Py_TPFLAGS_DEFAULT|Py_TPFLAGS_BASETYPE,	/*tp_flags*/
-    MapFile_init__doc__,			/*tp_doc*/
-    0,						/*tp_traverse*/
-    0,						/*tp_clear*/
-    0,						/*tp_richcompare*/
-    0,						/*tp_weaklistoffset*/
-    0,						/*tp_iter*/
-    0,						/*tp_iternext*/
-    0,						/*tp_methods*/
-    0,						/*tp_members*/
-    0,						/*tp_getset*/
-    0,                      			/*tp_base*/
-    0,                      			/*tp_dict*/
-    0,                      			/*tp_descr_get*/
-    0,                      			/*tp_descr_set*/
-    0,                      			/*tp_dictoffset*/
-    (initproc)MapFile_init,			/*tp_init*/
-    MapFile_alloc,	    			/*tp_alloc*/
-    PyType_GenericNew,	      			/*tp_new*/
-    0,		          			/*tp_free*/
-    0,                      			/*tp_is_gc*/
-    0,						/*tp_bases*/
-    0,						/*tp_mro*/
-    0,						/*tp_cache*/
-    0,						/*tp_subclasses*/
-    0,						/*tp_weaklist*/
-    0,						/*tp_del*/
-    0						/*tp_version_tag*/
-};
+PyTypeObject MapFile_Type = [] {
+    PyTypeObject type = { PyVarObject_HEAD_INIT(nullptr, 0) };
+    type.tp_name = "pyeastwood.MapFile";
+    type.tp_basicsize = sizeof(Py_MapFile);
+    type.tp_dealloc = (destructor)MapFile_dealloc;
+    type.tp_as_mapping = &MapFile_as_mapping;
+    type.tp_flags = Py_TPFLAGS_DEFAULT|Py_TPFLAGS_BASETYPE;
+    type.tp_doc = MapFile_init__doc__;
+    type.tp_init = (initproc)MapFile_init;
+    type.tp_alloc = MapFile_alloc;
+    type.tp_new = PyType_GenericNew;
+    return type;
+}();

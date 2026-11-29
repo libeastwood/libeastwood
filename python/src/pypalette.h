@@ -10,5 +10,6 @@ struct Py_Palette {
 };
 
 extern PyTypeObject Palette_Type;
+PyObject *Palette_wrap(eastwood::Palette *palette);
 
 #endif // EASTWOOD_PYTHON_PYPALETTE_H

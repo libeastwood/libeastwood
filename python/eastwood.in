@@ -1,0 +1,8 @@
+#!@Python3_EXECUTABLE@
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "@module_from_bin@"))
+
+from eastwood import main
+main()

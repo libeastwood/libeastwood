@@ -12,30 +12,30 @@
 
 using namespace eastwood;
 
-static PyObject *
-Surface_new(PyTypeObject *type, PyObject *args, __attribute__((unused)) PyObject *kwargs)
+PyObject *
+Surface_wrap(Surface *surface)
 {
-    Py_Surface *self = nullptr;
-    self = (Py_Surface *)type->tp_alloc(type, 0);
-    if (self != nullptr) {
-	self->surface = reinterpret_cast<Surface*>(args);
-	self->width = self->surface->width();
-	self->height = self->surface->height();
-	self->bpp = self->surface->bpp();
+    auto *self = reinterpret_cast<Py_Surface*>(Surface_Type.tp_alloc(&Surface_Type, 0));
+    if (!self) {
+        delete surface;
+        return nullptr;
     }
-
-    return (PyObject *)self;
+    self->surface = surface;
+    self->width = surface->width();
+    self->height = surface->height();
+    self->bpp = surface->bpp();
+    return reinterpret_cast<PyObject*>(self);
 }
 
 static void
 Surface_dealloc(Py_Surface *self)
 {
     delete self->surface;
-    PyObject_Del((PyObject*)self);
+    Py_TYPE(self)->tp_free(reinterpret_cast<PyObject*>(self));
 }
 
 PyDoc_STRVAR(Surface_getPixels__doc__,
-"getPixels() -> buffer\n\
+"getPixels() -> bytes\n\
 \n\
 Returns the pixel buffer from memory (mainly for debugging).\n\
 ");
@@ -43,7 +43,7 @@ Returns the pixel buffer from memory (mainly for debugging).\n\
 static PyObject *
 Surface_getPixels(Py_Surface *self)
 {
-    return PyBuffer_FromMemory((((uint8_t*)(*self->surface))), self->surface->size());
+    return PyBytes_FromStringAndSize(reinterpret_cast<const char*>(static_cast<uint8_t*>(*self->surface)), self->surface->size());
 }
 
 PyDoc_STRVAR(Surface_getScaled__doc__,
@@ -71,7 +71,7 @@ Surface_getScaled(Py_Surface *self, PyObject *args)
 	return nullptr;
     }
 
-    return Surface_Type.tp_new(&Surface_Type, reinterpret_cast<PyObject*>(scaled), nullptr);
+    return Surface_wrap(scaled);
 }
 
 PyDoc_STRVAR(Surface_saveBMP__doc__,
@@ -98,7 +98,7 @@ Surface_saveBMP(Py_Surface *self)
     }
 
     std::string buf = rdbuf.str();
-    PyObject *ret = PyString_FromStringAndSize(buf.c_str(), buf.size());
+    PyObject *ret = PyBytes_FromStringAndSize(buf.c_str(), buf.size());
     return ret;
 }
 
@@ -110,59 +110,20 @@ static PyMethodDef Surface_methods[] = {
 };
 
 static PyMemberDef Surface_members[] = {
-    {const_cast<char*>("width"), T_USHORT, offsetof(Py_Surface, width), RO, nullptr},
-    {const_cast<char*>("height"), T_USHORT, offsetof(Py_Surface, height), RO, nullptr},
-    {const_cast<char*>("bpp"), T_UBYTE, offsetof(Py_Surface, bpp), RO, nullptr},
+    {const_cast<char*>("width"), T_USHORT, offsetof(Py_Surface, width), READONLY, nullptr},
+    {const_cast<char*>("height"), T_USHORT, offsetof(Py_Surface, height), READONLY, nullptr},
+    {const_cast<char*>("bpp"), T_UBYTE, offsetof(Py_Surface, bpp), READONLY, nullptr},
     {nullptr, 0, 0, 0, nullptr}
 };
 
-PyTypeObject Surface_Type = {
-    PyObject_HEAD_INIT(nullptr)
-    0,						/*ob_size*/
-    "pyeastwood.Surface",			/*tp_name*/
-    sizeof(Py_Surface),				/*tp_basicsize*/
-    0,						/*tp_itemsize*/
-    (destructor)Surface_dealloc,		/*tp_dealloc*/
-    0,						/*tp_print*/
-    0,						/*tp_getattr*/
-    0,						/*tp_setattr*/
-    0,						/*tp_compare*/
-    0,						/*tp_repr*/
-    0,						/*tp_as_number*/
-    0,						/*tp_as_sequence*/
-    0,						/*tp_as_mapping*/
-    0,						/*tp_hash*/
-    0,						/*tp_call*/
-    0,						/*tp_str*/
-    PyObject_GenericGetAttr,			/*tp_getattro*/
-    PyObject_GenericSetAttr,			/*tp_setattro*/
-    0,						/*tp_as_buffer*/
-    Py_TPFLAGS_DEFAULT|Py_TPFLAGS_BASETYPE,	/*tp_flags*/
-    0,						/*tp_doc*/
-    0,						/*tp_traverse*/
-    0,						/*tp_clear*/
-    0,						/*tp_richcompare*/
-    0,						/*tp_weaklistoffset*/
-    0,						/*tp_iter*/
-    0,						/*tp_iternext*/
-    Surface_methods,				/*tp_methods*/
-    Surface_members,				/*tp_members*/
-    0,						/*tp_getset*/
-    0,                      			/*tp_base*/
-    0,                      			/*tp_dict*/
-    0,                      			/*tp_descr_get*/
-    0,                      			/*tp_descr_set*/
-    0,                      			/*tp_dictoffset*/
-    0,						/*tp_init*/
-    PyType_GenericAlloc,    			/*tp_alloc*/
-    Surface_new,	      			/*tp_new*/
-    0,		          			/*tp_free*/
-    0,                      			/*tp_is_gc*/
-    0,						/*tp_bases*/
-    0,						/*tp_mro*/
-    0,						/*tp_cache*/
-    0,						/*tp_subclasses*/
-    0,						/*tp_weaklist*/
-    0,						/*tp_del*/
-    0						/*tp_version_tag*/
-};
+PyTypeObject Surface_Type = [] {
+    PyTypeObject type = { PyVarObject_HEAD_INIT(nullptr, 0) };
+    type.tp_name = "pyeastwood.Surface";
+    type.tp_basicsize = sizeof(Py_Surface);
+    type.tp_dealloc = (destructor)Surface_dealloc;
+    type.tp_flags = Py_TPFLAGS_DEFAULT;
+    type.tp_methods = Surface_methods;
+    type.tp_members = Surface_members;
+    type.tp_alloc = PyType_GenericAlloc;
+    return type;
+}();

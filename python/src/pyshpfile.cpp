@@ -28,7 +28,7 @@ ShpFile_init(Py_ShpFile *self, PyObject *args)
 {
     Py_buffer pdata;
     PyObject *palObject = nullptr;
-    if (!PyArg_ParseTuple(args, "s*O", &pdata, &palObject))
+    if (!PyArg_ParseTuple(args, "y*O", &pdata, &palObject))
 	return -1;
 
     self->stream = new std::istream(new std::stringbuf(std::string(reinterpret_cast<char*>(pdata.buf), pdata.len)));
@@ -61,6 +61,8 @@ static PyObject *
 ShpFile_alloc(PyTypeObject *type, Py_ssize_t nitems)
 {
     Py_ShpFile *self = (Py_ShpFile *)PyType_GenericAlloc(type, nitems);
+    if (!self)
+        return nullptr;
     self->shpFile = nullptr;
     self->stream = nullptr;
 
@@ -76,7 +78,7 @@ ShpFile_dealloc(Py_ShpFile *self)
 	delete self->stream->rdbuf();
     	delete self->stream;
     }
-    PyObject_Del((PyObject*)self);
+    Py_TYPE(self)->tp_free(reinterpret_cast<PyObject*>(self));
 }
 
 PyDoc_STRVAR(ShpFile_getSurface__doc__,
@@ -103,7 +105,7 @@ ShpFile_getSurface(Py_ShpFile *self, PyObject *args)
 	return nullptr;
     }
 
-    PyObject *pysurface = Surface_Type.tp_new(&Surface_Type, reinterpret_cast<PyObject*>(surface), nullptr);
+    PyObject *pysurface = Surface_wrap(surface);
     return pysurface;
 }
 
@@ -126,16 +128,25 @@ ShpFile_getSurfaceArray(Py_ShpFile *self, PyObject *args)
 	PyErr_SetString(PyExc_TypeError, "Third argument must be a tuple!");
 	return nullptr;
     }
-    std::vector<uint32_t> tiles(PyTuple_Size(array));
-    for(uint16_t i = 0; i < tiles.size(); i++) {
-	PyObject *item = PyTuple_GetItem(array, i);
-	if(!item)
-	    return nullptr;
-	tiles[i] = PyInt_AsLong(item);
+    const Py_ssize_t count = PyTuple_GET_SIZE(array);
+    if (!x || !y || count != x * y) {
+        PyErr_SetString(PyExc_ValueError, "expected exactly width * height tiles");
+        return nullptr;
+    }
+    std::vector<uint32_t> tiles(count);
+    for (Py_ssize_t i = 0; i < count; ++i) {
+        const auto value = PyLong_AsUnsignedLong(PyTuple_GET_ITEM(array, i));
+        if (PyErr_Occurred())
+            return nullptr;
+        if (value > UINT32_MAX) {
+            PyErr_SetString(PyExc_OverflowError, "tile index does not fit in 32 bits");
+            return nullptr;
+        }
+        tiles[i] = static_cast<uint32_t>(value);
     }
 
     try {
-    	surface = new Surface(self->shpFile->getSurfaceArray(x,y, &tiles.front()));
+        surface = new Surface(self->shpFile->getSurfaceArray(x,y, tiles.data()));
     } catch(Exception e) {
 	PyErr_Format(PyExc_Exception, "%s: %s", e.getLocation().c_str(), e.getMessage().c_str());
 	return nullptr;
@@ -144,7 +155,7 @@ ShpFile_getSurfaceArray(Py_ShpFile *self, PyObject *args)
 	return nullptr;
     }
 
-    PyObject *pysurface = Surface_Type.tp_new(&Surface_Type, reinterpret_cast<PyObject*>(surface), nullptr);
+    PyObject *pysurface = Surface_wrap(surface);
     return pysurface;
 }
 
@@ -155,57 +166,21 @@ static PyMethodDef ShpFile_methods[] = {
 };
 
 static PyMemberDef ShpFile_members[] = {
-    {const_cast<char*>("size"), T_USHORT, offsetof(Py_ShpFile, size), RO, nullptr},
+    {const_cast<char*>("size"), T_USHORT, offsetof(Py_ShpFile, size), READONLY, nullptr},
     {nullptr, 0, 0, 0, nullptr}
 };
 
-PyTypeObject ShpFile_Type = {
-    PyObject_HEAD_INIT(nullptr)
-    0,						/*ob_size*/
-    "pyeastwood.ShpFile",			/*tp_name*/
-    sizeof(Py_ShpFile),				/*tp_basicsize*/
-    0,						/*tp_itemsize*/
-    (destructor)ShpFile_dealloc,		/*tp_dealloc*/
-    0,						/*tp_print*/
-    0,						/*tp_getattr*/
-    0,						/*tp_setattr*/
-    0,						/*tp_compare*/
-    0,						/*tp_repr*/
-    0,						/*tp_as_number*/
-    0,						/*tp_as_sequence*/
-    0,						/*tp_as_mapping*/
-    0,						/*tp_hash*/
-    0,						/*tp_call*/
-    0,						/*tp_str*/
-    PyObject_GenericGetAttr,			/*tp_getattro*/
-    PyObject_GenericSetAttr,			/*tp_setattro*/
-    0,						/*tp_as_buffer*/
-    Py_TPFLAGS_DEFAULT|Py_TPFLAGS_BASETYPE,	/*tp_flags*/
-    ShpFile_init__doc__,			/*tp_doc*/
-    0,						/*tp_traverse*/
-    0,						/*tp_clear*/
-    0,						/*tp_richcompare*/
-    0,						/*tp_weaklistoffset*/
-    0,						/*tp_iter*/
-    0,						/*tp_iternext*/
-    ShpFile_methods,				/*tp_methods*/
-    ShpFile_members,				/*tp_members*/
-    0,						/*tp_getset*/
-    0,                      			/*tp_base*/
-    0,                      			/*tp_dict*/
-    0,                      			/*tp_descr_get*/
-    0,                      			/*tp_descr_set*/
-    0,                      			/*tp_dictoffset*/
-    (initproc)ShpFile_init,			/*tp_init*/
-    ShpFile_alloc,	    			/*tp_alloc*/
-    PyType_GenericNew,	      			/*tp_new*/
-    0,		          			/*tp_free*/
-    0,                      			/*tp_is_gc*/
-    0,						/*tp_bases*/
-    0,						/*tp_mro*/
-    0,						/*tp_cache*/
-    0,						/*tp_subclasses*/
-    0,						/*tp_weaklist*/
-    0,						/*tp_del*/
-    0						/*tp_version_tag*/
-};
+PyTypeObject ShpFile_Type = [] {
+    PyTypeObject type = { PyVarObject_HEAD_INIT(nullptr, 0) };
+    type.tp_name = "pyeastwood.ShpFile";
+    type.tp_basicsize = sizeof(Py_ShpFile);
+    type.tp_dealloc = (destructor)ShpFile_dealloc;
+    type.tp_flags = Py_TPFLAGS_DEFAULT|Py_TPFLAGS_BASETYPE;
+    type.tp_doc = ShpFile_init__doc__;
+    type.tp_methods = ShpFile_methods;
+    type.tp_members = ShpFile_members;
+    type.tp_init = (initproc)ShpFile_init;
+    type.tp_alloc = ShpFile_alloc;
+    type.tp_new = PyType_GenericNew;
+    return type;
+}();

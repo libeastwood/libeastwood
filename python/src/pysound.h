@@ -12,5 +12,6 @@ struct Py_Sound {
 };
 
 extern PyTypeObject Sound_Type;
+PyObject *Sound_wrap(eastwood::Sound *sound);
 
 #endif // EASTWOOD_PYTHON_PYSOUND_H

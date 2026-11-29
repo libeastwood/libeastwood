@@ -12,5 +12,6 @@ struct Py_Surface {
 };
 
 extern PyTypeObject Surface_Type;
+PyObject *Surface_wrap(eastwood::Surface *surface);
 
 #endif // EASTWOOD_PYTHON_PYSURFACE_H

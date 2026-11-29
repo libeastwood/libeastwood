@@ -1,21 +1,52 @@
-ADD_CUSTOM_COMMAND(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/pyeastwood.so ${CMAKE_CURRENT_BINARY_DIR}/eastwood.py
-    POST_BUILD
-    COMMAND CPPFLAGS="-I${LIBEASTWOOD_SOURCE_DIR}/include" LDFLAGS="-L${CMAKE_CURRENT_BINARY_DIR}/../src" ${PYTHON_EXECUTABLE} setup.py build -t "${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/pyeastwood.dir" --build-lib "${CMAKE_CURRENT_BINARY_DIR}/lib"
-    COMMAND touch ${LIBEASTWOOD_SOURCE_DIR}/python/CMakeLists.txt
-    WORKING_DIRECTORY ${LIBEASTWOOD_SOURCE_DIR}/python
-    DEPENDS eastwood
-    VERBATIM
-    )
-ADD_CUSTOM_TARGET(pyeastwood ALL
-    DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/pyeastwood.so)
-
-INSTALL(CODE "
-    set( ENV{CPPFLAGS} -I${LIBEASTWOOD_SOURCE_DIR}/include )
-    set( ENV{LDFLAGS} -L${CMAKE_CURRENT_BINARY_DIR}/../src )
-    set( ENV{PWD} ${CMAKE_CACHEFILE_DIR} )
-    execute_process(
-	COMMAND ${PYTHON_EXECUTABLE} setup.py build -t \"${CMAKE_CURRENT_BINARY_DIR}/CMakeFiles/pyeastwood.dir\" --build-lib \"${CMAKE_CURRENT_BINARY_DIR}/lib\" install --prefix \"${CMAKE_INSTALL_PREFIX}\" --root \"$ENV{DESTDIR}\"
-        WORKING_DIRECTORY ${LIBEASTWOOD_SOURCE_DIR}/python
-        )
-    "
+Python3_add_library(pyeastwood MODULE WITH_SOABI
+    src/pyeastwood.cpp
+    src/pycpsfile.cpp
+    src/pyemcfile.cpp
+    src/pyicnfile.cpp
+    src/pymapfile.cpp
+    src/pypakfile.cpp
+    src/pypalette.cpp
+    src/pypalfile.cpp
+    src/pyshpfile.cpp
+    src/pysound.cpp
+    src/pystringfile.cpp
+    src/pysurface.cpp
+    src/pyvocfile.cpp
+    src/pywsafile.cpp
 )
+target_include_directories(pyeastwood PRIVATE "${LIBEASTWOOD_SOURCE_DIR}/include")
+target_compile_definitions(pyeastwood PRIVATE VERSION="${VERSION}")
+target_link_libraries(pyeastwood PRIVATE eastwood)
+
+# Let packagers override the destination; the default follows the selected
+# interpreter's prefix layout without pinning it to the build machine.
+execute_process(
+    COMMAND "${Python3_EXECUTABLE}" -c
+        "import os, sysconfig; print(os.path.relpath(sysconfig.get_path('platlib', 'posix_prefix', vars={'base': '/eastwood', 'platbase': '/eastwood'}), '/eastwood'))"
+    OUTPUT_VARIABLE python_install_default
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    COMMAND_ERROR_IS_FATAL ANY
+)
+set(LIBEASTWOOD_PYTHON_INSTALL_DIR "${python_install_default}" CACHE STRING
+    "Python module directory relative to the installation prefix (or an absolute path)")
+get_filename_component(python_install_full "${LIBEASTWOOD_PYTHON_INSTALL_DIR}"
+    ABSOLUTE BASE_DIR "${CMAKE_INSTALL_PREFIX}")
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    file(RELATIVE_PATH lib_from_module "${python_install_full}" "${CMAKE_INSTALL_FULL_LIBDIR}")
+    set_property(TARGET pyeastwood PROPERTY INSTALL_RPATH "\$ORIGIN/${lib_from_module}")
+endif()
+
+install(TARGETS pyeastwood LIBRARY DESTINATION "${LIBEASTWOOD_PYTHON_INSTALL_DIR}")
+install(FILES eastwood.py DESTINATION "${LIBEASTWOOD_PYTHON_INSTALL_DIR}")
+
+file(RELATIVE_PATH module_from_bin "${CMAKE_INSTALL_FULL_BINDIR}" "${python_install_full}")
+configure_file(eastwood.in "${CMAKE_CURRENT_BINARY_DIR}/eastwood" @ONLY)
+install(PROGRAMS "${CMAKE_CURRENT_BINARY_DIR}/eastwood" DESTINATION "${CMAKE_INSTALL_BINDIR}")
+
+if(BUILD_TESTING)
+    add_test(NAME python-smoke COMMAND "${CMAKE_COMMAND}" -E env
+        "PYTHONPATH=$<TARGET_FILE_DIR:pyeastwood>"
+        "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_smoke.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/eastwood.py")
+endif()

@@ -23,7 +23,7 @@ archive.\n\
 static int
 PakFile_init(Py_PakFile *self, PyObject *args, PyObject *kwargs)
 {
-    char *fileName;
+    const char *fileName;
     PyObject *create = Py_False;
     std::ios_base::openmode mode = std::ios_base::in | std::ios_base::out | std::ios_base::binary;
     static  char *kwlist[] = {const_cast<char*>("filename"), const_cast<char*>("create"), nullptr};
@@ -35,17 +35,12 @@ PakFile_init(Py_PakFile *self, PyObject *args, PyObject *kwargs)
 	PyErr_SetString(PyExc_TypeError, "If given, second argument must be True or False");
 	goto error;
     }
-    self->pakFileName = PyString_FromString(fileName);
+    self->pakFileName = PyBytes_FromString(fileName);
+    if (!self->pakFileName)
+        return -1;
     if(create == Py_True)
 	mode |= std::ios_base::trunc;
 
-#ifdef WITH_THREAD
-    self->lock = PyThread_allocate_lock();
-    if (!self->lock) {
-	PyErr_SetString(PyExc_MemoryError, "unable to allocate lock");
-	goto error;
-    }
-#endif
 
     self->stream = new std::fstream(fileName, mode);
     if(!self->stream->good()) {
@@ -58,12 +53,6 @@ PakFile_init(Py_PakFile *self, PyObject *args, PyObject *kwargs)
     return 0;
 
 error:
-#ifdef WITH_THREAD
-    if (self->lock) {
-	PyThread_free_lock(self->lock);
-	self->lock = nullptr;
-    }
-#endif
     return -1;
 }
 
@@ -71,11 +60,12 @@ static PyObject *
 PakFile_alloc(PyTypeObject *type, Py_ssize_t nitems)
 {
     Py_PakFile *self = (Py_PakFile *)PyType_GenericAlloc(type, nitems);
+    if (!self)
+        return nullptr;
     self->pakFile = nullptr;
     self->stream = nullptr;
     self->pakFileName = nullptr;
     self->mode = std::ios_base::binary;
-    self->lock = nullptr;
 
     return (PyObject *)self;
 }
@@ -91,12 +81,10 @@ than once without error.\n\
 static PyObject *
 PakFile_close(Py_PakFile *self)
 {
-    ACQUIRE_LOCK(self);
 
     self->pakFile->close();
     self->mode = std::ios_base::binary;
 
-    RELEASE_LOCK(self);
 
     Py_RETURN_NONE;
 }
@@ -107,14 +95,10 @@ PakFile_dealloc(Py_PakFile *self)
     if(self->pakFile) {
     	int32_t sizediff = self->pakFile->sizediff();
     	if(sizediff < 0)
-    	    truncateFile(PyString_AsString(self->pakFileName), std::abs(sizediff));
+            truncateFile(PyBytes_AS_STRING(self->pakFileName), std::abs(sizediff));
     }
 
     Py_XDECREF(self->pakFileName);
-#ifdef WITH_THREAD
-    if (self->lock)
-	PyThread_free_lock(self->lock);
-#endif
 
     if(self->pakFile)
 	delete self->pakFile;
@@ -122,7 +106,7 @@ PakFile_dealloc(Py_PakFile *self)
 	self->stream->close();
 	delete self->stream;
     }
-    PyObject_Del((PyObject*)self);
+    Py_TYPE(self)->tp_free(reinterpret_cast<PyObject*>(self));
 }
 
 PyDoc_STRVAR(PakFile_listfiles__doc__,
@@ -135,8 +119,17 @@ static PyObject *
 PakFile_listfiles(Py_PakFile *self)
 {
     PyObject *fileList = PyTuple_New(self->pakFile->entries());
-    for(uint32_t i = 0; i < self->pakFile->entries(); i++)
-	PyTuple_SetItem(fileList, i, PyString_FromString(self->pakFile->getFileName(i).c_str()));
+    if (!fileList)
+        return nullptr;
+    for (uint32_t i = 0; i < self->pakFile->entries(); ++i) {
+        auto name = self->pakFile->getFileName(i);
+        PyObject *entry = PyUnicode_DecodeFSDefaultAndSize(name.data(), name.size());
+        if (!entry) {
+            Py_DECREF(fileList);
+            return nullptr;
+        }
+        PyTuple_SET_ITEM(fileList, i, entry);
+    }
     return fileList;
 }
 
@@ -169,7 +162,8 @@ PakFile_open(Py_PakFile *self, PyObject *args, PyObject *kwargs)
     bool error = false;
     static char *kwlist[] = {const_cast<char*>("name"), const_cast<char*>("mode"), nullptr};
 
-    PakFile_close(self);
+    self->pakFile->close();
+    self->mode = std::ios_base::binary;
 
     if (!PyArg_ParseTupleAndKeywords(args, kwargs, "s|s:open", kwlist, &name, &mode))
 	return nullptr;
@@ -210,7 +204,8 @@ static PyObject *
 PakFile_delete(Py_PakFile *self, PyObject *args)
 {
     const char *name = nullptr;
-    PakFile_close(self);
+    self->pakFile->close();
+    self->mode = std::ios_base::binary;
 
     if (!PyArg_ParseTuple(args, "s:delete", &name))
 	return nullptr;
@@ -221,50 +216,52 @@ PakFile_delete(Py_PakFile *self, PyObject *args)
 }
 
 PyDoc_STRVAR(PakFile_read__doc__,
-"read([size]) -> string\n\
+"read([size]) -> bytes\n\
 \n\
-Read at most size uncompressed bytes, returned as a string. If the size\n\
+Read at most size uncompressed bytes, returned as bytes. If the size\n\
 argument is negative or omitted, read until EOF is reached.\n\
 ");
 
 static PyObject *
 PakFile_read(Py_PakFile *self, PyObject *args)
 {
-    std::streamoff offset = static_cast<std::streamoff>(self->pakFile->tellg());
-    size_t bytesrequested = -1,
-	   left = self->pakFile->sizeg() - offset;
-    PyObject *v = nullptr;
-
-    if (!PyArg_ParseTuple(args, "|l:read", &bytesrequested))
-	return nullptr;
-
-    ACQUIRE_LOCK(self);
-    if (bytesrequested > left)
-	bytesrequested = left;
-    if (bytesrequested > UINT_MAX) {
-	PyErr_SetString(PyExc_OverflowError,
-		"requested number of bytes is more than a Python string can hold");
-	goto cleanup;
+    Py_ssize_t requested = -1;
+    if (!PyArg_ParseTuple(args, "|n:read", &requested))
+        return nullptr;
+    if (!self->pakFile->is_open()) {
+        PyErr_SetString(PyExc_ValueError, "I/O operation on closed file");
+        return nullptr;
     }
-    v = PyString_FromStringAndSize(nullptr, bytesrequested);
-    if (v == nullptr)
-	goto cleanup;
-
-    Py_BEGIN_ALLOW_THREADS
-    self->pakFile->read(PyString_AS_STRING(v), bytesrequested);
-    Py_END_ALLOW_THREADS
-
-
-cleanup:
-    RELEASE_LOCK(self);
-    return v;
+    if (!(self->mode & std::ios_base::in)) {
+        PyErr_SetString(PyExc_OSError, "file not opened for reading");
+        return nullptr;
+    }
+    if (self->pakFile->eof())
+        return PyBytes_FromStringAndSize("", 0);
+    const std::streamoff left = self->pakFile->sizeg() - self->pakFile->tellg();
+    if (left < 0) {
+        PyErr_SetString(PyExc_OSError, "could not determine the remaining PAK entry size");
+        return nullptr;
+    }
+    const auto count = requested < 0 ? left : std::min<std::streamoff>(requested, left);
+    if (count > PY_SSIZE_T_MAX) {
+        PyErr_SetString(PyExc_OverflowError, "requested data does not fit in a bytes object");
+        return nullptr;
+    }
+    PyObject *result = PyBytes_FromStringAndSize(nullptr, static_cast<Py_ssize_t>(count));
+    if (result && count && !self->pakFile->read(PyBytes_AS_STRING(result), count)) {
+        Py_DECREF(result);
+        PyErr_SetString(PyExc_OSError, "could not read PAK entry");
+        return nullptr;
+    }
+    return result;
 }
 
 
 PyDoc_STRVAR(PakFile_write__doc__,
 "write(data) -> None\n\
 \n\
-Write the 'data' string to file. Note that due to buffering, close() is\n\
+Write the bytes-like 'data' to file. Note that due to buffering, close() is\n\
 needed before the file on disk reflects the data written.\n\
 ");
 
@@ -276,12 +273,11 @@ PakFile_write(Py_PakFile *self, PyObject *args)
     char *buf;
     Py_ssize_t len;
 
-    if (!PyArg_ParseTuple(args, "s*:write", &pbuf))
+    if (!PyArg_ParseTuple(args, "y*:write", &pbuf))
 	return nullptr;
     buf = (char*)pbuf.buf;
     len = pbuf.len;
 
-    ACQUIRE_LOCK(self);
     if(!self->pakFile->is_open()) {
 	PyErr_SetString(PyExc_ValueError,
 		"I/O operation on closed file");
@@ -292,16 +288,13 @@ PakFile_write(Py_PakFile *self, PyObject *args)
 	goto cleanup;
     }
 
-    Py_BEGIN_ALLOW_THREADS
     self->pakFile->write(buf, len);
-    Py_END_ALLOW_THREADS
 
     Py_INCREF(Py_None);
     ret = Py_None;
 
 cleanup:
     PyBuffer_Release(&pbuf);
-    RELEASE_LOCK(self);
     return ret;
 }
 
@@ -318,7 +311,7 @@ PakFile_seek(Py_PakFile *self, PyObject *args, bool in)
 
     if(self->pakFile->good()) {
 	    self->pakFile->seekg(where, std::ios::beg);
-	    self->pakFile->seekg(PyInt_AsLong(offobj), std::ios::cur);
+	    self->pakFile->seekg(PyLong_AsLong(offobj), std::ios::cur);
 	    offset = static_cast<std::streamoff>(in ? self->pakFile->tellg() : self->pakFile->tellp());
     } else if(!self->pakFile->is_open()) {
 	    PyErr_SetString(PyExc_ValueError,
@@ -381,7 +374,7 @@ PakFile_tell(Py_PakFile *self, bool in)
 	goto cleanup;
     }
 
-    ret = PyInt_FromLong(static_cast<uint32_t>(in ? self->pakFile->tellg() : self->pakFile->tellp()));
+    ret = PyLong_FromLong(static_cast<uint32_t>(in ? self->pakFile->tellg() : self->pakFile->tellp()));
 
 cleanup:
     return ret;
@@ -438,53 +431,17 @@ static PyGetSetDef PakFile_getset[] = {
 };
 
 
-PyTypeObject PakFile_Type = {
-    PyObject_HEAD_INIT(nullptr)
-    0,						/*ob_size*/
-    "pyeastwood.PakFile",			/*tp_name*/
-    sizeof(Py_PakFile),				/*tp_basicsize*/
-    0,						/*tp_itemsize*/
-    (destructor)PakFile_dealloc,		/*tp_dealloc*/
-    0,						/*tp_print*/
-    0,						/*tp_getattr*/
-    0,						/*tp_setattr*/
-    0,						/*tp_compare*/
-    0,						/*tp_repr*/
-    0,						/*tp_as_number*/
-    0,						/*tp_as_sequence*/
-    0,						/*tp_as_mapping*/
-    0,						/*tp_hash*/
-    0,						/*tp_call*/
-    0,						/*tp_str*/
-    PyObject_GenericGetAttr,			/*tp_getattro*/
-    PyObject_GenericSetAttr,			/*tp_setattro*/
-    0,						/*tp_as_buffer*/
-    Py_TPFLAGS_DEFAULT|Py_TPFLAGS_BASETYPE,	/*tp_flags*/
-    PakFile_init__doc__,			/*tp_doc*/
-    0,						/*tp_traverse*/
-    0,						/*tp_clear*/
-    0,						/*tp_richcompare*/
-    0,						/*tp_weaklistoffset*/
-    0,						/*tp_iter*/
-    0,						/*tp_iternext*/
-    PakFile_methods,				/*tp_methods*/
-    0,						/*tp_members*/
-    PakFile_getset,				/*tp_getset*/
-    0,                      			/*tp_base*/
-    0,                      			/*tp_dict*/
-    0,                      			/*tp_descr_get*/
-    0,                      			/*tp_descr_set*/
-    0,                      			/*tp_dictoffset*/
-    (initproc)PakFile_init,			/*tp_init*/
-    PakFile_alloc,	    			/*tp_alloc*/
-    PyType_GenericNew,	      			/*tp_new*/
-    0,		          			/*tp_free*/
-    0,                      			/*tp_is_gc*/
-    0,						/*tp_bases*/
-    0,						/*tp_mro*/
-    0,						/*tp_cache*/
-    0,						/*tp_subclasses*/
-    0,						/*tp_weaklist*/
-    0,						/*tp_del*/
-    0						/*tp_version_tag*/
-};
+PyTypeObject PakFile_Type = [] {
+    PyTypeObject type = { PyVarObject_HEAD_INIT(nullptr, 0) };
+    type.tp_name = "pyeastwood.PakFile";
+    type.tp_basicsize = sizeof(Py_PakFile);
+    type.tp_dealloc = (destructor)PakFile_dealloc;
+    type.tp_flags = Py_TPFLAGS_DEFAULT|Py_TPFLAGS_BASETYPE;
+    type.tp_doc = PakFile_init__doc__;
+    type.tp_methods = PakFile_methods;
+    type.tp_getset = PakFile_getset;
+    type.tp_init = (initproc)PakFile_init;
+    type.tp_alloc = PakFile_alloc;
+    type.tp_new = PyType_GenericNew;
+    return type;
+}();

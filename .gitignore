@@ -14,3 +14,4 @@ CPackConfig.cmake
 CPackSourceConfig.cmake
 *.pc*
 *.spec
+__pycache__/

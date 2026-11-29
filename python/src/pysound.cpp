@@ -12,19 +12,19 @@
 
 using namespace eastwood;
 
-static PyObject *
-Sound_new(PyTypeObject *type, PyObject *args, __attribute__((unused)) PyObject *kwargs)
+PyObject *
+Sound_wrap(Sound *sound)
 {
-    Py_Sound *self = nullptr;
-    self = (Py_Sound *)type->tp_alloc(type, 0);
-    if (self != nullptr) {
-	self->sound = reinterpret_cast<Sound*>(args);
-	self->channels = self->sound->channels();
-	self->frequency = self->sound->frequency();
-	self->format = self->sound->format();
+    auto *self = reinterpret_cast<Py_Sound*>(Sound_Type.tp_alloc(&Sound_Type, 0));
+    if (!self) {
+        delete sound;
+        return nullptr;
     }
-
-    return (PyObject *)self;
+    self->sound = sound;
+    self->channels = sound->channels();
+    self->frequency = sound->frequency();
+    self->format = sound->format();
+    return reinterpret_cast<PyObject*>(self);
 }
 
 static void
@@ -32,11 +32,11 @@ Sound_dealloc(Py_Sound *self)
 {
     if(self->sound)
     	delete self->sound;
-    PyObject_Del((PyObject*)self);
+    Py_TYPE(self)->tp_free(reinterpret_cast<PyObject*>(self));
 }
 
 PyDoc_STRVAR(Sound_getBuffer__doc__,
-"getBuffer() -> buffer\n\
+"getBuffer() -> bytes\n\
 \n\
 Returns the sound buffer from memory (mainly for debugging).\n\
 ");
@@ -44,7 +44,7 @@ Returns the sound buffer from memory (mainly for debugging).\n\
 static PyObject *
 Sound_getBuffer(Py_Sound *self)
 {
-    return PyBuffer_FromMemory((((uint8_t*)(*self->sound))), self->sound->size());
+    return PyBytes_FromStringAndSize(reinterpret_cast<const char*>(static_cast<uint8_t*>(*self->sound)), self->sound->size());
 }
 
 PyDoc_STRVAR(Sound_getResampled__doc__,
@@ -72,7 +72,7 @@ Sound_getResampled(Py_Sound *self, PyObject *args)
 	return nullptr;
     }
 
-    return Sound_Type.tp_new(&Sound_Type, reinterpret_cast<PyObject*>(resampled), nullptr);
+    return Sound_wrap(resampled);
 }
 
 PyDoc_STRVAR(Sound_saveWAV__doc__,
@@ -93,7 +93,7 @@ Sound_saveWAV(Py_Sound *self)
 
     self->sound->saveWAV(output);
     std::string buf = rdbuf.str();
-    PyObject *ret = PyString_FromStringAndSize(buf.c_str(), buf.size());
+    PyObject *ret = PyBytes_FromStringAndSize(buf.c_str(), buf.size());
     return ret;
 }
 
@@ -105,59 +105,20 @@ static PyMethodDef Sound_methods[] = {
 };
 
 static PyMemberDef Sound_members[] = {
-    {const_cast<char*>("channels"), T_UBYTE, offsetof(Py_Sound, channels), RO, nullptr},
-    {const_cast<char*>("frequency"), T_UINT, offsetof(Py_Sound, frequency), RO, nullptr},
-    {const_cast<char*>("format"), T_INT, offsetof(Py_Sound, format), RO, nullptr},
+    {const_cast<char*>("channels"), T_UBYTE, offsetof(Py_Sound, channels), READONLY, nullptr},
+    {const_cast<char*>("frequency"), T_UINT, offsetof(Py_Sound, frequency), READONLY, nullptr},
+    {const_cast<char*>("format"), T_INT, offsetof(Py_Sound, format), READONLY, nullptr},
     {nullptr, 0, 0, 0, nullptr}
 };
 
-PyTypeObject Sound_Type = {
-    PyObject_HEAD_INIT(nullptr)
-    0,						/*ob_size*/
-    "pyeastwood.Sound",				/*tp_name*/
-    sizeof(Py_Sound),				/*tp_basicsize*/
-    0,						/*tp_itemsize*/
-    (destructor)Sound_dealloc,			/*tp_dealloc*/
-    0,						/*tp_print*/
-    0,						/*tp_getattr*/
-    0,						/*tp_setattr*/
-    0,						/*tp_compare*/
-    0,						/*tp_repr*/
-    0,						/*tp_as_number*/
-    0,						/*tp_as_sequence*/
-    0,						/*tp_as_mapping*/
-    0,						/*tp_hash*/
-    0,						/*tp_call*/
-    0,						/*tp_str*/
-    PyObject_GenericGetAttr,			/*tp_getattro*/
-    PyObject_GenericSetAttr,			/*tp_setattro*/
-    0,						/*tp_as_buffer*/
-    Py_TPFLAGS_DEFAULT|Py_TPFLAGS_BASETYPE,	/*tp_flags*/
-    0,						/*tp_doc*/
-    0,						/*tp_traverse*/
-    0,						/*tp_clear*/
-    0,						/*tp_richcompare*/
-    0,						/*tp_weaklistoffset*/
-    0,						/*tp_iter*/
-    0,						/*tp_iternext*/
-    Sound_methods,				/*tp_methods*/
-    Sound_members,				/*tp_members*/
-    0,						/*tp_getset*/
-    0,                      			/*tp_base*/
-    0,                      			/*tp_dict*/
-    0,                      			/*tp_descr_get*/
-    0,                      			/*tp_descr_set*/
-    0,                      			/*tp_dictoffset*/
-    0,						/*tp_init*/
-    PyType_GenericAlloc,    			/*tp_alloc*/
-    Sound_new,	      				/*tp_new*/
-    0,		          			/*tp_free*/
-    0,                      			/*tp_is_gc*/
-    0,						/*tp_bases*/
-    0,						/*tp_mro*/
-    0,						/*tp_cache*/
-    0,						/*tp_subclasses*/
-    0,						/*tp_weaklist*/
-    0,						/*tp_del*/
-    0						/*tp_version_tag*/
-};
+PyTypeObject Sound_Type = [] {
+    PyTypeObject type = { PyVarObject_HEAD_INIT(nullptr, 0) };
+    type.tp_name = "pyeastwood.Sound";
+    type.tp_basicsize = sizeof(Py_Sound);
+    type.tp_dealloc = (destructor)Sound_dealloc;
+    type.tp_flags = Py_TPFLAGS_DEFAULT;
+    type.tp_methods = Sound_methods;
+    type.tp_members = Sound_members;
+    type.tp_alloc = PyType_GenericAlloc;
+    return type;
+}();
