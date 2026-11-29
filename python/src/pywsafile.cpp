@@ -1,8 +1,5 @@
-// TODO: This is *very* crude for now, need to figure out some neat way for
-// 	 python to deal with C++ streams ...
-#include <istream>
+#include <memory>
 #include <sstream>
-#include <iostream>
 #include <stdexcept>
 #include "pyeastwood.h"
 #include <structmember.h>
@@ -22,50 +19,64 @@ PyDoc_STRVAR(WsaFile_init__doc__,
 "WsaFile(data, palette [, firstframe]) -> WsaFile object\n\
 \n\
 Creates a WsaFile from data using palette specified.\n\
-If lastframe argument is given, it will act as the first frame\n\
+If firstframe argument is given, it will act as the first frame\n\
 ");
 
 static int
 WsaFile_init(Py_WsaFile *self, PyObject *args)
 {
-    Py_buffer pdata;
+    struct Buffer {
+        Py_buffer view{};
+        ~Buffer() { if (view.obj) PyBuffer_Release(&view); }
+    } data;
     PyObject *palObject = nullptr, *frameObject = nullptr;
-    Surface firstFrame;
-    if (!PyArg_ParseTuple(args, "y*O|O", &pdata, &palObject, &frameObject))
-	return -1;
-
-    self->stream = new std::istream(new std::stringbuf(std::string(reinterpret_cast<char*>(pdata.buf), pdata.len)));
-    if(!self->stream->good()) {
-	PyErr_SetFromErrno(PyExc_IOError);
-	goto error;
+    if (!PyArg_ParseTuple(args, "y*O|O", &data.view, &palObject, &frameObject))
+        return -1;
+    if (!PyObject_TypeCheck(palObject, &Palette_Type)) {
+        PyErr_SetString(PyExc_TypeError, "Second argument must be a Palette object");
+        return -1;
     }
-    if(!PyObject_TypeCheck(palObject, &Palette_Type)) {
-	PyErr_SetString(PyExc_TypeError, "Second argument must be a Palette object");
-	goto error;
+    const auto* palette = reinterpret_cast<Py_Palette*>(palObject)->palette;
+    if (!palette) {
+        PyErr_SetString(PyExc_ValueError, "Palette is not initialized");
+        return -1;
     }
-    if(frameObject) {
-	if(!PyObject_TypeCheck(frameObject, &Surface_Type)) {
-    	    PyErr_SetString(PyExc_TypeError, "If given, third argument must be a Surface object");
-    	    goto error;
-	}
-	firstFrame = *((Py_Surface*)frameObject)->surface;
-    }	
+    const Surface* firstFrame = nullptr;
+    if (frameObject) {
+        if (!PyObject_TypeCheck(frameObject, &Surface_Type)) {
+            PyErr_SetString(PyExc_TypeError, "If given, third argument must be a Surface object");
+            return -1;
+        }
+        firstFrame = reinterpret_cast<Py_Surface*>(frameObject)->surface;
+        if (!firstFrame) {
+            PyErr_SetString(PyExc_ValueError, "Surface is not initialized");
+            return -1;
+        }
+    }
 
     try {
-    	self->wsaFile = new WsaFile(*self->stream, *((Py_Palette*)palObject)->palette, firstFrame);
-    } catch(Exception e) {
-	PyErr_Format(PyExc_Exception, "%s: %s", e.getLocation().c_str(), e.getMessage().c_str());
-	goto error;
+        // The native decoder's base class borrows this stream.
+        auto stream = std::make_unique<std::istringstream>(
+            std::string(static_cast<const char*>(data.view.buf),
+                        static_cast<std::size_t>(data.view.len)), std::ios::binary);
+        auto decoder = std::make_unique<WsaFile>(*stream, *palette,
+            firstFrame ? *firstFrame : Surface{});
+        const auto size = decoder->size();
+        const auto fpms = decoder->getFramesPer1024ms();
+        delete self->wsaFile;
+        delete self->stream;
+        self->stream = stream.release();
+        self->wsaFile = decoder.release();
+        self->size = size;
+        self->fpms = fpms;
+        return 0;
+    } catch (Exception& error) {
+        PyErr_Format(PyExc_Exception, "%s: %s", error.getLocation().c_str(), error.getMessage().c_str());
+    } catch (const std::bad_alloc&) {
+        PyErr_NoMemory();
+    } catch (const std::exception& error) {
+        PyErr_SetString(PyExc_RuntimeError, error.what());
     }
-
-    self->size = self->wsaFile->size();
-    self->fpms = self->wsaFile->getFramesPer1024ms();
-
-    PyBuffer_Release(&pdata);
-    return 0;
-
-error:
-    PyBuffer_Release(&pdata);
     return -1;
 }
 
@@ -86,12 +97,8 @@ WsaFile_alloc(PyTypeObject *type, Py_ssize_t nitems)
 static void
 WsaFile_dealloc(Py_WsaFile *self)
 {
-    if(self->wsaFile)
-    	delete self->wsaFile;
-    if(self->stream) {
-	delete self->stream->rdbuf();
-    	delete self->stream;
-    }
+    delete self->wsaFile;
+    delete self->stream;
     Py_TYPE(self)->tp_free(reinterpret_cast<PyObject*>(self));
 }
 
@@ -108,6 +115,11 @@ WsaFile_getSurface(Py_WsaFile *self, PyObject *args)
     Surface *surface = nullptr;
     if (!PyArg_ParseTuple(args, "H", &index))
 	return nullptr;
+
+    if (!self->wsaFile) {
+        PyErr_SetString(PyExc_RuntimeError, "WsaFile is not initialized");
+        return nullptr;
+    }
 
     try {
     	surface = new Surface(self->wsaFile->getSurface(index));

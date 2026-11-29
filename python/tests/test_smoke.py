@@ -158,19 +158,20 @@ class SmokeTest(unittest.TestCase):
         self.assertEqual(image.getSurface(0).width, 8)
         self.assertEqual(sys.getrefcount(tilemap), references)
 
-    def test_wsa_count_index_and_continuation(self):
-        def make_animation(path, first, second):
-            header = struct.pack("<6H3I", 2, 4, 4, 1024, 24, 0, 0, 0, 0)
-            frames = b"".join(bytes((0x85, 1, color, 0x80, 0, 0, 0x80))
-                              for color in (first, second))
-            path.write_bytes(header + frames)
+    @staticmethod
+    def make_wsa(first, second):
+        header = struct.pack("<6H3I", 2, 4, 4, 1024, 24, 0, 0, 0, 0)
+        frames = b"".join(bytes((0x85, 1, color, 0x80, 0, 0, 0x80))
+                          for color in (first, second))
+        return header + frames
 
+    def test_wsa_count_index_and_continuation(self):
         palette = self.directory / "test.pal"
         palette.write_bytes(bytes(768))
         first = self.directory / "first.wsa"
         second = self.directory / "second.wsa"
-        make_animation(first, 0x11, 0x22)
-        make_animation(second, 0x44, 0x88)
+        first.write_bytes(self.make_wsa(0x11, 0x22))
+        second.write_bytes(self.make_wsa(0x44, 0x88))
         pal = PalFile(palette.read_bytes()).getPalette()
         animation = WsaFile(first.read_bytes(), pal)
         self.assertEqual(animation.getSurface(1).getPixels()[0], 0x33)
@@ -185,6 +186,29 @@ class SmokeTest(unittest.TestCase):
         self.run_cli("--wsa", first, "-p", palette, "-c", second, "--all", "frame")
         self.assertEqual((self.directory / "frame-02.bmp").read_bytes(),
                          continued.getSurface(0).saveBMP())
+
+    def test_wsa_reinitialization(self):
+        palette = PalFile(bytes(768)).getPalette()
+        original = bytearray(self.make_wsa(0x11, 0x22))
+        animation = WsaFile(original, palette)
+        original.clear()
+        previous = animation.getSurface(1)
+        self.assertEqual(previous.getPixels()[0], 0x33)
+
+        replacement = bytearray(self.make_wsa(0x44, 0x88))
+        animation.__init__(replacement, palette)
+        replacement.clear()
+        self.assertEqual(animation.getSurface(1).getPixels()[0], 0xcc)
+        state = animation.size, animation.fpms
+
+        rejected = bytearray(self.make_wsa(0x11, 0x22))
+        with self.assertRaisesRegex(TypeError, "third argument"):
+            animation.__init__(rejected, palette, None)
+        rejected.clear()
+        self.assertEqual((animation.size, animation.fpms), state)
+        self.assertEqual(animation.getSurface(0).getPixels()[0], 0x44)
+        self.assertEqual(animation.getSurface(1).getPixels()[0], 0xcc)
+        self.assertEqual(previous.getPixels()[0], 0x33)
 
     def test_shp_reused_frames_and_cli_tiles(self):
         palette = FIXTURES / "temperat.pal"
