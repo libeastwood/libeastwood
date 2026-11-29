@@ -5,7 +5,6 @@
 #include "eastwood/StdDef.h"
 #include "eastwood/Sound.h"
 
-#include "eastwood/OStream.h"
 #include "eastwood/Exception.h"
 
 #ifdef _MSC_VER
@@ -180,10 +179,22 @@ Sound Sound::getResampled(uint8_t channels, uint32_t frequency, AudioFormat form
     return sound;
 }
 
+namespace {
+
+void writeInteger(std::ostream &output, uint32_t value, unsigned bytes, bool bigEndian)
+{
+    unsigned char encoded[4];
+    for (unsigned i = 0; i < bytes; ++i) {
+        const unsigned shift = 8 * (bigEndian ? bytes - 1 - i : i);
+        encoded[i] = static_cast<unsigned char>(value >> shift);
+    }
+    output.write(reinterpret_cast<const char *>(encoded), bytes);
+}
+
+}
+
 void Sound::saveWAV(std::ostream &output)
 {
-    OStream &os = reinterpret_cast<OStream&>(output);
-
     switch (_format) {
     case FMT_U8:
     case FMT_S8:
@@ -219,45 +230,35 @@ void Sound::saveWAV(std::ostream &output)
         {'d', 'a', 't', 'a'}, _size
     };
 
-    os.write(header.riffMagic, sizeof(header.riffMagic));
-    bigEndian ? os.putU32BE(header.riffSize) : os.putU32LE(header.riffSize);
-    os.write(header.waveMagic, sizeof(header.waveMagic));
-    os.write(header.fmtMagic, sizeof(header.fmtMagic));
-    if(bigEndian) {
-	os.putU32BE(header.fmtSize);
-	os.putU16BE(header.formatTag);
-	os.putU16BE(header.channels);
-	os.putU32BE(header.frequency);
-	os.putU32BE(header.avgBytesPerSec);
-	os.putU16BE(header.blockAlign);
-	os.putU16BE(header.bits);
-    } else {
-	os.putU32LE(header.fmtSize);
-	os.putU16LE(header.formatTag);
-	os.putU16LE(header.channels);
-	os.putU32LE(header.frequency);
-	os.putU32LE(header.avgBytesPerSec);
-	os.putU16LE(header.blockAlign);
-	os.putU16LE(header.bits);
-    }
-    os.write(header.dataMagic, sizeof(header.dataMagic));
-    bigEndian ? os.putU32BE(header.dataSize) : os.putU32LE(header.dataSize);    
+    output.write(header.riffMagic, sizeof(header.riffMagic));
+    writeInteger(output, header.riffSize, 4, bigEndian);
+    output.write(header.waveMagic, sizeof(header.waveMagic));
+    output.write(header.fmtMagic, sizeof(header.fmtMagic));
+    writeInteger(output, header.fmtSize, 4, bigEndian);
+    writeInteger(output, header.formatTag, 2, bigEndian);
+    writeInteger(output, header.channels, 2, bigEndian);
+    writeInteger(output, header.frequency, 4, bigEndian);
+    writeInteger(output, header.avgBytesPerSec, 4, bigEndian);
+    writeInteger(output, header.blockAlign, 2, bigEndian);
+    writeInteger(output, header.bits, 2, bigEndian);
+    output.write(header.dataMagic, sizeof(header.dataMagic));
+    writeInteger(output, header.dataSize, 4, bigEndian);
     // PCM stores 8-bit samples unsigned and 16-bit samples signed.
     if (bits == 8 && isSigned) {
         for (uint32_t i = 0; i < _size; ++i)
-            os.put(static_cast<char>(buffer[i] ^ 0x80));
+            output.put(static_cast<char>(buffer[i] ^ 0x80));
     } else if (bits == 16 && !isSigned) {
         const uint32_t highByte = bigEndian ? 0 : 1;
         for (uint32_t i = 0; i < _size; ++i) {
             const auto value = i % 2 == highByte ? buffer[i] ^ 0x80 : buffer[i];
-            os.put(static_cast<char>(value));
+            output.put(static_cast<char>(value));
         }
     } else if (_size) {
-        os.write(reinterpret_cast<const char *>(buffer), _size);
+        output.write(reinterpret_cast<const char *>(buffer), _size);
     }
     // RIFF chunks are word-aligned, but dataSize excludes this pad byte.
     if (padding)
-        os.put(0);
+        output.put(0);
 }
 
 }
