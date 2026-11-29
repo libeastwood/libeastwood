@@ -69,3 +69,15 @@ jobs:
             $flags -o eastwood-pcx-consumer
           LD_LIBRARY_PATH="$libdir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
             ./eastwood-pcx-consumer
+
+      - name: Build and run an installed CMake consumer without pkg-config
+        run: |
+          install="$RUNNER_TEMP/eastwood-install"
+          consumer="$RUNNER_TEMP/eastwood-cmake-build"
+          cd "$RUNNER_TEMP"
+          cmake -S "$GITHUB_WORKSPACE/test/installed-cmake-consumer" -B "$consumer" \
+            -DCMAKE_MODULE_PATH="$install/share/cmake/Modules" \
+            -DCMAKE_PREFIX_PATH="$install" \
+            -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON
+          cmake --build "$consumer" --parallel 2
+          "$consumer/eastwood-cmake-consumer"
