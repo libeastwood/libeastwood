@@ -14,10 +14,10 @@
 using namespace eastwood;
 
 PyDoc_STRVAR(PakFile_init__doc__,
-"PakFile(filename=name [, create=False]) -> file object.\n\
+"PakFile(filename=name [, create=False, read_only=False]) -> file object.\n\
 \n\
 Open a PAK archive file. If create is True, it will create a new, empty\n\
-archive.\n\
+archive. If read_only is True, the archive cannot be modified.\n\
 ");
 
 static int
@@ -25,22 +25,30 @@ PakFile_init(Py_PakFile *self, PyObject *args, PyObject *kwargs)
 {
     const char *fileName;
     PyObject *create = Py_False;
-    std::ios_base::openmode mode = std::ios_base::in | std::ios_base::out | std::ios_base::binary;
-    static  char *kwlist[] = {const_cast<char*>("filename"), const_cast<char*>("create"), nullptr};
+    PyObject *readOnly = Py_False;
+    std::ios_base::openmode mode = std::ios_base::in | std::ios_base::binary;
+    static char *kwlist[] = {const_cast<char*>("filename"), const_cast<char*>("create"),
+                            const_cast<char*>("read_only"), nullptr};
 
-    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "s|O:PakFile", kwlist, &fileName, &create))
-	return -1;
-
-    if(!PyBool_Check(create)) {
-	PyErr_SetString(PyExc_TypeError, "If given, second argument must be True or False");
-	goto error;
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "s|OO:PakFile", kwlist,
+                                     &fileName, &create, &readOnly))
+        return -1;
+    if (!PyBool_Check(create) || !PyBool_Check(readOnly)) {
+        PyErr_SetString(PyExc_TypeError, "create and read_only must be True or False");
+        return -1;
     }
+    if (create == Py_True && readOnly == Py_True) {
+        PyErr_SetString(PyExc_ValueError, "cannot create a read-only PAK archive");
+        return -1;
+    }
+    self->readOnly = readOnly == Py_True;
     self->pakFileName = PyBytes_FromString(fileName);
     if (!self->pakFileName)
         return -1;
-    if(create == Py_True)
-	mode |= std::ios_base::trunc;
-
+    if (!self->readOnly)
+        mode |= std::ios_base::out;
+    if (create == Py_True)
+        mode |= std::ios_base::trunc;
 
     self->stream = new std::fstream(fileName, mode);
     if(!self->stream->good()) {
@@ -65,6 +73,7 @@ PakFile_alloc(PyTypeObject *type, Py_ssize_t nitems)
     self->pakFile = nullptr;
     self->stream = nullptr;
     self->pakFileName = nullptr;
+    self->readOnly = false;
     self->mode = std::ios_base::binary;
 
     return (PyObject *)self;
@@ -96,7 +105,8 @@ PakFile_dealloc(Py_PakFile *self)
     if (self->pakFile) {
         // Finish a pending member write while the archive is still open.
         self->pakFile->close();
-        sizediff = self->pakFile->sizediff();
+        if (!self->readOnly)
+            sizediff = self->pakFile->sizediff();
         delete self->pakFile;
     }
     if (self->stream) {
@@ -163,21 +173,20 @@ PakFile_open(Py_PakFile *self, PyObject *args, PyObject *kwargs)
     bool error = false;
     static char *kwlist[] = {const_cast<char*>("name"), const_cast<char*>("mode"), nullptr};
 
-    self->pakFile->close();
-    self->mode = std::ios_base::binary;
+    auto requestedMode = std::ios_base::binary;
 
     if (!PyArg_ParseTupleAndKeywords(args, kwargs, "s|s:open", kwlist, &name, &mode))
 	return nullptr;
 
     if(mode[0] == 'r') {
-	self->mode |= std::ios_base::in; if(mode[1]){if(mode[1] == '+')
-	self->mode |= std::ios_base::out; else error = true;}
+	requestedMode |= std::ios_base::in; if(mode[1]){if(mode[1] == '+')
+	requestedMode |= std::ios_base::out; else error = true;}
     } else if(mode[0] == 'a') {
-	self->mode |= std::ios_base::in | std::ios_base::out | std::ios_base::ate; if(mode[1]){if(mode[1] == '+')
-	self->mode |= std::ios_base::app; else error = true;}
+	requestedMode |= std::ios_base::in | std::ios_base::out | std::ios_base::ate; if(mode[1]){if(mode[1] == '+')
+	requestedMode |= std::ios_base::app; else error = true;}
     } else if(mode[0] == 'w') {
-	self->mode |= std::ios_base::out | std::ios_base::trunc; if(mode[1]){if(mode[1] == '+')
-	self->mode |= std::ios_base::in; else error = true;}
+	requestedMode |= std::ios_base::out | std::ios_base::trunc; if(mode[1]){if(mode[1] == '+')
+	requestedMode |= std::ios_base::in; else error = true;}
     } else error = true;
 
     if(error) {
@@ -185,8 +194,14 @@ PakFile_open(Py_PakFile *self, PyObject *args, PyObject *kwargs)
 	return nullptr;
     }
 
+    if (self->readOnly && (requestedMode & std::ios_base::out)) {
+        PyErr_SetString(PyExc_PermissionError, "PAK archive is read-only");
+        return nullptr;
+    }
+
     try {
-	self->pakFile->open(name, self->mode);
+        self->pakFile->open(name, requestedMode);
+        self->mode = requestedMode;
     } catch(FileException e) {
 	PyErr_Format(PyExc_IOError, "%s: %s", e.getLocation().c_str(), e.getMessage().c_str());
 	return nullptr;
@@ -205,11 +220,14 @@ static PyObject *
 PakFile_delete(Py_PakFile *self, PyObject *args)
 {
     const char *name = nullptr;
+    if (!PyArg_ParseTuple(args, "s:delete", &name))
+        return nullptr;
+    if (self->readOnly) {
+        PyErr_SetString(PyExc_PermissionError, "PAK archive is read-only");
+        return nullptr;
+    }
     self->pakFile->close();
     self->mode = std::ios_base::binary;
-
-    if (!PyArg_ParseTuple(args, "s:delete", &name))
-	return nullptr;
 
     self->pakFile->erase(name);
 

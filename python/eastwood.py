@@ -14,7 +14,7 @@ def openFile(filename):
     archive, member = filename.rsplit(":", 1)
     if not exists(archive):
         return open(filename, "rb")
-    stream = PakFile(archive)
+    stream = PakFile(archive, read_only=True)
     stream.open(member)
     return stream
 
@@ -171,7 +171,7 @@ class PakOptionParser(SubOptionParser):
                 self.error("--extract requires --output")
             if same_existing_file(archive, output):
                 self.error("cannot overwrite the source PAK archive")
-            pak = PakFile(archive)
+            pak = PakFile(archive, read_only=True)
             pak.open(self.options.extract)
             try:
                 contents = pak.read()
@@ -180,7 +180,7 @@ class PakOptionParser(SubOptionParser):
             with open(output, "wb") as outfile:
                 outfile.write(contents)
         elif self.options.extractAll:
-            pak = PakFile(archive)
+            pak = PakFile(archive, read_only=True)
             makedirs(self.options.extractAll, exist_ok=True)
             for f in pak.listfiles():
                 if f in ("", ".", "..") or "/" in f or "\\" in f:
@@ -193,7 +193,7 @@ class PakOptionParser(SubOptionParser):
                 with open(join(self.options.extractAll, f), "xb") as outfile:
                     outfile.write(contents)
         elif self.options.listfiles:
-            for f in PakFile(archive).listfiles():
+            for f in PakFile(archive, read_only=True).listfiles():
                 print(f)
 
 class MapOptionParser(SubOptionParser):
