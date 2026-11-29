@@ -1,7 +1,7 @@
 #ifndef EASTWOOD_PYTHON_PYCPSFILE_H
 #define EASTWOOD_PYTHON_PYCPSFILE_H
 
-#include <istream>
+#include <sstream>
 
 #include "eastwood/CpsFile.h"
 
@@ -9,7 +9,7 @@ extern PyTypeObject CpsFile_Type;
 
 struct Py_CpsFile {
     PyObject_HEAD
-    std::istream *stream;
+    std::istringstream *stream;
     eastwood::CpsFile *cpsFile;
 };
 
