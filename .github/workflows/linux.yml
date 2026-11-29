@@ -12,18 +12,13 @@ permissions:
 
 jobs:
   build:
-    name: GNU++26 / SDL ${{ matrix.sdl }}
+    name: GNU++26
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        sdl: ['OFF', 'ON']
     env:
       CC: gcc-14
       CXX: g++-14
       PYTHON: /usr/bin/python3
-      BUILD_SDL: ${{ matrix.sdl }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -32,18 +27,13 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          packages=(libsamplerate0-dev python3-dev pkg-config)
-          if [[ "$BUILD_SDL" == ON ]]; then
-            packages+=(libsdl1.2-dev libsdl-mixer1.2-dev)
-          fi
-          sudo apt-get install -y "${packages[@]}"
+          sudo apt-get install -y libsamplerate0-dev python3-dev pkg-config
 
       - name: Configure, build and test
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/eastwood-install" \
             -DPython3_EXECUTABLE="$PYTHON" \
-            -DLIBEASTWOOD_BUILD_SDL="$BUILD_SDL" \
             -DLIBEASTWOOD_BUILD_PYTHON=ON \
             -DLIBEASTWOOD_PYTHON_INSTALL_DIR=lib/eastwood-ci-python
           cmake --build build --parallel 2

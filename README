@@ -1,8 +1,12 @@
 This library is developed mainly with support for Dune 2 data to use by the
 Doon Lunacy (http://launchpad.net/doonlunacy) project in mind.
 The library is none the less written in a generic manner to make it flexible
-and useful enough for others as well, providing SDL classes, python bindings
-& a command line tool based on the bindings to handle these data formats.
+and useful enough for others as well, providing Python bindings
+and a command line tool based on the bindings to handle these data formats.
+
+The SDL adapters formerly installed under eastwood/SDL now live in the
+Doon Lunacy repository. Applications can pass eastwood::Surface,
+eastwood::Palette and eastwood::Sound to their own SDL integration.
 
 The library currently supports the following:
 * Archiving:
