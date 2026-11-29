@@ -1,4 +1,6 @@
 #include <filesystem>
+#include <limits>
+#include <memory>
 
 #include "eastwood/StdDef.h"
 
@@ -13,9 +15,11 @@ namespace {
 std::streamoff streamSize(std::istream &stream)
 {
     const auto pos = stream.tellg();
-    stream.seekg(0, std::ios::end);
+    if (pos < 0 || !stream.seekg(0, std::ios::end))
+        throw Exception(LOG_ERROR, "PakFile", "Could not seek in PAK archive");
     const auto size = stream.tellg();
-    stream.seekg(pos);
+    if (size < 0 || !stream.seekg(pos))
+        throw Exception(LOG_ERROR, "PakFile", "Could not determine PAK archive size");
     return static_cast<std::streamoff>(size);
 }
 
@@ -45,40 +49,63 @@ PakFile::PakFile(std::iostream &stream) :
     readIndex();
 }
 
-PakFile::~PakFile()
+PakFile::~PakFile() noexcept
 {
-    close();
+    try {
+        close();
+    } catch (...) {
+        // An explicit close reports a failed write. Destruction releases the member.
+    }
 }
 
-void PakFile::close() {
-    if(is_open()) {
-        if(_mode & std::ios_base::out) {
-            uint32_t size = sizep();
-            char buf[BUFSIZ];
-            memset(buf, 0, BUFSIZ);
-            seekg(0, std::ios::beg);
-            writeIndex(_fileEntries[_fileNames[0]].first);
-            if(size != _currentFile->second.second) {
-                if(size < _currentFile->second.second)
-                    removeBytes(_currentFile->second.first, _currentFile->second.second - size);
-                else
-                    insertPadding(_currentFile->second.first, size - _currentFile->second.second);
-                _currentFile->second.second = size;
-                writeIndex(_fileEntries[_fileNames[0]].first);
-            }
+void PakFile::close()
+{
+    if (!is_open())
+        return;
 
-            _stream.seekp(_currentFile->second.first, std::ios::beg);
-            while(size) {
-                uint32_t n = (size < BUFSIZ) ? size : BUFSIZ;
-                read(buf, n);
-                _stream.write(buf, n);
-                size -= n;
-            }
-        }
-        delete rdbuf();
+    std::unique_ptr<std::streambuf> member(rdbuf());
+    const bool writing = (_mode & std::ios::out) != 0;
+    try {
+        if (writing)
+            finishWrite();
+    } catch (...) {
         std::ios::init(nullptr);
         _mode = std::ios::in;
+        throw;
     }
+    std::ios::init(nullptr);
+    _mode = std::ios::in;
+}
+
+void PakFile::finishWrite()
+{
+    clear();
+    const auto size = sizep();
+    if (size < 0 || static_cast<uint64_t>(size) > std::numeric_limits<uint32_t>::max())
+        throw Exception(LOG_ERROR, "PakFile::close", "Unsupported PAK member size");
+
+    seekg(0, std::ios::beg);
+    writeIndex(_fileEntries.at(_fileNames.front()).first);
+    auto &entry = _currentFile->second;
+    if (size != entry.second) {
+        if (size < entry.second)
+            removeBytes(entry.first, entry.second - size);
+        else
+            insertPadding(entry.first, size - entry.second);
+        entry.second = size;
+        writeIndex(_fileEntries.at(_fileNames.front()).first);
+    }
+
+    _stream.seekp(entry.first, std::ios::beg);
+    char buffer[BUFSIZ];
+    for (auto remaining = size; remaining > 0;) {
+        const auto count = std::min<std::streamoff>(remaining, sizeof(buffer));
+        if (!read(buffer, count) || !_stream.write(buffer, count))
+            throw Exception(LOG_ERROR, "PakFile::close", "Could not write PAK member");
+        remaining -= count;
+    }
+    if (!_stream.flush())
+        throw Exception(LOG_ERROR, "PakFile::close", "Could not flush PAK archive");
 }
 
 // This function will check if the string is a valid 8.3 filename
@@ -127,8 +154,9 @@ void PakFile::open(std::string fileName, std::ios::openmode mode)
             std::ios::init(new std::stringbuf(_mode));
         else {
             std::string buffer(_currentFile->second.second, 0);
-            _stream.read(const_cast<char*>(reinterpret_cast<const char*>(buffer.data())), buffer.size());
-            std::ios::init(new std::stringbuf(buffer, _mode));
+            if (!buffer.empty() && !_stream.read(buffer.data(), buffer.size()))
+                throw FileException(LOG_ERROR, "PakFile::open", fileName, "Could not read PAK member");
+            std::ios::init(new std::stringbuf(std::move(buffer), _mode));
         }
     } else if(_mode & std::ios_base::out) {
         _fileNames.push_back(fileName);
@@ -178,7 +206,9 @@ void PakFile::insertPadding(uint32_t offset, uint32_t n, const char padbyte)
 {
     char buf[BUFSIZ];
     _stream.seekp(0, std::ios::end);
-    std::streampos end = _stream.tellp();
+    const std::streamoff end = _stream.tellp();
+    if (end < offset || static_cast<uint64_t>(end) + n > std::numeric_limits<uint32_t>::max())
+        throw Exception(LOG_ERROR, "PakFile", "Could not grow PAK archive");
     uint32_t left = static_cast<uint32_t>(end) - offset;
 
     for(uint32_t i = 0; i < n; i++)
@@ -203,16 +233,18 @@ void PakFile::removeBytes(uint32_t offset, uint32_t n)
 {
     char buf[BUFSIZ];
     _stream.seekp(0, std::ios::end);
-    std::streampos end = _stream.tellp();
-    uint32_t left = (static_cast<uint32_t>(end) - (offset + n));
+    const std::streamoff end = _stream.tellp();
+    if (end < 0 || static_cast<uint64_t>(end) < static_cast<uint64_t>(offset) + n)
+        throw Exception(LOG_ERROR, "PakFile", "Could not shrink PAK archive");
+    uint32_t left = static_cast<uint32_t>(end) - (offset + n);
 
     while(left) {
         uint32_t nb = (left < BUFSIZ) ? left : BUFSIZ;
 
         _stream.seekg((offset + n), std::ios::beg);
-        _stream.read(buf, nb);
-        _stream.seekp(offset, std::ios::beg);
-        _stream.write(buf, nb);
+        if (!_stream.read(buf, nb) || !_stream.seekp(offset, std::ios::beg) ||
+            !_stream.write(buf, nb))
+            throw Exception(LOG_ERROR, "PakFile", "Could not move PAK data");
         left -= nb;
         offset += nb;
     }
@@ -272,6 +304,8 @@ void PakFile::writeIndex(uint32_t firstOffset)
         _stream.put(0);
     }
     writeOffset(_stream, 0);
+    if (!_stream)
+        throw Exception(LOG_ERROR, "PakFile", "Could not write PAK index");
 }
 
 bool truncateFile(const char *fileName, uint32_t size)

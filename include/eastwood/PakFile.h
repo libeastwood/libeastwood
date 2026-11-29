@@ -15,7 +15,7 @@ class PakFile : public IOStream
 {
     public:
         PakFile(std::iostream &stream);
-        ~PakFile();
+        ~PakFile() noexcept;
 
 	void close();
 	void open(std::string fileName, std::ios::openmode mode = std::ios_base::in | std::ios_base::binary);
@@ -45,6 +45,7 @@ class PakFile : public IOStream
         }
 
     private:
+        void finishWrite();
         void readIndex();
         void writeIndex(uint32_t firstOffset);
 	void insertPadding(uint32_t offset, uint32_t n, const char padbyte = 0);        
