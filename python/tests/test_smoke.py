@@ -384,12 +384,15 @@ class SmokeTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "16-bit words"):
             MapFile(b"\x01")
 
-    def test_voc_to_wav(self):
-        pcm = b"\x00\x40\x80\xc0\xff"
-        version = 0x0114
+    @staticmethod
+    def make_voc(pcm, version=0x0114):
         header = b"Creative Voice File\x1a" + struct.pack("<HHH", 26, version, 0x1233 - version)
         block = bytes([1]) + (len(pcm) + 2).to_bytes(3, "little") + b"\xa5\x00" + pcm
-        voc = header + block + b"\x00"
+        return header + block + b"\x00"
+
+    def test_voc_to_wav(self):
+        pcm = b"\x00\x40\x80\xc0\xff"
+        voc = self.make_voc(pcm)
         sound = VocFile(voc).getSound()
         self.assertEqual(sound.getBuffer(), pcm)
         wav = sound.saveWAV()
@@ -419,6 +422,26 @@ class SmokeTest(unittest.TestCase):
             self.assertEqual((parsed.getframerate(), parsed.getnchannels(), parsed.getsampwidth()),
                              (11025, 2, 2))
             self.assertEqual(parsed.readframes(100), expected)
+
+    def test_voc_reinitialization(self):
+        original_pcm = bytes((0, 64, 128, 192, 255))
+        original = bytearray(self.make_voc(original_pcm))
+        voc = VocFile(original)
+        original.clear()  # The decoder owns the data needed for deferred reads.
+        old_sound = voc.getSound()
+        self.assertEqual(old_sound.getBuffer(), original_pcm)
+
+        replacement_pcm = bytes((255, 128, 0))
+        replacement = bytearray(self.make_voc(replacement_pcm))
+        voc.__init__(replacement)
+        replacement.clear()
+
+        unsupported = bytearray(self.make_voc(original_pcm, version=0x0115))
+        with self.assertRaisesRegex(Exception, "Unknown version"):
+            voc.__init__(unsupported)
+        unsupported.clear()
+        self.assertEqual(voc.getSound().getBuffer(), replacement_pcm)
+        self.assertEqual(old_sound.getBuffer(), original_pcm)
 
     def test_decoded_string_is_text(self):
         # One compressed string containing the game's escape for ü.

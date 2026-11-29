@@ -1,15 +1,13 @@
 #ifndef EASTWOOD_PYTHON_PYVOCFILE_H
 #define EASTWOOD_PYTHON_PYVOCFILE_H
 
-#include <istream>
-#include "eastwood/VocFile.h"
+struct VocInput;
 
 extern PyTypeObject VocFile_Type;
 
 struct Py_VocFile {
     PyObject_HEAD
-    std::istream *stream;
-    eastwood::VocFile *vocFile;
+    VocInput *input;
 };
 
 #endif // EASTWOOD_PYTHON_PYVOCFILE_H

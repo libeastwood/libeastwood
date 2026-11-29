@@ -1,16 +1,28 @@
-// TODO: This is *very* crude for now, need to figure out some neat way for
-// 	 python to deal with C++ streams ...
-#include <istream>
+#include <memory>
 #include <sstream>
+#include <stdexcept>
 #include "pyeastwood.h"
 
 #include "eastwood/StdDef.h"
 #include "eastwood/Exception.h"
+#include "eastwood/VocFile.h"
 
 #include "pysound.h"
 #include "pyvocfile.h"
 
 using namespace eastwood;
+
+struct VocInput {
+    VocInput(const char *data, std::size_t size)
+        : buffer(std::string(data, size), std::ios::in | std::ios::binary),
+          stream(&buffer), decoder(stream) {}
+
+    // The decoder borrows the stream, which in turn borrows the buffer.
+    // Members are destroyed in reverse order.
+    std::stringbuf buffer;
+    IStream stream;
+    VocFile decoder;
+};
 
 PyDoc_STRVAR(VocFile_init__doc__,
 "VocFile(data) -> VocFile object\n\
@@ -21,28 +33,26 @@ Creates a VocFile from data.\n\
 static int
 VocFile_init(Py_VocFile *self, PyObject *args)
 {
-    Py_buffer pdata;
-    if (!PyArg_ParseTuple(args, "y*", &pdata))
-	return -1;
-
-    self->stream = new std::istream(new std::stringbuf(std::string(reinterpret_cast<char*>(pdata.buf), pdata.len)));
-    if(!self->stream->good()) {
-	PyErr_SetFromErrno(PyExc_IOError);
-	goto error;
-    }
+    struct Buffer {
+        Py_buffer view{};
+        ~Buffer() { if (view.obj) PyBuffer_Release(&view); }
+    } data;
+    if (!PyArg_ParseTuple(args, "y*", &data.view))
+        return -1;
 
     try {
-	self->vocFile = new VocFile(*self->stream);
-    } catch(Exception e) {
-	PyErr_Format(PyExc_Exception, "%s: %s", e.getLocation().c_str(), e.getMessage().c_str());
-	goto error;
+        auto replacement = std::make_unique<VocInput>(
+            static_cast<const char*>(data.view.buf), static_cast<std::size_t>(data.view.len));
+        delete self->input;
+        self->input = replacement.release();
+        return 0;
+    } catch (Exception& error) {
+        PyErr_Format(PyExc_Exception, "%s: %s", error.getLocation().c_str(), error.getMessage().c_str());
+    } catch (const std::bad_alloc&) {
+        PyErr_NoMemory();
+    } catch (const std::exception& error) {
+        PyErr_SetString(PyExc_RuntimeError, error.what());
     }
-
-    PyBuffer_Release(&pdata);
-    return 0;
-
-error:
-    PyBuffer_Release(&pdata);
     return -1;
 }
 
@@ -52,8 +62,7 @@ VocFile_alloc(PyTypeObject *type, Py_ssize_t nitems)
     Py_VocFile *self = (Py_VocFile *)PyType_GenericAlloc(type, nitems);
     if (!self)
         return nullptr;
-    self->stream = nullptr;
-    self->vocFile = nullptr;
+    self->input = nullptr;
 
     return (PyObject *)self;
 }
@@ -61,12 +70,7 @@ VocFile_alloc(PyTypeObject *type, Py_ssize_t nitems)
 static void
 VocFile_dealloc(Py_VocFile *self)
 {
-    if(self->vocFile)
-    	delete self->vocFile;
-    if(self->stream) {
-	delete self->stream->rdbuf();
-    	delete self->stream;
-    }
+    delete self->input;
     Py_TYPE(self)->tp_free(reinterpret_cast<PyObject*>(self));
 }
 
@@ -79,9 +83,21 @@ Returns a Sound object.\n\
 static PyObject *
 VocFile_getSound(Py_VocFile *self)
 {
-    Sound *sound = new Sound(self->vocFile->getSound());
-    PyObject *pysound = Sound_wrap(sound);
-    return pysound;
+    if (!self->input) {
+        PyErr_SetString(PyExc_RuntimeError, "VocFile is not initialized");
+        return nullptr;
+    }
+
+    try {
+        return Sound_wrap(new Sound(self->input->decoder.getSound()));
+    } catch (Exception& error) {
+        PyErr_Format(PyExc_Exception, "%s: %s", error.getLocation().c_str(), error.getMessage().c_str());
+    } catch (const std::bad_alloc&) {
+        PyErr_NoMemory();
+    } catch (const std::exception& error) {
+        PyErr_SetString(PyExc_RuntimeError, error.what());
+    }
+    return nullptr;
 }
 
 static PyMethodDef VocFile_methods[] = {
