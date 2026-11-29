@@ -1,42 +1,11 @@
 #include "eastwood/StdDef.h"
 #include "eastwood/Surface.h"
-#include "eastwood/OStream.h"
+#include <limits>
 #include "eastwood/Exception.h"
 
 #include "eastwood/scaler/scalebit.h"
 
 namespace eastwood {
-
-enum BMPCompression {
-    BMP_RGB = 0,
-    BMP_RLE8 = 1,
-    BMP_RLE4 = 2,
-    BMP_BITFIELDS
-};
-
-/* The Win32 BMP file header (14 bytes) */
-struct BMPHeader {
-    char   magic[2];
-    uint32_t size;
-    uint16_t reserved1;
-    uint16_t reserved2;
-    uint32_t offBits;
-};
-
-/* The Win32 BITMAPINFOHEADER struct (40 bytes) */
-struct BMPInfoHeader {
-    uint32_t size;
-    int32_t width;
-    int32_t height;
-    uint16_t planes;
-    uint16_t bitCount;
-    uint32_t compression;
-    uint32_t sizeImage;
-    int32_t xPelsPerMeter;
-    int32_t yPelsPerMeter;
-    uint32_t colorsUsed;
-    uint32_t colorsImportant;
-};
 
 Surface::Surface(int32_t width, int32_t height, uint8_t bpp, Palette palette) :
     _bpp(bpp), _Bpp(bpp/8), _width(width), _height(height), _pitch(width*(bpp/8)),
@@ -88,69 +57,60 @@ Surface Surface::getScaled(Scaler scaler)
 
 bool Surface::saveBMP(std::ostream &output)
 {
-    uint32_t fp_offset;
-    uint8_t *bits;
-    BMPHeader header = {{'B', 'M'}, 0, 0, 0,0 };
-    BMPInfoHeader info = { sizeof(BMPInfoHeader), _width, _height, 1, _bpp, BMP_RGB, static_cast<uint32_t>(_height * _pitch), 0, 0, _palette.size(), 0};
-    OStream &os(const_cast<OStream&>(reinterpret_cast<const OStream&>(output)));
+    if (_bpp != 8 || !_palette.size() || _palette.size() > 256)
+        throw Exception(LOG_ERROR, __FUNCTION__, "Format not supported");
 
+    if (_width <= 0 || _height <= 0 || _width != _pitch)
+        throw Exception(LOG_ERROR, __FUNCTION__, "Invalid BMP dimensions");
 
-    if (!_palette.size() || _bpp != 8)
-	throw Exception(LOG_ERROR, __FUNCTION__, "Format not supported");
+    constexpr uint32_t fileHeaderSize = 14;
+    constexpr uint32_t infoHeaderSize = 40;
+    const uint32_t pixelOffset = fileHeaderSize + infoHeaderSize + 4u * _palette.size();
+    const uint32_t padding = (4u - _pitch % 4u) % 4u;
+    const uint64_t imageSize = static_cast<uint64_t>(_height) * (_pitch + padding);
+    if (imageSize > std::numeric_limits<uint32_t>::max() - pixelOffset)
+        throw Exception(LOG_ERROR, __FUNCTION__, "BMP file is too large");
 
-    /* Write the BMP file header values */
-    fp_offset = static_cast<uint32_t>(os.tellp());
-    os.write(header.magic, sizeof(header.magic));
-    os.putU32LE(header.size);
-    os.putU16LE(header.reserved1);
-    os.putU16LE(header.reserved2);
-    os.putU32LE(header.offBits);
+    // All sizes are known from the surface. Write once, even to a stream
+    // that doesn't support seeks, and don't depend on native struct padding.
+    const auto putLE = [&output](uint32_t value, unsigned bytes) {
+        for (unsigned i = 0; i < bytes; ++i)
+            output.put(static_cast<char>((value >> (8 * i)) & 0xff));
+    };
+    output.write("BM", 2);
+    putLE(pixelOffset + static_cast<uint32_t>(imageSize), 4);
+    putLE(0, 4); // reserved
+    putLE(pixelOffset, 4);
+    putLE(infoHeaderSize, 4);
+    putLE(static_cast<uint32_t>(_width), 4);
+    putLE(static_cast<uint32_t>(_height), 4);
+    putLE(1, 2); // planes
+    putLE(_bpp, 2);
+    putLE(0, 4); // BI_RGB
+    putLE(static_cast<uint32_t>(imageSize), 4);
+    putLE(0, 4); // horizontal resolution
+    putLE(0, 4); // vertical resolution
+    putLE(_palette.size(), 4);
+    putLE(0, 4); // all colors are important
 
-    /* Write the BMP info values */
-    os.putU32LE(info.size);
-    os.putU32LE(info.width);
-    os.putU32LE(info.height);
-    os.putU16LE(info.planes);
-    os.putU16LE(info.bitCount);
-    os.putU32LE(info.compression);
-    os.putU32LE(info.sizeImage);
-    os.putU32LE(info.xPelsPerMeter);
-    os.putU32LE(info.yPelsPerMeter);
-    os.putU32LE(info.colorsUsed);
-    os.putU32LE(info.colorsImportant);
-
-    /* Write the palette (in BGR color order) */
-    if (_palette.size()) {
-	for (uint16_t i = 0; i < _palette.size(); i++) {
-	    os.put(_palette[i].b);
-	    os.put(_palette[i].g);
-	    os.put(_palette[i].r);
-	    os.put(0);
-	}
+    for (uint16_t i = 0; i < _palette.size(); ++i) {
+        const auto &color = _palette[i];
+        output.put(static_cast<char>(color.b));
+        output.put(static_cast<char>(color.g));
+        output.put(static_cast<char>(color.r));
+        output.put(0);
     }
-    
-    /* Write the bitmap offset */
-    header.offBits = static_cast<uint32_t>(os.tellp())-fp_offset;
-    os.seekp(fp_offset+10, std::ios::beg);
-    
-    os.putU32LE(header.offBits);
-    os.seekp(fp_offset+header.offBits);
-    
-    /* Write the bitmap image upside down */
-    int pad  = ((_pitch%4) ? (4-(_pitch%4)) : 0);
-    for(bits = static_cast<uint8_t*>(*this)+((_height-1)*_pitch); bits >= static_cast<uint8_t*>(*this); bits-= _pitch) {
-	os.write(reinterpret_cast<char*>(bits), _pitch);
-	for (int i=0; i<pad; ++i )
-	    os.put(0);
-    }
-    
-    /* Write the BMP file size */
-    header.size = static_cast<uint32_t>(os.tellp())-fp_offset;
-    os.seekp(fp_offset+2, std::ios::beg);
-    os.putU32LE(header.size);
-    os.seekp(fp_offset+header.size, std::ios::beg);
 
-    return true;
+    const auto *pixels = static_cast<uint8_t*>(*this);
+    constexpr char zeros[3] = {};
+    for (int32_t row = _height; row > 0 && output; --row) {
+        const auto offset = static_cast<uint64_t>(row - 1) * _pitch;
+        output.write(reinterpret_cast<const char*>(pixels + offset), _pitch);
+        if (padding)
+            output.write(zeros, padding);
+    }
+
+    return static_cast<bool>(output);
 }
 
 }

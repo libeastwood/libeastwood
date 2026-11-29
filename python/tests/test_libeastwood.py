@@ -522,16 +522,24 @@ class TestShpFile(unittest.TestCase):
                 )
         for i in range(self.shp.size):
             surface = self.shp.getSurface(i)
-            # We test with saveBMP() to have saveBMP() tested as well 
-            bmp = surface.saveBMP()
-            self.assertEqual(len(bmp), knowngood[i][0])
-            self.assertEqual(md5(bmp).hexdigest(), knowngood[i][1])
+            self.assertBMP(surface, *knowngood[i])
+
+    def assertBMP(self, surface, size, legacy_digest):
+        bmp = surface.saveBMP()
+        self.assertEqual(len(bmp), size)
+        row_size = (surface.width + 3) & ~3
+        self.assertEqual(int.from_bytes(bmp[34:38], "little"),
+                         row_size * surface.height)
+        # The recorded BMP digests used a header that excluded row padding
+        # from biSizeImage. Check the corrected field, then compare all
+        # other bytes against those references.
+        old_size = (surface.width * surface.height).to_bytes(4, "little")
+        self.assertEqual(md5(bmp[:34] + old_size + bmp[38:]).hexdigest(),
+                         legacy_digest)
 
     def test_array(self):
         surface = self.shp.getSurfaceArray(3, 1, (29 | TILE_NORMAL, 30 | TILE_NORMAL, 31 | TILE_NORMAL))
-        bmp = surface.saveBMP()
-        self.assertEqual(len(bmp), 2230)
-        self.assertEqual(md5(surface.saveBMP()).hexdigest(), '94d854d02b3dfa72c8dcd3d7d5f5f980')
+        self.assertBMP(surface, 2230, '94d854d02b3dfa72c8dcd3d7d5f5f980')
 
 
 class TestStringFile(unittest.TestCase):
