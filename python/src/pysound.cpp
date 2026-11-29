@@ -57,22 +57,31 @@ Available formats and interpolators are FMT_* & I_* constants.\n\
 static PyObject *
 Sound_getResampled(Py_Sound *self, PyObject *args)
 {
-    uint8_t channels = 0;
-    uint32_t frequency = 0;
-    AudioFormat audioFormat = FMT_INVALID;
-    Interpolator interpolator = I_INVALID;
-    Sound *resampled = nullptr;
-    if (!PyArg_ParseTuple(args, "BIHI", &channels, &frequency, &audioFormat, &interpolator))
-	return nullptr;
-
-    try {
-	resampled = new Sound(self->sound->getResampled(channels, frequency, audioFormat, interpolator));
-    } catch(Exception e) {
-	PyErr_Format(PyExc_Exception, "%s: %s", e.getLocation().c_str(), e.getMessage().c_str());
-	return nullptr;
+    int channels, interpolator;
+    PyObject *rate;
+    int format;
+    if (!PyArg_ParseTuple(args, "iOii:getResampled", &channels, &rate, &format, &interpolator))
+        return nullptr;
+    const auto frequency = PyLong_AsUnsignedLong(rate);
+    if (PyErr_Occurred())
+        return nullptr;
+    if (channels < 1 || channels > UINT8_MAX || frequency < 1 || frequency > UINT32_MAX ||
+        format < 0 || format > UINT16_MAX || interpolator < I_SINC_BEST_QUALITY ||
+        interpolator > I_LINEAR) {
+        PyErr_SetString(PyExc_ValueError, "invalid channel count, rate, format or interpolator");
+        return nullptr;
     }
 
-    return Sound_wrap(resampled);
+    try {
+        return Sound_wrap(new Sound(self->sound->getResampled(static_cast<uint8_t>(channels),
+            static_cast<uint32_t>(frequency), static_cast<AudioFormat>(format),
+            static_cast<Interpolator>(interpolator))));
+    } catch (const Exception &e) {
+        PyErr_Format(PyExc_ValueError, "%s: %s", e.getLocation().c_str(), e.getMessage().c_str());
+    } catch (const std::bad_alloc &) {
+        PyErr_NoMemory();
+    }
+    return nullptr;
 }
 
 PyDoc_STRVAR(Sound_saveWAV__doc__,

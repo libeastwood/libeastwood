@@ -7,8 +7,13 @@ if(LIBEASTWOOD_BUILD_SDL)
   add_executable(eastwood-sdl-test sdl_surface_test.cpp)
   target_link_libraries(eastwood-sdl-test PRIVATE SDL_eastwood)
   add_test(NAME sdl-surface COMMAND eastwood-sdl-test)
+
 endif()
 
 add_executable(eastwood-wav-test wav_test.cpp)
 target_link_libraries(eastwood-wav-test PRIVATE eastwood)
 add_test(NAME wav-pcm COMMAND eastwood-wav-test)
+
+add_executable(eastwood-resample-test resample_test.cpp)
+target_link_libraries(eastwood-resample-test PRIVATE eastwood)
+add_test(NAME resample-pcm COMMAND eastwood-resample-test)

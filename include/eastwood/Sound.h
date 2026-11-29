@@ -36,10 +36,10 @@ class Sound
 	virtual ~Sound();
 
 	virtual operator uint8_t*() const {
-	    return *_buffer.get();
+	    return _buffer ? static_cast<uint8_t *>(*_buffer) : nullptr;
 	}
 	virtual operator void*() const {
-	    return *_buffer.get();
+	    return _buffer ? static_cast<uint8_t *>(*_buffer) : nullptr;
 	}
     virtual operator bool() const {
         return _size != 0;
@@ -54,9 +54,6 @@ class Sound
 	void saveWAV(std::ostream &output);
 
     protected:
-	template <typename T>
-	void getSound(Sound &sound, uint32_t samples, float *dataFloat, int32_t silenceLength);
-
    	uint32_t _size;
    	BytesPtr _buffer;
 	uint8_t _channels;

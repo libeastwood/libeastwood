@@ -9,7 +9,7 @@ import tempfile
 import unittest
 import wave
 
-from pyeastwood import CpsFile, MapFile, PakFile, PalFile, StringFile, VocFile
+from pyeastwood import CpsFile, FMT_S16LE, I_LINEAR, MapFile, PakFile, PalFile, StringFile, VocFile
 
 CLI = Path(__file__).resolve().parents[1] / "eastwood.py"
 FIXTURES = Path(__file__).resolve().parents[2] / "test"
@@ -127,6 +127,18 @@ class SmokeTest(unittest.TestCase):
         output = self.directory / "sample.wav"
         self.run_cli("--voc", source, "-o", output)
         self.assertEqual(output.read_bytes(), wav)
+        stereo = sound.getResampled(2, 11025, FMT_S16LE, I_LINEAR)
+        expected = b"".join(struct.pack("<hh", (value - 128) * 256, (value - 128) * 256)
+                            for value in pcm)
+        self.assertEqual(stereo.getBuffer(), expected)
+        with self.assertRaisesRegex(ValueError, "invalid channel count"):
+            sound.getResampled(0, 11025, FMT_S16LE, I_LINEAR)
+        self.run_cli("--voc", source, "-o", output,
+                     "--resample", "linear", "-c", "2", "-F", "s16le")
+        with wave.open(str(output), "rb") as parsed:
+            self.assertEqual((parsed.getframerate(), parsed.getnchannels(), parsed.getsampwidth()),
+                             (11025, 2, 2))
+            self.assertEqual(parsed.readframes(100), expected)
 
     def test_decoded_string_is_text(self):
         # One compressed string containing the game's escape for ü.
