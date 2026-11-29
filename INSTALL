@@ -11,8 +11,8 @@ Build and run the smoke tests (no external game data or audio device required):
     ctest --test-dir build --output-on-failure
 
 The tests cover binary PAK round trips, CPS graphics, MAP tables, and VOC
-to WAV. With SDL enabled, CTest also checks copying and assigning indexed
-and true-color SDL surfaces without opening a window.
+to WAV, and PCM resampling. With SDL enabled, CTest also tests indexed
+and true-color SDL surfaces and plays audio through SDL_mixer's dummy driver.
 
 Run the CLI from the build tree:
 
@@ -34,3 +34,9 @@ such as archive entry names, script mode, and decoded game strings uses str.
 To run the older integration suite, supply your own game archives under
 DUNE2/ and set PYTHONPATH to the build's python directory before running
 python/tests/test_libeastwood.py.
+
+
+Resampling supports interleaved 8- and 16-bit PCM. Converting to or from
+mono duplicates or averages channels; it does not attempt to infer surround
+speaker layouts. No artificial silence is added and gain is not normalized,
+so output lengths and hashes differ from older builds.

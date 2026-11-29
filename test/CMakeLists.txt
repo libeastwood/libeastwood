@@ -8,6 +8,10 @@ if(LIBEASTWOOD_BUILD_SDL)
   target_link_libraries(eastwood-sdl-test PRIVATE SDL_eastwood)
   add_test(NAME sdl-surface COMMAND eastwood-sdl-test)
 
+  add_executable(eastwood-sdl-mixer-test sdl_mixer_test.cpp)
+  target_link_libraries(eastwood-sdl-mixer-test PRIVATE SDL_eastwood)
+  add_test(NAME sdl-mixer COMMAND eastwood-sdl-mixer-test)
+  set_tests_properties(sdl-mixer PROPERTIES ENVIRONMENT "SDL_AUDIODRIVER=dummy")
 endif()
 
 add_executable(eastwood-wav-test wav_test.cpp)
