@@ -1,0 +1,59 @@
+name: Linux build and tests
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: GNU++26 / SDL ${{ matrix.sdl }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        sdl: ['OFF', 'ON']
+    env:
+      CC: gcc-14
+      CXX: g++-14
+      PYTHON: /usr/bin/python3
+      BUILD_SDL: ${{ matrix.sdl }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          packages=(libsamplerate0-dev python3-dev pkg-config)
+          if [[ "$BUILD_SDL" == ON ]]; then
+            packages+=(libsdl1.2-dev libsdl-mixer1.2-dev)
+          fi
+          sudo apt-get install -y "${packages[@]}"
+
+      - name: Configure, build and test
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/eastwood-install" \
+            -DPython3_EXECUTABLE="$PYTHON" \
+            -DLIBEASTWOOD_BUILD_SDL="$BUILD_SDL" \
+            -DLIBEASTWOOD_BUILD_PYTHON=ON \
+            -DLIBEASTWOOD_PYTHON_INSTALL_DIR=lib/eastwood-ci-python
+          cmake --build build --parallel 2
+          ctest --test-dir build --output-on-failure --no-tests=error
+
+      - name: Test the installed CLI outside the source tree
+        run: |
+          cmake --install build
+          install="$RUNNER_TEMP/eastwood-install"
+          cd "$RUNNER_TEMP"
+          env -u PYTHONPATH "$install/bin/eastwood" --help
+          PYTHONPATH="$install/lib/eastwood-ci-python" "$PYTHON" -B \
+            "$GITHUB_WORKSPACE/python/tests/test_smoke.py" "$install/bin/eastwood"
