@@ -71,3 +71,30 @@ jobs:
             -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON
           cmake --build "$consumer" --parallel 2
           "$consumer/eastwood-cmake-consumer"
+
+  ubsan:
+    name: GNU++26 undefined behavior checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CC: gcc-14
+      CXX: g++-14
+      CFLAGS: -fsanitize=undefined -fno-sanitize-recover=undefined
+      CXXFLAGS: -fsanitize=undefined -fno-sanitize-recover=undefined
+      UBSAN_OPTIONS: print_stacktrace=1
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsamplerate0-dev pkg-config
+
+      - name: Run the native tests with UBSan
+        run: |
+          cmake -S . -B build-ubsan -DCMAKE_BUILD_TYPE=Debug \
+            -DBUILD_TESTING=ON -DLIBEASTWOOD_BUILD_PYTHON=OFF
+          cmake --build build-ubsan --parallel 2
+          ctest --test-dir build-ubsan --output-on-failure --no-tests=error
