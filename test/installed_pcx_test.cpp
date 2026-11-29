@@ -5,10 +5,71 @@
 #include <iostream>
 #include <iterator>
 #include <sstream>
+#include <streambuf>
 #include <string>
 #include <string_view>
 
 namespace {
+
+// Keep the file and the seekable size intact while simulating an interrupted read.
+class InterruptedInput final : public std::streambuf {
+public:
+    explicit InterruptedInput(const std::string& bytes) : source(bytes, std::ios::in) {}
+
+    void interruptAt(pos_type position) { interruption = position; }
+
+protected:
+    int_type underflow() override
+    {
+        return interrupted() ? traits_type::eof() : source.sgetc();
+    }
+
+    int_type uflow() override
+    {
+        return interrupted() ? traits_type::eof() : source.sbumpc();
+    }
+
+    pos_type seekoff(off_type offset, std::ios_base::seekdir direction,
+                     std::ios_base::openmode mode) override
+    {
+        return source.pubseekoff(offset, direction, mode);
+    }
+
+    pos_type seekpos(pos_type position, std::ios_base::openmode mode) override
+    {
+        return source.pubseekpos(position, mode);
+    }
+
+private:
+    bool interrupted()
+    {
+        return interruption != pos_type(-1) &&
+               source.pubseekoff(0, std::ios::cur, std::ios::in) == interruption;
+    }
+
+    std::stringbuf source;
+    pos_type interruption = pos_type(-1);
+};
+
+bool reportsInterruptedRleRead(const std::string& pcx, std::streamoff position)
+{
+    InterruptedInput bytes(pcx);
+    std::istream input(&bytes);
+    eastwood::PcxFile image(input);  // Header and palette must parse successfully.
+    bytes.interruptAt(std::streampos(position));
+    try {
+        (void)image.getSurface();
+    } catch (const eastwood::Exception& error) {
+        if (error.getLocation() == "decodeRLE" &&
+            error.getMessage().starts_with("Incomplete PCX scan line"))
+            return true;
+        std::cerr << "Unexpected RLE read diagnostic: " << error.getMessage().c_str() << '\n';
+        return false;
+    }
+
+    std::cerr << "Decoder accepted an interrupted RLE read\n";
+    return false;
+}
 
 bool rejectsTruncation(const std::string& pcx, std::size_t size,
                        std::string_view label, std::string_view expected)
@@ -84,6 +145,9 @@ int main()
         !rejectsTruncation(pcx, 128, "Header only", "Image data or palette missing") ||
         !rejectsTruncation(pcx, pcx.size() - 1, "Short palette",
                            "256-color palette marker missing"))
+        return 1;
+    // Interrupt the color byte of a repeat, then the start of the second row.
+    if (!reportsInterruptedRleRead(pcx, 129) || !reportsInterruptedRleRead(pcx, 131))
         return 1;
 
 }
