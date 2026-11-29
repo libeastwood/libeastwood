@@ -1,12 +1,9 @@
-// TODO: This is *very* crude for now, need to figure out some neat way for
-// 	 python to deal with C++ streams ...
-#include <istream>
-#include <fstream>
+#include <exception>
+#include <memory>
 #include <sstream>
 #include "pyeastwood.h"
 
 #include "eastwood/PalFile.h"
-#include "eastwood/StdDef.h"
 
 #include "pypalfile.h"
 #include "pypalette.h"
@@ -16,27 +13,33 @@ using namespace eastwood;
 PyDoc_STRVAR(PalFile_init__doc__,
 "PalFile(data) -> PalFile object\n\
 \n\
-Creates a PalpFile from data.\n\
+Creates a PalFile from data.\n\
 ");
 
 static int
 PalFile_init(Py_PalFile *self, PyObject *args)
 {
-    Py_buffer pdata;
-    if (!PyArg_ParseTuple(args, "y*", &pdata))
-	return -1;
+    struct Buffer {
+        Py_buffer view{};
+        ~Buffer() { if (view.obj) PyBuffer_Release(&view); }
+    } data;
+    if (!PyArg_ParseTuple(args, "y*", &data.view))
+        return -1;
 
-    self->stream = new std::istream(new std::stringbuf(std::string(reinterpret_cast<char*>(pdata.buf), pdata.len)));
-    if(!self->stream->good()) {
-	PyErr_SetFromErrno(PyExc_IOError);
-	PyBuffer_Release(&pdata);	
-    	return -1;
+    try {
+        // PalFile consumes the stream during construction; it does not retain it.
+        std::istringstream stream(std::string(static_cast<const char*>(data.view.buf),
+                                              static_cast<std::size_t>(data.view.len)));
+        auto replacement = std::make_unique<PalFile>(stream);
+        delete self->palFile;
+        self->palFile = replacement.release();
+        return 0;
+    } catch (const std::bad_alloc&) {
+        PyErr_NoMemory();
+    } catch (const std::exception& error) {
+        PyErr_SetString(PyExc_RuntimeError, error.what());
     }
-
-    self->palFile = new PalFile(*self->stream);
-
-    PyBuffer_Release(&pdata);	
-    return 0;
+    return -1;
 }
 
 static PyObject *
@@ -46,7 +49,6 @@ PalFile_alloc(PyTypeObject *type, Py_ssize_t nitems)
     if (!self)
         return nullptr;
     self->palFile = nullptr;
-    self->stream = nullptr;
 
     return (PyObject *)self;
 }
@@ -54,12 +56,7 @@ PalFile_alloc(PyTypeObject *type, Py_ssize_t nitems)
 static void
 PalFile_dealloc(Py_PalFile *self)
 {
-    if(self->palFile)
-    	delete self->palFile;
-    if(self->stream) {
-	delete self->stream->rdbuf();
-    	delete self->stream;
-    }
+    delete self->palFile;
     Py_TYPE(self)->tp_free(reinterpret_cast<PyObject*>(self));
 }
 

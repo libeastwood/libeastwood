@@ -47,6 +47,22 @@ class SmokeTest(unittest.TestCase):
         self.run_cli("--cps", src, "-o", output)
         self.assertEqual(output.read_bytes(), bmp)
 
+    def test_palette_reinitialization(self):
+        original = bytes(768)
+        replacement = bytearray(b"\x01\x02\x03" * 256)
+        expected = bytes(replacement)
+        pal_file = PalFile(original)
+        old_palette = pal_file.getPalette()
+
+        pal_file.__init__(replacement)
+        replacement.extend(b"\x00")  # The binding must release the exported buffer.
+        self.assertEqual(pal_file.getPalette().savePAL(), expected)
+        self.assertEqual(old_palette.savePAL(), original)
+
+        with self.assertRaises(TypeError):
+            pal_file.__init__("not a bytes-like object")
+        self.assertEqual(pal_file.getPalette().savePAL(), expected)
+
     def test_icn_count_and_rendering(self):
         def chunk(tag, payload):
             return tag + struct.pack(">I", len(payload)) + payload
