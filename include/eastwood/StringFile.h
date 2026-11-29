@@ -54,9 +54,10 @@ class StringFile
 	 *  @param offset	End offset of text to decode
 	 *  @return The decoded text
 	 */
-	void readHeader();
-	std::string decodeString(uint16_t offset);
-	IStream& _stream;
+	void readHeader(std::istream& stream);
+	std::string decodeString(std::istream& stream, uint16_t offset);
+	// Keep the former stream slot for the current C++ binary layout.
+	[[maybe_unused]] std::istream* _reservedStream = nullptr;
 	std::vector<std::string> _strings;
 	bool _compressed;
 };
