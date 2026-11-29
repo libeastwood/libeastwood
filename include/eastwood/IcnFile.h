@@ -31,7 +31,7 @@ public:
 
 /// Returns an array of pictures in the icn-File
 /*!
-	This method returns a SDL_Surface containing multiple tiles/pictures. Which tiles to include is specified by MapfileIndex. The
+	This method returns an eastwood::Surface containing multiple tiles/pictures. Which tiles to include is specified by MapfileIndex. The
 	MapfileIndex specifies the tileSet. One tileset constists of multiple tiles of the icn-File.
 	The last 3 parameters specify how to arrange the tiles:
 	 - If all 3 parameters are 0 then a "random" layout is choosen, which should look good.
@@ -49,7 +49,6 @@ public:
 	 12 13 16 17 20 21
 	@endcode
 	<br>
-	The returned SDL_Surface should be freed with SDL_FreeSurface() if no longer needed.
 	@param	MapfileIndex	specifies which tileSet to use (zero based)
 	@param	tilesX			how many tiles in x direction
 	@param	tilesY			how many tiles in y direction
@@ -59,9 +58,8 @@ public:
 //  	Surface getSurfaceArray(uint32_t MapfileIndex, int tilesX = 0, int tilesY = 0, int tilesN = 0);
 
 /*!
-	This method returns a SDL_Surface containing multiple tiles/pictures. The returned surface contains all
+	This method returns an eastwood::Surface containing multiple tiles/pictures. The returned surface contains all
 	tiles from StartIndex to EndIndex.
-	The returned SDL_Surface should be freed with SDL_FreeSurface() if no longer needed.
 	@param	StartIndex		The first tile to use
 	@param	EndIndex		The last tile to use
 	@return	the result surface with (EndIndex-StartIndex+1) tiles. nullptr on errors.

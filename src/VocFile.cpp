@@ -82,19 +82,6 @@ uint32_t VocFile::getSampleRateFromVOCRate(uint32_t vocSR) {
     }
 }
 
-/**
-	This method decodes a voc-file and returns a pointer the decoded data. This memory is
-	allocated with malloc() and should be freed with free(). The size of the decoded data is
-	returned through the parameter size and the sampling rate of this voc-file is returned
-	through the parameter rate.
-	The kind of voc-files that this function can decode is very restricted. Only voc-files
-	with 8-bit unsigned sound samples, with no loops, no silence blocks, no extended blocks
-	and no markers are supported.
-	\param	rwop	An SDL_RWop that contains the voc-file
-	\param	size	The size of the decoded data in bytes
-	\param	rate	The sampling rate of the voc-file
-	\return	A pointer to a memory block that contains the data. (Free it with free() when no longer needed)
-*/
 void VocFile::readHeader() {
     VocFileHeader fileHeader;    
 

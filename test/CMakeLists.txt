@@ -3,17 +3,6 @@
 #add_executable(testy test.cpp)
 #target_link_libraries(testy eastwood)
 
-if(LIBEASTWOOD_BUILD_SDL)
-  add_executable(eastwood-sdl-test sdl_surface_test.cpp)
-  target_link_libraries(eastwood-sdl-test PRIVATE SDL_eastwood)
-  add_test(NAME sdl-surface COMMAND eastwood-sdl-test)
-
-  add_executable(eastwood-sdl-mixer-test sdl_mixer_test.cpp)
-  target_link_libraries(eastwood-sdl-mixer-test PRIVATE SDL_eastwood)
-  add_test(NAME sdl-mixer COMMAND eastwood-sdl-mixer-test)
-  set_tests_properties(sdl-mixer PROPERTIES ENVIRONMENT "SDL_AUDIODRIVER=dummy")
-endif()
-
 add_executable(eastwood-bmp-test bmp_test.cpp)
 target_link_libraries(eastwood-bmp-test PRIVATE eastwood)
 add_test(NAME bmp-indexed COMMAND eastwood-bmp-test)

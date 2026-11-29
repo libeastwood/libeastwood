@@ -38,8 +38,7 @@ class ShpFile : public Decode
 	~ShpFile();
 
 	/*!
-	  This method returns a SDL_Surface containing the nth picture in this shp-File.
-	  The returned SDL_Surface should be freed with SDL_FreeSurface() if no longer needed.
+	  This method returns an eastwood::Surface containing the nth picture in this shp-File.
 	  @param	IndexOfFile	specifies which picture to return (zero based)
 	  @return	nth picture in this shp-File
 	  */
@@ -47,7 +46,7 @@ class ShpFile : public Decode
 
 
 	/*!
-	  This method returns a SDL_Surface containing an array of pictures from this shp-File.
+	  This method returns an eastwood::Surface containing an array of pictures from this shp-File.
 	  All pictures must be of the same size. tilesX/tilesY specifies how many pictures are in this row/column.
 	  Afterwards there must be tilesX*tilesY many parameters. Every parameter specifies which picture 
 	  of this shp-File should be used. This indices must be ORed with a parameter specifing hwo they should
@@ -63,7 +62,6 @@ class ShpFile : public Decode
 	  @endcode
 	  This example would create a surface with four pictures in it. From the left to the right there are
 	  picture 20,23,67 and 68. picture 23 is mirrored horizontally, 67 is rotated.<br><br>
-	  The returned SDL_Surface should be freed with SDL_FreeSurface() if no longer needed.
 	  @param	tilesX	how many pictures in one row
 	  @param	tilesY	how many pictures in one column
 	  @return	picture in this shp-File containing all specified pictures

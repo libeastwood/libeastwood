@@ -12,7 +12,6 @@ Less urgent:
 * Make API compatible with C
 * Move seed generator from doonlunacy to this library
 * Add support for MIDI SFX
-* Do better for conversion to ie. SDL::Surface etc.?
 * Add back debug logging, only new and improved
 * Hook XMIDI up to OPL emulator
 * Separate some code from Emc* classes into a new base class to share with EMC interpreters
