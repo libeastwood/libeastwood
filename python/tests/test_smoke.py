@@ -144,6 +144,37 @@ class SmokeTest(unittest.TestCase):
         self.assertEqual(target.read_bytes(), PAYLOAD)
         self.assertEqual(path.read_bytes(), original)
 
+    def test_pak_member_seek(self):
+        path = self.directory / "seek.pak"
+        pak = PakFile(str(path), create=True)
+        pak.open("DATA.BIN", "w")
+        pak.write(b"abcdef")
+        pak.close()
+
+        pak.open("DATA.BIN", "r+")
+        pak.seekg(2)
+        self.assertEqual(pak.read(1), b"c")
+        pak.seekg(1, os.SEEK_CUR)
+        self.assertEqual(pak.tellg(), 4)
+        with self.assertRaises(ValueError):
+            pak.seekg(0, 99)
+        with self.assertRaises(OSError):
+            pak.seekg(-20, os.SEEK_END)
+        self.assertEqual(pak.read(1), b"e")
+        pak.seekg(-2, os.SEEK_END)
+        self.assertEqual(pak.read(), b"ef")
+        pak.seekp(-3, os.SEEK_END)
+        self.assertEqual(pak.tellp(), 3)
+        pak.write(b"XY")
+        pak.seekp(-1, os.SEEK_CUR)
+        pak.write(b"Z")
+        pak.close()
+
+        pak.open("DATA.BIN", "r")
+        with self.assertRaises(OSError):
+            pak.seekp(0)
+        self.assertEqual(pak.read(), b"abcXZf")
+
     def test_pak_io_preserves_source_files(self):
         source = self.directory / "DATA.BIN"
         source.write_bytes(PAYLOAD)
