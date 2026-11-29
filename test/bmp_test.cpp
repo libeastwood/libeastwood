@@ -1,10 +1,12 @@
 #include <algorithm>
 #include <iostream>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 
 #include "eastwood/Surface.h"
+#include "eastwood/Exception.h"
 
 namespace {
 
@@ -37,6 +39,26 @@ int main()
         eastwood::Surface surface(3, 2, 8, colors);
         const uint8_t pixels[] = {0, 1, 0, 1, 0, 1};
         std::copy_n(pixels, 6, static_cast<uint8_t*>(surface));
+
+        eastwood::Surface copy;
+        copy = surface;
+        static_cast<uint8_t*>(copy)[0] = 1;
+        require(static_cast<uint8_t*>(surface)[0] == 0, "Surface assignment shares mutable pixels");
+        eastwood::Surface moved(std::move(copy));
+        require(!copy && static_cast<uint8_t*>(copy) == nullptr &&
+                static_cast<uint8_t*>(moved)[0] == 1, "Surface move leaves the wrong owner");
+
+        const auto rejects = [&](int width, int height, uint8_t bpp) {
+            try {
+                eastwood::Surface invalid(width, height, bpp, colors);
+            } catch (const eastwood::Exception &) {
+                return true;
+            }
+            return false;
+        };
+        require(rejects(-1, 2, 8) && rejects(65536, 1, 8) &&
+                rejects(2, std::numeric_limits<int>::max(), 8) && rejects(2, 2, 1),
+                "Surface accepted invalid dimensions or pixel depth");
 
         const char expected[] =
             "BM\x46\0\0\0\0\0\0\0\x3e\0\0\0"
