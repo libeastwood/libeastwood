@@ -1,6 +1,4 @@
-// TODO: This is *very* crude for now, need to figure out some neat way for
-// 	 python to deal with C++ streams ...
-#include <istream>
+#include <memory>
 #include <sstream>
 #include <stdexcept>
 
@@ -9,6 +7,7 @@
 #include "pyeastwood.h"
 #include <structmember.h>
 
+#include "eastwood/Exception.h"
 #include "eastwood/StringFile.h"
 
 #include "pystringfile.h"
@@ -24,24 +23,30 @@ Creates a StringFile from data.\n\
 static int
 StringFile_init(Py_StringFile *self, PyObject *args)
 {
-    Py_buffer pdata;
-    if (!PyArg_ParseTuple(args, "y*", &pdata))
-	return -1;
+    struct Buffer {
+        Py_buffer view{};
+        ~Buffer() { if (view.obj) PyBuffer_Release(&view); }
+    } data;
+    if (!PyArg_ParseTuple(args, "y*", &data.view))
+        return -1;
 
-    self->stream = new std::istream(new std::stringbuf(std::string(reinterpret_cast<char*>(pdata.buf), pdata.len)));
-    if(!self->stream->good()) {
-	PyErr_SetFromErrno(PyExc_IOError);
-	goto error;
+    try {
+        // StringFile reads its input completely during construction.
+        std::istringstream stream(std::string(static_cast<const char*>(data.view.buf),
+                                              static_cast<std::size_t>(data.view.len)),
+                                  std::ios::binary);
+        auto replacement = std::make_unique<StringFile>(stream);
+        delete self->stringFile;
+        self->stringFile = replacement.release();
+        self->size = self->stringFile->size();
+        return 0;
+    } catch (Exception& error) {
+        PyErr_Format(PyExc_Exception, "%s: %s", error.getLocation().c_str(), error.getMessage().c_str());
+    } catch (const std::bad_alloc&) {
+        PyErr_NoMemory();
+    } catch (const std::exception& error) {
+        PyErr_SetString(PyExc_RuntimeError, error.what());
     }
-
-    self->stringFile = new StringFile(*self->stream);
-    self->size = self->stringFile->size();
-
-    PyBuffer_Release(&pdata);
-    return 0;
-
-error:
-    PyBuffer_Release(&pdata);
     return -1;
 }
 
@@ -51,7 +56,6 @@ StringFile_alloc(PyTypeObject *type, Py_ssize_t nitems)
     Py_StringFile *self = (Py_StringFile *)PyType_GenericAlloc(type, nitems);
     if (!self)
         return nullptr;
-    self->stream = nullptr;
     self->stringFile = nullptr;
     self->size = 0;
 
@@ -61,12 +65,7 @@ StringFile_alloc(PyTypeObject *type, Py_ssize_t nitems)
 static void
 StringFile_dealloc(Py_StringFile *self)
 {
-    if(self->stringFile)
-    	delete self->stringFile;
-    if(self->stream) {
-	delete self->stream->rdbuf();
-    	delete self->stream;
-    }
+    delete self->stringFile;
     Py_TYPE(self)->tp_free(reinterpret_cast<PyObject*>(self));
 }
 
@@ -81,8 +80,7 @@ static PyObject *
 StringFile_getMissionString(Py_StringFile *self, PyObject *args)
 {
     uint16_t mission = 0;
-    MissionType missionType = MISSION_INVALID;
-    std::string str;
+    uint16_t missionType = MISSION_INVALID;
 
     if(!PyArg_ParseTuple(args, "HH", &mission, &missionType))
 	return nullptr;
@@ -92,14 +90,18 @@ StringFile_getMissionString(Py_StringFile *self, PyObject *args)
 	return nullptr;
     }
 
-    try {
-	str = self->stringFile->getString(mission, missionType);
-    } catch(std::out_of_range e) {
-	PyErr_SetString(PyExc_IndexError, "StringFile index out of range");
-	return nullptr;
+    if (!self->stringFile) {
+        PyErr_SetString(PyExc_RuntimeError, "StringFile is not initialized");
+        return nullptr;
     }
 
-    return PyUnicode_DecodeLatin1(str.data(), str.size(), nullptr);
+    try {
+        const auto& str = self->stringFile->getString(mission, static_cast<MissionType>(missionType));
+        return PyUnicode_DecodeLatin1(str.data(), str.size(), nullptr);
+    } catch (const std::out_of_range&) {
+        PyErr_SetString(PyExc_IndexError, "StringFile index out of range");
+        return nullptr;
+    }
 }
 
 PyDoc_STRVAR(StringFile_getString__doc__,
@@ -112,19 +114,22 @@ static PyObject *
 StringFile_getString(Py_StringFile *self, PyObject *args)
 {
     uint16_t index = 0;
-    std::string str;
 
     if(!PyArg_ParseTuple(args, "H", &index))
 	return nullptr;
 
-    try {
-	str = self->stringFile->getString(index);
-    } catch(std::out_of_range e) {
-	PyErr_SetString(PyExc_IndexError, "StringFile index out of range");
-	return nullptr;
+    if (!self->stringFile) {
+        PyErr_SetString(PyExc_RuntimeError, "StringFile is not initialized");
+        return nullptr;
     }
 
-    return PyUnicode_DecodeLatin1(str.data(), str.size(), nullptr);
+    try {
+        const auto& str = self->stringFile->getString(index);
+        return PyUnicode_DecodeLatin1(str.data(), str.size(), nullptr);
+    } catch (const std::out_of_range&) {
+        PyErr_SetString(PyExc_IndexError, "StringFile index out of range");
+        return nullptr;
+    }
 }
 
 static PyMethodDef StringFile_methods[] = {

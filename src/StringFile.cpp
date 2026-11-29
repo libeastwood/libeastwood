@@ -6,40 +6,54 @@
 
 namespace eastwood {
 
-StringFile::StringFile(std::istream& stream)
-    : _stream(reinterpret_cast<IStream&>(stream)),
-    _strings(0), _compressed(true)
+namespace {
+
+uint16_t readU16LE(std::istream& stream)
 {
-    //LOG_DEBUG("We are at pos %d", _stream.tellg());
+    unsigned char bytes[2]{};
+    if (!stream.read(reinterpret_cast<char*>(bytes), sizeof(bytes)))
+        throw(Exception(LOG_ERROR, "StringFile", "Incomplete string table"));
+    return static_cast<uint16_t>(bytes[0] | (static_cast<uint16_t>(bytes[1]) << 8));
+}
+
+}
+
+StringFile::StringFile(std::istream& stream)
+    : _strings(0), _compressed(true)
+{
     //FIXME: This is a "bit" poor detection...
-    if(_stream.peek() == 0x2)
+    if(stream.peek() == 0x2)
         _compressed = false;
-    else
-        _strings.resize((_stream.getU16LE()/2)-1);
-    
-    readHeader();
+    else {
+        const auto tableSize = readU16LE(stream);
+        if (tableSize < 2)
+            throw(Exception(LOG_ERROR, "StringFile", "Invalid string table size"));
+        _strings.resize(tableSize / 2 - 1);
+    }
+
+    readHeader(stream);
 }
 
 StringFile::~StringFile()
 {
 }
 
-void StringFile::readHeader()
+void StringFile::readHeader(std::istream& stream)
 {
     if(_compressed) {
         std::vector<uint16_t> offsets(_strings.size());
 
         for(auto &offset : offsets)
-            offset = _stream.getU16LE();
+            offset = readU16LE(stream);
 
         auto i = 0;
         for(auto &string : _strings)
-            string = std::move(decodeString(offsets[i++]));
+            string = decodeString(stream, offsets[i++]);
     }
     else {
         _strings.emplace_back("");
-        while(!_stream.eof()) {
-            auto byte = _stream.get();
+        while(!stream.eof()) {
+            auto byte = stream.get();
             //TODO: Figure out what these non-alpha numeric characters are for,
             //      some sort of formatting perhaps? Let's just treat them as
             //      separators for now... 
@@ -51,13 +65,13 @@ void StringFile::readHeader()
     }
 }
 
-std::string StringFile::decodeString(uint16_t offset)
+std::string StringFile::decodeString(std::istream& stream, uint16_t offset)
 {
     std::string out = "";
     uint8_t databyte;
 
-    while(static_cast<uint32_t>(_stream.tellg()) < offset) {
-        databyte = _stream.get();
+    while(static_cast<uint32_t>(stream.tellg()) < offset) {
+        databyte = stream.get();
 
         switch(databyte) {
             case 0x00: break;
@@ -204,10 +218,10 @@ std::string StringFile::decodeString(uint16_t offset)
 
             case 0x1B: {
                            // special character
-                           if(static_cast<uint32_t>(_stream.tellg()) == offset)
+                           if(static_cast<uint32_t>(stream.tellg()) == offset)
                                throw (Exception(LOG_ERROR, "StringFile", "decodeString: Special character escape sequence at end of string!"));
 
-                           uint8_t special = _stream.get();
+                           uint8_t special = stream.get();
                            switch(special) {
                                // e.g. german "umlaute"
                                case 0x02: out += static_cast<uint8_t>(252) /*"ue"*/; break;

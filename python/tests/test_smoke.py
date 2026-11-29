@@ -10,7 +10,7 @@ import tempfile
 import unittest
 import wave
 
-from pyeastwood import CpsFile, FMT_S16LE, I_LINEAR, IcnFile, MapFile, PakFile, PalFile, ShpFile, StringFile, VocFile, WsaFile
+from pyeastwood import CpsFile, FMT_S16LE, I_LINEAR, IcnFile, MapFile, MISSION_DESCRIPTION, PakFile, PalFile, ShpFile, StringFile, VocFile, WsaFile
 
 CLI = Path(__file__).resolve().parents[1] / "eastwood.py"
 FIXTURES = Path(__file__).resolve().parents[2] / "test"
@@ -447,6 +447,28 @@ class SmokeTest(unittest.TestCase):
         # One compressed string containing the game's escape for ü.
         strings = StringFile(b"\x04\x00\x06\x00\x1b\x02")
         self.assertEqual(strings.getString(0), "ü")
+
+    def test_string_reinitialization_and_cli(self):
+        original = bytearray(b"\x04\x00\x06\x00\x1b\x02")
+        strings = StringFile(original)
+        original.clear()
+        self.assertEqual(strings.getString(0), "ü")
+
+        replacement = bytearray(b"\x02Ready\x00Set\x00Go\x00")
+        source = self.directory / "messages.eng"
+        source.write_bytes(replacement)
+        strings.__init__(replacement)
+        replacement.clear()
+        self.assertEqual(strings.size, 4)
+        self.assertEqual(strings.getMissionString(0, MISSION_DESCRIPTION), "Ready")
+        self.assertEqual(strings.getString(2), "Go")
+
+        with self.assertRaises(TypeError):
+            strings.__init__("not bytes")
+        self.assertEqual(strings.getString(0), "Ready")
+        with self.assertRaises(IndexError):
+            strings.getString(4)
+        self.assertEqual(self.run_cli("--string", source, "-i", "2").stdout.strip(), "Go")
 
 
 if __name__ == "__main__":
