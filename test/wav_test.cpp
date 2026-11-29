@@ -20,9 +20,11 @@ std::string encode(eastwood::AudioFormat format, uint8_t channels, uint32_t rate
     auto *bytes = new uint8_t[samples.size()];
     std::copy(samples.begin(), samples.end(), bytes);
     eastwood::Sound sound(static_cast<uint32_t>(samples.size()), bytes, channels, rate, format);
-    std::ostringstream out;
+    std::stringbuf bytesOut;
+    std::ostream out(&bytesOut);
     sound.saveWAV(out);
-    return out.str();
+    require(out.good(), "writing to a plain std::ostream failed");
+    return bytesOut.str();
 }
 
 }
@@ -30,6 +32,13 @@ std::string encode(eastwood::AudioFormat format, uint8_t channels, uint32_t rate
 int main()
 {
     try {
+        const auto u8 = encode(eastwood::FMT_U8, 1, 11025, {0x00, 0x80, 0xff});
+        const std::string expected(
+            "RIFF\x28\x00\x00\x00" "WAVEfmt \x10\x00\x00\x00"
+            "\x01\x00\x01\x00\x11\x2b\x00\x00\x11\x2b\x00\x00"
+            "\x01\x00\x08\x00" "data\x03\x00\x00\x00\x00\x80\xff\x00", 48);
+        require(u8 == expected, "plain stream WAV header or PCM bytes changed");
+
         const auto s8 = encode(eastwood::FMT_S8, 1, 8000, {0x80, 0x00, 0x7f});
         require(s8.substr(44) == std::string("\x00\x80\xff\x00", 4),
             "signed 8-bit conversion or alignment is incorrect");
