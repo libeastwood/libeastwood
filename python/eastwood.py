@@ -237,13 +237,15 @@ class CpsOptionParser(SurfaceOptionParser):
     def process(self):
         SurfaceOptionParser.process(self)
 
-        f = openFile(self.options.cpsfile)
-        if self.palette:
-            cps = CpsFile(f.read(), self.palette)
-        else:
-            cps = CpsFile(f.read())
-        f.close()
+        if not self.options.cpsfile:
+            self.error("a CPS file is required")
+        source = openFile(self.options.cpsfile)
+        try:
+            data = source.read()
+        finally:
+            source.close()
 
+        cps = CpsFile(data, self.palette) if self.palette else CpsFile(data)
         self.surface = cps.getSurface()
 
 class IcnOptionParser(SurfaceOptionParser):

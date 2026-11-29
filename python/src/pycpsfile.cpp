@@ -58,8 +58,8 @@ CpsFile_init(Py_CpsFile *self, PyObject *args)
         self->stream = stream.release();
         self->cpsFile = decoder.release();
         return 0;
-    } catch (Exception& error) {
-        PyErr_Format(PyExc_Exception, "%s: %s", error.getLocation().c_str(), error.getMessage().c_str());
+    } catch (const Exception& error) {
+        PyErr_Format(PyExc_ValueError, "%s: %s", error.getLocation().c_str(), error.getMessage().c_str());
     } catch (const std::bad_alloc&) {
         PyErr_NoMemory();
     } catch (const std::exception& error) {
@@ -104,8 +104,8 @@ CpsFile_getSurface(Py_CpsFile *self)
 
     try {
         return Surface_wrap(new Surface(self->cpsFile->getSurface()));
-    } catch (Exception& error) {
-        PyErr_Format(PyExc_Exception, "%s: %s", error.getLocation().c_str(), error.getMessage().c_str());
+    } catch (const Exception& error) {
+        PyErr_Format(PyExc_ValueError, "%s: %s", error.getLocation().c_str(), error.getMessage().c_str());
     } catch (const std::bad_alloc&) {
         PyErr_NoMemory();
     } catch (const std::exception& error) {
