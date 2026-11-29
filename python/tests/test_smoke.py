@@ -1,13 +1,15 @@
 """Smoke tests that do not require a Dune II installation."""
 from pathlib import Path
+import io
 import os
 import struct
 import subprocess
 import sys
 import tempfile
 import unittest
+import wave
 
-from pyeastwood import CpsFile, PakFile, PalFile, StringFile
+from pyeastwood import CpsFile, MapFile, PakFile, PalFile, StringFile, VocFile
 
 CLI = Path(__file__).resolve().parents[1] / "eastwood.py"
 FIXTURES = Path(__file__).resolve().parents[2] / "test"
@@ -84,6 +86,47 @@ class SmokeTest(unittest.TestCase):
         self.assertEqual((extracted / name).read_bytes(), PAYLOAD)
         self.assertNotEqual(self.run_cli("--pak", path, "--extract-all", extracted, check=False).returncode, 0)
         self.assertEqual(path.read_bytes(), original)
+
+    def test_map_rows_and_cli(self):
+        # Three 16-bit word offsets. The second row is intentionally empty.
+        data = struct.pack("<7H", 3, 5, 5, 0x0001, 0x1234, 0x00ff, 0xabcd)
+        tilemap = MapFile(data)
+        self.assertEqual((tilemap[0], tilemap[1], tilemap[-1]),
+                         ((1, 0x1234), (), (0xff, 0xabcd)))
+        self.assertEqual(len(tilemap), 3)
+        source = self.directory / "icon.map"
+        source.write_bytes(data)
+        self.assertEqual(self.run_cli("--map", source, "-n", "-i", 2).stdout.splitlines(),
+                         ["3", "(255, 43981)"])
+        bad_index = self.run_cli("--map", source, "-i", 3, check=False)
+        self.assertEqual(bad_index.returncode, 2)
+        self.assertIn("tile map index out of range", bad_index.stderr)
+        with self.assertRaisesRegex(ValueError, "16-bit words"):
+            MapFile(b"\x01")
+
+    def test_voc_to_wav(self):
+        pcm = b"\x00\x40\x80\xc0\xff"
+        version = 0x0114
+        header = b"Creative Voice File\x1a" + struct.pack("<HHH", 26, version, 0x1233 - version)
+        block = bytes([1]) + (len(pcm) + 2).to_bytes(3, "little") + b"\xa5\x00" + pcm
+        voc = header + block + b"\x00"
+        sound = VocFile(voc).getSound()
+        self.assertEqual(sound.getBuffer(), pcm)
+        wav = sound.saveWAV()
+        self.assertEqual(wav[:4], b"RIFF")
+        self.assertEqual(struct.unpack_from("<I", wav, 4)[0], len(wav) - 8)
+        self.assertEqual(struct.unpack_from("<I", wav, 28)[0], 11025)
+        self.assertEqual(struct.unpack_from("<I", wav, 40)[0], len(pcm))
+        self.assertEqual(wav[44:], pcm + b"\x00")
+        with wave.open(io.BytesIO(wav), "rb") as parsed:
+            self.assertEqual((parsed.getframerate(), parsed.getnchannels(), parsed.getsampwidth()),
+                             (11025, 1, 1))
+            self.assertEqual(parsed.readframes(100), pcm)
+        source = self.directory / "sample.voc"
+        source.write_bytes(voc)
+        output = self.directory / "sample.wav"
+        self.run_cli("--voc", source, "-o", output)
+        self.assertEqual(output.read_bytes(), wav)
 
     def test_decoded_string_is_text(self):
         # One compressed string containing the game's escape for ü.

@@ -76,9 +76,9 @@ Sound_getResampled(Py_Sound *self, PyObject *args)
 }
 
 PyDoc_STRVAR(Sound_saveWAV__doc__,
-"saveWAV() -> string\n\
+"saveWAV() -> bytes\n\
 \n\
-Returns sound as a WAV file in the form of a string.\n\
+Returns the sound encoded as WAV bytes.\n\
 ");
 
 static PyObject *
@@ -91,7 +91,12 @@ Sound_saveWAV(Py_Sound *self)
 	return nullptr;
     }
 
-    self->sound->saveWAV(output);
+    try {
+        self->sound->saveWAV(output);
+    } catch (const Exception &e) {
+        PyErr_Format(PyExc_ValueError, "%s: %s", e.getLocation().c_str(), e.getMessage().c_str());
+        return nullptr;
+    }
     std::string buf = rdbuf.str();
     PyObject *ret = PyBytes_FromStringAndSize(buf.c_str(), buf.size());
     return ret;

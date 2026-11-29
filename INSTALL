@@ -4,11 +4,15 @@ The Python bindings and CLI also require Python 3.9+ development headers.
 To build the optional SDL wrappers, install the SDL 1.2 and SDL_mixer 1.2
 development packages, or configure without SDL as shown below.
 
-Build and run the smoke tests (no external game data required):
+Build and run the smoke tests (no external game data or audio device required):
 
     cmake -S . -B build -DLIBEASTWOOD_BUILD_SDL=OFF -DLIBEASTWOOD_BUILD_PYTHON=ON
     cmake --build build
     ctest --test-dir build --output-on-failure
+
+The tests cover binary PAK round trips, CPS graphics, MAP tables, and VOC
+to WAV. With SDL enabled, CTest also checks copying and assigning indexed
+and true-color SDL surfaces without opening a window.
 
 Run the CLI from the build tree:
 

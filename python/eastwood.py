@@ -189,13 +189,21 @@ class MapOptionParser(SubOptionParser):
     def process(self):
         SubOptionParser.process(self)
         
+        if not self.options.mapfile:
+            self.error("a MAP file is required")
         f = openFile(self.options.mapfile)
-        map = MapFile(f.read())
+        try:
+            tilemap = MapFile(f.read())
+        finally:
+            f.close()
 
         if self.options.size:
-            print(len(map))
-        if self.options.index != None:
-            print(map[self.options.index])
+            print(len(tilemap))
+        if self.options.index is not None:
+            try:
+                print(tilemap[self.options.index])
+            except IndexError:
+                self.error("tile map index out of range")
 
 class CpsOptionParser(SurfaceOptionParser):
     def __init__(self, *args, **kwargs):

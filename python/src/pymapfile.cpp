@@ -1,15 +1,10 @@
-// TODO: This is *very* crude for now, need to figure out some neat way for
-// 	 python to deal with C++ streams ...
-#include <istream>
+#include <memory>
 #include <sstream>
 #include "pyeastwood.h"
-#include <structmember.h>
 
-#include "eastwood/StdDef.h"
-#include "eastwood/MapFile.h"
+#include "eastwood/Exception.h"
 
 #include "pymapfile.h"
-#include "pysurface.h"
 
 using namespace eastwood;
 
@@ -23,31 +18,56 @@ static int
 MapFile_init(Py_MapFile *self, PyObject *args)
 {
     Py_buffer pdata;
-    uint16_t size;
     if (!PyArg_ParseTuple(args, "y*", &pdata))
-	return -1;
+        return -1;
 
-    self->stream = new std::istream(new std::stringbuf(std::string(reinterpret_cast<char*>(pdata.buf), pdata.len)));
-    if(!self->stream->good()) {
-	PyErr_SetFromErrno(PyExc_IOError);
-	PyBuffer_Release(&pdata);
-    	return -1;
+    std::string bytes;
+    try {
+        if (pdata.len)
+            bytes.assign(static_cast<const char *>(pdata.buf), pdata.len);
+    } catch (const std::bad_alloc &) {
+        PyBuffer_Release(&pdata);
+        PyErr_NoMemory();
+        return -1;
     }
-
-    self->mapFile = new MapFile(*self->stream);
-    size = self->mapFile->size();
-    self->tuple = PyTuple_New(size);
-    for(uint16_t i = 0; i < size; i++) {
-    	const std::vector<uint16_t> &mapRow = (*self->mapFile)[i];
-	PyObject *row = PyTuple_New(mapRow.size());
-	for(uint16_t j = 0; j < mapRow.size(); j++)
-	    if(PyTuple_SetItem(row, j, Py_BuildValue("H", mapRow[j])))
-		return -1;
-	if(PyTuple_SetItem(self->tuple, i, row))
-	    return -1;
-    }
-
     PyBuffer_Release(&pdata);
+
+    std::unique_ptr<MapFile> mapFile;
+    try {
+        std::istringstream stream(std::move(bytes));
+        mapFile = std::make_unique<MapFile>(stream);
+    } catch (const Exception &e) {
+        PyErr_Format(PyExc_ValueError, "%s: %s", e.getLocation().c_str(), e.getMessage().c_str());
+        return -1;
+    } catch (const std::bad_alloc &) {
+        PyErr_NoMemory();
+        return -1;
+    }
+
+    PyObject *table = PyTuple_New(mapFile->size());
+    if (!table)
+        return -1;
+    for (std::size_t i = 0; i < mapFile->size(); ++i) {
+        const auto &tiles = (*mapFile)[i];
+        PyObject *row = PyTuple_New(tiles.size());
+        if (!row) {
+            Py_DECREF(table);
+            return -1;
+        }
+        PyTuple_SET_ITEM(table, i, row);
+        for (std::size_t j = 0; j < tiles.size(); ++j) {
+            PyObject *tile = PyLong_FromUnsignedLong(tiles[j]);
+            if (!tile) {
+                Py_DECREF(table);
+                return -1;
+            }
+            PyTuple_SET_ITEM(row, j, tile);
+        }
+    }
+
+    delete self->mapFile;
+    self->mapFile = mapFile.release();
+    Py_XSETREF(self->tuple, table);
     return 0;
 }
 
@@ -57,7 +77,6 @@ MapFile_alloc(PyTypeObject *type, Py_ssize_t nitems)
     Py_MapFile *self = (Py_MapFile *)PyType_GenericAlloc(type, nitems);
     if (!self)
         return nullptr;
-    self->stream = nullptr;
     self->mapFile = nullptr;
     self->tuple = nullptr;
 
@@ -69,10 +88,6 @@ MapFile_dealloc(Py_MapFile *self)
 {
     if(self->mapFile)
     	delete self->mapFile;
-    if(self->stream) {
-	delete self->stream->rdbuf();
-    	delete self->stream;
-    }
     Py_XDECREF(self->tuple);
     Py_TYPE(self)->tp_free((PyObject *)self);
 }
@@ -80,13 +95,17 @@ MapFile_dealloc(Py_MapFile *self)
 static PyObject*
 MapFile_subscript(Py_MapFile *self, PyObject *item)
 {
-    return PyTuple_Type.tp_as_mapping->mp_subscript(self->tuple, item);
+    if (!self->tuple) {
+        PyErr_SetString(PyExc_ValueError, "MAP is not initialized");
+        return nullptr;
+    }
+    return PyObject_GetItem(self->tuple, item);
 }
 
 static Py_ssize_t
 MapFile_length(Py_MapFile *a)
 {
-    return PyTuple_Type.tp_as_mapping->mp_length(a->tuple);
+    return a->tuple ? PyTuple_GET_SIZE(a->tuple) : 0;
 }
 
 static PyMappingMethods MapFile_as_mapping = {

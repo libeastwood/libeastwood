@@ -1,4 +1,5 @@
 #include <cmath>
+#include <limits>
 #include <samplerate.h>
 
 #include "eastwood/StdDef.h"
@@ -183,31 +184,45 @@ void Sound::saveWAV(std::ostream &output)
 {
     OStream &os = reinterpret_cast<OStream&>(output);
 
-    bool bigEndian = _format & (1<<12);
-    bool isSigned = _format >> 15;
+    switch (_format) {
+    case FMT_U8:
+    case FMT_S8:
+    case FMT_U16LE:
+    case FMT_S16LE:
+    case FMT_U16BE:
+    case FMT_S16BE:
+        break;
+    default:
+        throw Exception(LOG_ERROR, __FUNCTION__, "unsupported WAV sample format");
+    }
 
-    waveHeader header = {
-	{'R', 'I', 'F', bigEndian ? 'X' : 'F'},
-	static_cast<uint32_t>(_size+sizeof(waveHeader)-sizeof(offsetof(waveHeader, riffSize))),
-	{'W', 'A', 'V', 'E'},
-	{'f', 'm', 't', ' '},
-	16,
-	0x0001U,
-	_channels,
-	_frequency,
-	static_cast<uint32_t>(static_cast<double>(_channels * _frequency+1) / static_cast<double>(1) + 0.5),
-	static_cast<uint16_t>(_channels * ((_format & ((1<<8)-1))>>3)),
-	static_cast<uint16_t>(_format & ((1<<8)-1)),
-	{'d', 'a', 't', 'a'},
-	_size
+    const bool bigEndian = (_format & (1 << 12)) != 0;
+    const bool isSigned = (_format & (1 << 15)) != 0;
+    const auto bits = static_cast<uint16_t>(_format & 0xff);
+    const auto blockAlign = static_cast<uint16_t>(_channels * (bits / 8));
+    const uint32_t padding = _size & 1;
+    const uint64_t riffSize = 36ULL + _size + padding;
+    const uint64_t byteRate = static_cast<uint64_t>(_frequency) * blockAlign;
+    const uint8_t *buffer = _buffer ? static_cast<uint8_t *>(*_buffer) : nullptr;
+    if (!blockAlign || !_frequency || _size % blockAlign || (_size && !buffer) ||
+        riffSize > (std::numeric_limits<uint32_t>::max)() ||
+        byteRate > (std::numeric_limits<uint32_t>::max)())
+        throw Exception(LOG_ERROR, __FUNCTION__, "invalid WAV sample buffer or metadata");
+
+    const waveHeader header = {
+        {'R', 'I', 'F', bigEndian ? 'X' : 'F'},
+        static_cast<uint32_t>(riffSize),
+        {'W', 'A', 'V', 'E'},
+        {'f', 'm', 't', ' '},
+        16, 0x0001U, _channels, _frequency,
+        static_cast<uint32_t>(byteRate), blockAlign, bits,
+        {'d', 'a', 't', 'a'}, _size
     };
 
-    uint8_t *buffer = *_buffer.get();
-    
-    os.write(reinterpret_cast<char*>(&header.riffMagic), sizeof(header.riffMagic));
+    os.write(header.riffMagic, sizeof(header.riffMagic));
     bigEndian ? os.putU32BE(header.riffSize) : os.putU32LE(header.riffSize);
-    os.write(reinterpret_cast<char*>(&header.waveMagic), sizeof(header.waveMagic));
-    os.write(reinterpret_cast<char*>(&header.fmtMagic), sizeof(header.fmtMagic));
+    os.write(header.waveMagic, sizeof(header.waveMagic));
+    os.write(header.fmtMagic, sizeof(header.fmtMagic));
     if(bigEndian) {
 	os.putU32BE(header.fmtSize);
 	os.putU16BE(header.formatTag);
@@ -225,15 +240,24 @@ void Sound::saveWAV(std::ostream &output)
 	os.putU16LE(header.blockAlign);
 	os.putU16LE(header.bits);
     }
-    os.write(reinterpret_cast<char*>(&header.dataMagic), sizeof(header.dataMagic));
+    os.write(header.dataMagic, sizeof(header.dataMagic));
     bigEndian ? os.putU32BE(header.dataSize) : os.putU32LE(header.dataSize);    
-    // PCM requires data to be unsigned for 8 bit and signed for 16, so if not,
-    // we need to convert it
-    if((header.bits == 8 && isSigned) || (header.bits == 16 && !isSigned)) {
-	for(uint32_t i = 0; i < _size; i++)
-	    os.put(buffer[i] ^ (1<<7));
-    } else
-    	os.write(reinterpret_cast<char*>(buffer), _size);
+    // PCM stores 8-bit samples unsigned and 16-bit samples signed.
+    if (bits == 8 && isSigned) {
+        for (uint32_t i = 0; i < _size; ++i)
+            os.put(static_cast<char>(buffer[i] ^ 0x80));
+    } else if (bits == 16 && !isSigned) {
+        const uint32_t highByte = bigEndian ? 0 : 1;
+        for (uint32_t i = 0; i < _size; ++i) {
+            const auto value = i % 2 == highByte ? buffer[i] ^ 0x80 : buffer[i];
+            os.put(static_cast<char>(value));
+        }
+    } else if (_size) {
+        os.write(reinterpret_cast<const char *>(buffer), _size);
+    }
+    // RIFF chunks are word-aligned, but dataSize excludes this pad byte.
+    if (padding)
+        os.put(0);
 }
 
 }
