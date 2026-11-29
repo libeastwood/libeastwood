@@ -333,29 +333,42 @@ cleanup:
 static PyObject *
 PakFile_seek(Py_PakFile *self, PyObject *args, bool in)
 {
+    long long offset;
     int where = 0;
-    PyObject *offobj;
-    std::streamoff offset;
-    PyObject *ret = nullptr;
+    if (!PyArg_ParseTuple(args, "L|i:seek", &offset, &where))
+        return nullptr;
 
-    if (!PyArg_ParseTuple(args, "O|i:seek", &offobj, &where))
-	return nullptr;
-
-    if(self->pakFile->good()) {
-	    self->pakFile->seekg(where, std::ios::beg);
-	    self->pakFile->seekg(PyLong_AsLong(offobj), std::ios::cur);
-	    offset = static_cast<std::streamoff>(in ? self->pakFile->tellg() : self->pakFile->tellp());
-    } else if(!self->pakFile->is_open()) {
-	    PyErr_SetString(PyExc_ValueError,
-		    "I/O operation on closed file");
-	    goto cleanup;
+    auto &stream = *self->pakFile;
+    if (!stream.is_open()) {
+        PyErr_SetString(PyExc_ValueError, "I/O operation on closed file");
+        return nullptr;
+    }
+    if (!(self->mode & (in ? std::ios_base::in : std::ios_base::out))) {
+        PyErr_SetString(PyExc_OSError, in ?
+                        "file not opened for reading" : "file not opened for writing");
+        return nullptr;
+    }
+    std::ios_base::seekdir direction;
+    switch (where) {
+        case 0: direction = std::ios_base::beg; break;
+        case 1: direction = std::ios_base::cur; break;
+        case 2: direction = std::ios_base::end; break;
+        default:
+            PyErr_SetString(PyExc_ValueError, "whence must be 0, 1, or 2");
+            return nullptr;
     }
 
-    Py_INCREF(Py_None);
-    ret = Py_None;
-
-cleanup:
-    return ret;
+    if (in)
+        stream.seekg(offset, direction);
+    else
+        stream.seekp(offset, direction);
+    if (!stream) {
+        // A failed seek must not leave the member unusable or prevent closing it.
+        stream.clear();
+        PyErr_SetString(PyExc_OSError, "could not seek within PAK member");
+        return nullptr;
+    }
+    Py_RETURN_NONE;
 }
 
 PyDoc_STRVAR(PakFile_seekg__doc__,
