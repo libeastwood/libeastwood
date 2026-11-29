@@ -385,10 +385,12 @@ class SmokeTest(unittest.TestCase):
             MapFile(b"\x01")
 
     @staticmethod
-    def make_voc(pcm, version=0x0114):
+    def make_voc(pcm, version=0x0114, *, additional_blocks=()):
         header = b"Creative Voice File\x1a" + struct.pack("<HHH", 26, version, 0x1233 - version)
-        block = bytes([1]) + (len(pcm) + 2).to_bytes(3, "little") + b"\xa5\x00" + pcm
-        return header + block + b"\x00"
+        def data_block(samples):
+            return b"\x01" + (len(samples) + 2).to_bytes(3, "little") + b"\xa5\x00" + samples
+
+        return header + b"".join(map(data_block, (pcm, *additional_blocks))) + b"\x00"
 
     def test_voc_to_wav(self):
         pcm = b"\x00\x40\x80\xc0\xff"
@@ -422,6 +424,21 @@ class SmokeTest(unittest.TestCase):
             self.assertEqual((parsed.getframerate(), parsed.getnchannels(), parsed.getsampwidth()),
                              (11025, 2, 2))
             self.assertEqual(parsed.readframes(100), expected)
+
+    def test_voc_multiple_pcm_blocks(self):
+        blocks = (b"\x00\x40", b"\x80", b"\xc0\xff")
+        pcm = b"".join(blocks)
+        voc = self.make_voc(blocks[0], additional_blocks=blocks[1:])
+        self.assertEqual(VocFile(voc).getSound().getBuffer(), pcm)
+
+        source = self.directory / "multi.voc"
+        source.write_bytes(voc)
+        output = self.directory / "multi.wav"
+        self.run_cli("--voc", source, "-o", output)
+        with wave.open(str(output), "rb") as parsed:
+            self.assertEqual((parsed.getframerate(), parsed.getnchannels(), parsed.getsampwidth()),
+                             (11025, 1, 1))
+            self.assertEqual(parsed.readframes(100), pcm)
 
     def test_voc_reinitialization(self):
         original_pcm = bytes((0, 64, 128, 192, 255))
