@@ -14,6 +14,10 @@ if(LIBEASTWOOD_BUILD_SDL)
   set_tests_properties(sdl-mixer PROPERTIES ENVIRONMENT "SDL_AUDIODRIVER=dummy")
 endif()
 
+add_executable(eastwood-bmp-test bmp_test.cpp)
+target_link_libraries(eastwood-bmp-test PRIVATE eastwood)
+add_test(NAME bmp-indexed COMMAND eastwood-bmp-test)
+
 add_executable(eastwood-wav-test wav_test.cpp)
 target_link_libraries(eastwood-wav-test PRIVATE eastwood)
 add_test(NAME wav-pcm COMMAND eastwood-wav-test)
