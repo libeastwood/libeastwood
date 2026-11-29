@@ -79,6 +79,28 @@ class SmokeTest(unittest.TestCase):
         needs_palette.clear()
         self.assertEqual(cps_file.getSurface().getPixels(), bytes([3]) * 64000)
 
+    def test_palette_interrupted_copy(self):
+        complete = (FIXTURES / "temperat.pal").read_bytes()
+        self.assertEqual(len(complete), 768)
+        palette = PalFile(complete)
+        previous = palette.getPalette().savePAL()
+        shortened = bytearray(complete[:-1])
+
+        with self.assertRaisesRegex(ValueError, "Incomplete palette"):
+            palette.__init__(shortened)
+        self.assertEqual(palette.getPalette().savePAL(), previous)
+        source = self.directory / "interrupted.pal"
+        source.write_bytes(shortened)
+        shortened.clear()
+
+        output = self.directory / "sprite.bmp"
+        result = self.run_cli("--shp", FIXTURES / "mouse.shp", "-p", source,
+                              "-i", 0, "-o", output, check=False)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Incomplete palette", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertFalse(output.exists())
+
     def test_palette_reinitialization(self):
         original = bytes(768)
         replacement = bytearray(b"\x01\x02\x03" * 256)

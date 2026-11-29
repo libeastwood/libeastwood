@@ -3,6 +3,7 @@
 #include <sstream>
 #include "pyeastwood.h"
 
+#include "eastwood/Exception.h"
 #include "eastwood/PalFile.h"
 
 #include "pypalfile.h"
@@ -34,6 +35,8 @@ PalFile_init(Py_PalFile *self, PyObject *args)
         delete self->palFile;
         self->palFile = replacement.release();
         return 0;
+    } catch (const Exception& error) {
+        PyErr_SetString(PyExc_ValueError, error.getMessage().c_str());
     } catch (const std::bad_alloc&) {
         PyErr_NoMemory();
     } catch (const std::exception& error) {
