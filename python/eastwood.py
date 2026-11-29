@@ -450,28 +450,40 @@ class StringOptionParser(SubOptionParser):
     def process(self):
         SubOptionParser.process(self)
 
-        f = openFile(self.options.stringfile)
-        str = StringFile(f.read())
-        f.close()
+        if not self.options.stringfile:
+            self.error("a string file is required")
+        source = openFile(self.options.stringfile)
+        try:
+            data = source.read()
+        finally:
+            source.close()
+        strings = StringFile(data)
 
         if self.options.size:
-            print(str.size)
-        elif self.options.index != None:
+            print(strings.size)
+            return
+
+        index = self.options.index
+        if index is None:
+            return
+        if not 0 <= index <= 0xffff:
+            self.error("StringFile index out of range")
+
+        try:
             if self.options.type:
-                type = None
-                if self.options.type == 'advice':
-                    type = MISSION_ADVICE
-                elif self.options.type == 'description':
-                    type = MISSION_DESCRIPTION
-                elif self.options.type == 'lose':
-                    type = MISSION_LOSE
-                elif self.options.type == 'win':
-                    type = MISSION_WIN
-                else:
+                mission_types = {
+                    "advice": MISSION_ADVICE, "description": MISSION_DESCRIPTION,
+                    "lose": MISSION_LOSE, "win": MISSION_WIN,
+                }
+                mission_type = mission_types.get(self.options.type)
+                if mission_type is None:
                     self.error("Invalid mission type: %s" % self.options.type)
-                print(str.getMissionString(self.options.index, type))
+                text = strings.getMissionString(index, mission_type)
             else:
-                print(str.getString(self.options.index))
+                text = strings.getString(index)
+        except IndexError as error:
+            self.error(str(error))
+        print(text)
 
 class VocOptionParser(SoundOptionParser):
     def __init__(self, *args, **kwargs):
