@@ -1,6 +1,4 @@
-// TODO: This is *very* crude for now, need to figure out some neat way for
-// 	 python to deal with C++ streams ...
-#include <istream>
+#include <memory>
 #include <sstream>
 #include <stdexcept>
 #include "pyeastwood.h"
@@ -26,34 +24,43 @@ Creates a ShpFile from data using palette specified.\n\
 static int
 ShpFile_init(Py_ShpFile *self, PyObject *args)
 {
-    Py_buffer pdata;
+    struct Buffer {
+        Py_buffer view{};
+        ~Buffer() { if (view.obj) PyBuffer_Release(&view); }
+    } data;
     PyObject *palObject = nullptr;
-    if (!PyArg_ParseTuple(args, "y*O", &pdata, &palObject))
-	return -1;
-
-    self->stream = new std::istream(new std::stringbuf(std::string(reinterpret_cast<char*>(pdata.buf), pdata.len)));
-    if(!self->stream->good()) {
-	PyErr_SetFromErrno(PyExc_IOError);
-	goto error;
+    if (!PyArg_ParseTuple(args, "y*O", &data.view, &palObject))
+        return -1;
+    if (!PyObject_TypeCheck(palObject, &Palette_Type)) {
+        PyErr_SetString(PyExc_TypeError, "Second argument must be a Palette object");
+        return -1;
     }
-    if(!PyObject_TypeCheck(palObject, &Palette_Type)) {
-	PyErr_SetString(PyExc_TypeError, "Second argument must be a Palette object");
-	goto error;
+    const auto* palette = reinterpret_cast<Py_Palette*>(palObject)->palette;
+    if (!palette) {
+        PyErr_SetString(PyExc_ValueError, "Palette is not initialized");
+        return -1;
     }
 
     try {
-    	self->shpFile = new ShpFile(*self->stream, *((Py_Palette*)palObject)->palette);
-    } catch(Exception e) {
-	PyErr_Format(PyExc_Exception, "%s: %s", e.getLocation().c_str(), e.getMessage().c_str());
-	goto error;
+        // SHP retains the stream for later frame reads.
+        auto stream = std::make_unique<std::istringstream>(
+            std::string(static_cast<const char*>(data.view.buf),
+                        static_cast<std::size_t>(data.view.len)), std::ios::binary);
+        auto decoder = std::make_unique<ShpFile>(*stream, *palette);
+        const auto size = decoder->size();
+        delete self->shpFile;
+        delete self->stream;
+        self->stream = stream.release();
+        self->shpFile = decoder.release();
+        self->size = size;
+        return 0;
+    } catch (Exception& error) {
+        PyErr_Format(PyExc_Exception, "%s: %s", error.getLocation().c_str(), error.getMessage().c_str());
+    } catch (const std::bad_alloc&) {
+        PyErr_NoMemory();
+    } catch (const std::exception& error) {
+        PyErr_SetString(PyExc_RuntimeError, error.what());
     }
-    self->size = self->shpFile->size();
-
-    PyBuffer_Release(&pdata);
-    return 0;
-
-error:
-    PyBuffer_Release(&pdata);
     return -1;
 }
 
@@ -72,12 +79,8 @@ ShpFile_alloc(PyTypeObject *type, Py_ssize_t nitems)
 static void
 ShpFile_dealloc(Py_ShpFile *self)
 {
-    if(self->shpFile)
-    	delete self->shpFile;
-    if(self->stream) {
-	delete self->stream->rdbuf();
-    	delete self->stream;
-    }
+    delete self->shpFile;
+    delete self->stream;
     Py_TYPE(self)->tp_free(reinterpret_cast<PyObject*>(self));
 }
 
@@ -94,6 +97,11 @@ ShpFile_getSurface(Py_ShpFile *self, PyObject *args)
     Surface *surface;
     if (!PyArg_ParseTuple(args, "H", &index))
 	return nullptr;
+
+    if (!self->shpFile) {
+        PyErr_SetString(PyExc_RuntimeError, "ShpFile is not initialized");
+        return nullptr;
+    }
 
     try {
     	surface = new Surface(self->shpFile->getSurface(index));
@@ -143,6 +151,11 @@ ShpFile_getSurfaceArray(Py_ShpFile *self, PyObject *args)
             return nullptr;
         }
         tiles[i] = static_cast<uint32_t>(value);
+    }
+
+    if (!self->shpFile) {
+        PyErr_SetString(PyExc_RuntimeError, "ShpFile is not initialized");
+        return nullptr;
     }
 
     try {

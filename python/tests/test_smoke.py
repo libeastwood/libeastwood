@@ -198,6 +198,30 @@ class SmokeTest(unittest.TestCase):
         self.assertEqual(struct.unpack_from("<ii", output.read_bytes(), 18),
                          (first.width * 2, first.height))
 
+    def test_shp_reinitialization(self):
+        file_data = (FIXTURES / "mouse.shp").read_bytes()
+        original = bytearray(file_data)
+        palette = PalFile((FIXTURES / "temperat.pal").read_bytes()).getPalette()
+        shp = ShpFile(original, palette)
+        original.clear()
+        old_surface = shp.getSurface(31)
+        old_bmp = old_surface.saveBMP()
+
+        replacement = bytearray(file_data)
+        black = PalFile(bytes(768)).getPalette()
+        shp.__init__(replacement, black)
+        replacement.clear()
+        new_bmp = shp.getSurface(31).saveBMP()
+        self.assertNotEqual(new_bmp, old_bmp)
+        self.assertEqual(shp.getSurface(31).getPixels(), old_surface.getPixels())
+
+        rejected = bytearray(file_data)
+        with self.assertRaisesRegex(TypeError, "must be a Palette"):
+            shp.__init__(rejected, None)
+        rejected.clear()
+        self.assertEqual(shp.getSurface(31).saveBMP(), new_bmp)
+        self.assertEqual(old_surface.saveBMP(), old_bmp)
+
     def test_pak_binding(self):
         name = "DATA.BIN"
         path = self.directory / "data.pak"
