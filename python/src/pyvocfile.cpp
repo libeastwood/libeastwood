@@ -20,7 +20,7 @@ struct VocInput {
     // The decoder borrows the stream, which in turn borrows the buffer.
     // Members are destroyed in reverse order.
     std::stringbuf buffer;
-    IStream stream;
+    eastwood::IStream stream;
     VocFile decoder;
 };
 
