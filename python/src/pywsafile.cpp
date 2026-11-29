@@ -111,9 +111,14 @@ WsaFile_getSurface(Py_WsaFile *self, PyObject *args)
 
     try {
     	surface = new Surface(self->wsaFile->getSurface(index));
-    } catch(std::out_of_range e) {
+    } catch (const std::out_of_range &) {
 	PyErr_SetString(PyExc_IndexError, "WsaFile index out of range");
 	return nullptr;
+    } catch (const Exception &error) {
+        PyErr_SetString(PyExc_ValueError, error.getMessage().c_str());
+        return nullptr;
+    } catch (const std::bad_alloc &) {
+        return PyErr_NoMemory();
     }
     PyObject *pysurface = Surface_wrap(surface);
     return pysurface;
@@ -126,7 +131,7 @@ static PyMethodDef WsaFile_methods[] = {
 
 static PyMemberDef WsaFile_members[] = {
     {const_cast<char*>("size"), T_USHORT, offsetof(Py_WsaFile, size), READONLY, nullptr},
-    {const_cast<char*>("fpms"), T_UINT, offsetof(Py_WsaFile, size), READONLY, nullptr},
+    {const_cast<char*>("fpms"), T_UINT, offsetof(Py_WsaFile, fpms), READONLY, nullptr},
     {nullptr, 0, 0, 0, nullptr}
 };
 

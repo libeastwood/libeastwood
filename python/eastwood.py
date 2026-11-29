@@ -3,13 +3,13 @@
 import sys
 from optparse import OptionGroup, OptionParser
 from pyeastwood import *
-from os.path import basename, exists, join, samefile
+from os.path import basename, exists, join, samefile, splitdrive
 from os import makedirs
 
 def openFile(filename):
     # Existing files take precedence over the archive:member syntax. Split
     # on the last colon so the archive path may itself contain a colon.
-    if exists(filename) or ":" not in filename:
+    if exists(filename) or ":" not in splitdrive(filename)[1]:
         return open(filename, "rb")
     archive, member = filename.rsplit(":", 1)
     if not exists(archive):
@@ -351,50 +351,60 @@ class WsaOptionParser(SurfaceOptionParser):
         if not (self.options.index != None or self.options.all or self.options.size):
             self.error("An index, --all or -n argument is required")
 
-        f = openFile(self.options.wsafile)
-        wsa = WsaFile(f.read(), self.palette)
-        f.close()
+        files = [self.options.wsafile, *(self.options.cont or [])]
 
-        surfaces = []
-        size = wsa.size
-        for i in range(wsa.size):
-            surfaces.append(wsa.getSurface(i))
-
-        if self.options.cont:
-            for cont in self.options.cont:
-                f = openFile(cont)
-                wsa = WsaFile(f.read(), self.palette, surfaces[len(surfaces)-1])
-                f.close()
-                size += wsa.size
-                for i in range(wsa.size):
-                    surfaces.append(wsa.getSurface(i))
+        def read_animation(filename, first_frame=None):
+            stream = openFile(filename)
+            try:
+                data = stream.read()
+            finally:
+                stream.close()
+            if first_frame is None:
+                return WsaFile(data, self.palette)
+            return WsaFile(data, self.palette, first_frame)
 
         if self.options.size:
-            print(size)
-        elif self.options.index != None:
-            self.surface = surfaces[self.options.index]
-        elif self.options.all:
-            scaler = None
-            if self.options.scale:
-                if self.options.scale == "2x":
-                    scaler = Scale2X
-                elif self.options.scale == "2x3":
-                    scaler = Scale2X3
-                elif self.options.scale == "2x4":
-                    scaler = Scale2X4
-                elif self.options.scale == "3x":
-                    scaler = Scale3X
-                elif self.options.scale == "4x":
-                    scaler = Scale4X
-                else:
-                    self.error("Invalid scaler: %s" % self.options.scale)
-            for i in range(len(surfaces)):
-                f = open("%s-%.2d.bmp" % (self.options.all, i), "wb")
-                surface = surfaces[i]
-                if scaler:
-                    surface = surface.getScaled(scaler)
-                f.write(surface.saveBMP())
-                f.close()
+            print(sum(read_animation(filename).size for filename in files))
+            return
+
+        index = self.options.index
+        if index is not None and index < 0:
+            index += sum(read_animation(filename).size for filename in files)
+            if index < 0:
+                self.error("WSA frame index out of range")
+
+        scaler = None
+        if index is None and self.options.scale:
+            scalers = {"2x": Scale2X, "2x3": Scale2X3, "2x4": Scale2X4,
+                       "3x": Scale3X, "4x": Scale4X}
+            scaler = scalers.get(self.options.scale)
+            if scaler is None:
+                self.error("Invalid scaler: %s" % self.options.scale)
+
+        first_frame = None
+        frame_number = 0
+        for position, filename in enumerate(files):
+            animation = read_animation(filename, first_frame)
+            if index is not None:
+                if index < animation.size:
+                    self.surface = animation.getSurface(index)
+                    return
+                index -= animation.size
+            else:
+                for frame in range(animation.size):
+                    surface = animation.getSurface(frame)
+                    if scaler is not None:
+                        surface = surface.getScaled(scaler)
+                    with open("%s-%.2d.bmp" % (self.options.all, frame_number), "wb") as output:
+                        output.write(surface.saveBMP())
+                    frame_number += 1
+
+            if position + 1 < len(files):
+                first_frame = animation.getSurface(animation.size - 1)
+
+        if index is not None:
+            self.error("WSA frame index out of range")
+
 
 class EmcOptionParser(SubOptionParser):
     def __init__(self, *args, **kwargs):

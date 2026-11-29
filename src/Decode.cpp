@@ -84,6 +84,11 @@ void Decode::decodeRLE(uint8_t* image_out)
 
 int Decode::decode80(uint8_t *image_out, uint32_t checksum)
 {
+    return decode80(_stream, image_out, checksum);
+}
+
+int Decode::decode80(IStream &input, uint8_t *image_out, uint32_t checksum)
+{
     uint8_t *writep = image_out;
 
     uint16_t count,
@@ -97,13 +102,16 @@ int Decode::decode80(uint8_t *image_out, uint32_t checksum)
        */
 
     while (true) {
-	uint8_t command = _stream.get();
+	const int next = input.get();
+        if (next == std::char_traits<char>::eof())
+            throw Exception(LOG_ERROR, __FUNCTION__, "Incomplete Format80 data");
+        uint8_t command = next;
 	if ((command & 0x80) == 0x00) {
 	    // 0cccpppp p (1) 
 	    count = ((command & 0x70) >> 4) + 3;
-	    pos = (command  & 0xf) << 8 | _stream.get();
+	    pos = (command  & 0xf) << 8 | input.get();
 	    //FIXME: This happens at least with WSA animations from Dune 2 demo...
-	    if(writep - pos < image_out)
+	    if (pos > writep - image_out)
 		throw(Exception(LOG_ERROR, __FUNCTION__,"Decode80 position is outside memory area (format probably not supported yet)"));
 	    //printf("Cmd 1(0x%x), count: %d, pos: %d\n", command, count, pos);
 	    my_memcpy(writep, writep - pos, count);
@@ -116,28 +124,28 @@ int Decode::decode80(uint8_t *image_out, uint32_t checksum)
 		// Finished decoding
 		if (!count)
 		    break;
-		_stream.read(reinterpret_cast<char*>(writep), count);
+		input.read(reinterpret_cast<char*>(writep), count);
 		writep += count;
 	    } else {
 		if(count < 0x3e) {
 		    // 11cccccc p p (3)
 		    count += 3;
-		    pos = _stream.getU16LE();
+		    pos = input.getU16LE();
 		    //printf("Cmd 3(0x%x), count: %d, pos: %d\n", command, count, pos);
 		    my_memcpy(writep, image_out + pos, count);
 		    writep += count;
 		    pos += count;
 		} else if (count == 0x3e) {
 		    // 11111110 c c v(4) 
-		    count = _stream.getU16LE();
-		    uint8_t color = _stream.get();
+		    count = input.getU16LE();
+		    uint8_t color = input.get();
 		    //printf("Cmd 4(0x%x), count: %d, color: %d\n", command, count, color);
 		    memset(writep, color, count);
 		    writep += count;
 		} else {
 		    // 11111111 c c p p (5)
-		    count = _stream.getU16LE();
-		    pos = _stream.getU16LE();
+		    count = input.getU16LE();
+		    pos = input.getU16LE();
 		    //printf("Cmd 5(0x%x), count: %d, pos: %d\n", command, count, pos);
 		    my_memcpy(writep, image_out + pos, count);
 		    writep += count;

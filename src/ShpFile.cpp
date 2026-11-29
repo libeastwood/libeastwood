@@ -1,4 +1,6 @@
+#include <algorithm>
 #include <cstdarg>
+#include <limits>
 #include "eastwood/StdDef.h"
 
 #include "eastwood/Log.h"
@@ -36,42 +38,56 @@ ShpFile::~ShpFile()
 
 void ShpFile::readDuneIndex()
 {
-    auto fileSize = _stream.sizeg();
-    auto offset = 0;
+    const auto fileSize = _stream.sizeg();
+    constexpr int frameHeaderSize = 10;
+    if (fileSize < 6)
+        throw Exception(LOG_ERROR, __FUNCTION__, "Incomplete SHP index");
 
-    // First get number of files in shp-file
     _size = _stream.getU16LE();
+    if (!_size)
+        throw Exception(LOG_ERROR, __FUNCTION__, "SHP has no frames");
 
-    if(_size == 0)
-	throw(Exception(LOG_ERROR, __FUNCTION__, "There are no files in this SHP-File!"));
+    // The original variant stores 16-bit offsets from the start of the file.
+    // The later variant stores 32-bit offsets relative to the frame count.
+    _stream.ignore(2);
+    const bool wideOffsets = _stream.getU16LE() == 0;
+    const uint32_t headerSize = 2u + (_size + 1u) * (wideOffsets ? 4u : 2u);
+    if (fileSize < headerSize)
+        throw Exception(LOG_ERROR, __FUNCTION__, "Incomplete SHP index");
 
+    _stream.seekg(2, std::ios::beg);
+    const auto readOffset = [&]() -> uint64_t {
+        return wideOffsets ? 2ull + _stream.getU32LE() : _stream.getU16LE();
+    };
 
-    if(fileSize < static_cast<uint32_t>((_size * 4) + 2 + 2)) {
-	throw(Exception(LOG_ERROR, __FUNCTION__, "SHP file header is incomplete! Header should be %d bytes big, but file is only %d bytes long.",(_size * 4) + 2 + 2, fileSize));
+    if (fileSize > std::numeric_limits<uint32_t>::max())
+        throw Exception(LOG_ERROR, __FUNCTION__, "SHP file is too large");
+
+    _index.resize(_size);
+    std::vector<uint32_t> boundaries;
+    boundaries.reserve(_size + 1u);
+    for (auto &frame : _index)
+    {
+        const auto start = readOffset();
+        if (!_stream || start < headerSize || start + frameHeaderSize > static_cast<uint64_t>(fileSize))
+            throw Exception(LOG_ERROR, __FUNCTION__, "Invalid SHP frame offset");
+        frame.startOffset = static_cast<uint32_t>(start);
+        boundaries.push_back(frame.startOffset);
     }
 
-    _index.at(0).startOffset = _stream.getU16LE();
-    _index.at(0).endOffset = _stream.getU16LE();
+    const auto end = readOffset();
+    if (!_stream || end > static_cast<uint64_t>(fileSize))
+        throw Exception(LOG_ERROR, __FUNCTION__, "Invalid SHP end offset");
+    boundaries.push_back(static_cast<uint32_t>(end));
 
-    if (_index.at(0).endOffset == 0) {
-	_index.at(0).startOffset += offset = 2;
-	_index.at(0).endOffset = _stream.getU16LE() + offset;
-    }
-    _index.at(0).endOffset -= 1;
-
-    if(_size > 1) {
-	_index.resize(_size);
-
-	// now fill Index with start and end-offsets
-	for(auto i = 1; i < _size; i++) {
-	    _index.at(i).startOffset = _index.at(i-1).endOffset + 1;
-	    _stream.ignore(offset);
-	    _index.at(i).endOffset = _stream.getU16LE() - 1 + offset;
-
-	    if(_index.at(i).endOffset > fileSize)
-		throw(Exception(LOG_ERROR, __FUNCTION__, "The File with Index %d, goes until byte %d, but this SHP-File is only %d bytes big.",
-			i, _index.at(i).endOffset, fileSize));
-	}
+    // Frames in retail SHP files can reuse an earlier image out of order.
+    std::sort(boundaries.begin(), boundaries.end());
+    for (auto &frame : _index)
+    {
+        const auto next = std::upper_bound(boundaries.begin(), boundaries.end(), frame.startOffset);
+        if (next == boundaries.end() || *next - frame.startOffset < frameHeaderSize)
+            throw Exception(LOG_ERROR, __FUNCTION__, "Incomplete SHP frame");
+        frame.endOffset = *next - 1;
     }
 }
 
@@ -178,59 +194,45 @@ Surface ShpFile::getSurfaceArray(uint8_t tilesX, uint8_t tilesY, ...) {
     }
 
     va_end(arg_ptr);
-    return getSurfaceArray(tilesX, tilesY, &tiles.front());
+    return getSurfaceArray(tilesX, tilesY, tiles.data());
 }
 
 Surface ShpFile::getSurfaceArray(const uint8_t tilesX, const uint8_t tilesY, const uint32_t *tiles) {
-    uint16_t index = getIndex(tiles[0]);
+    if (!tilesX || !tilesY || !tiles)
+        throw Exception(LOG_ERROR, __FUNCTION__, "A tile grid and indices are required");
 
-    _stream.seekg(_index.at(index).startOffset+3, std::ios::beg);
-    auto width = _stream.getU16LE();
-    auto height = _stream.get();
-    for(auto i = 1; i < tilesX*tilesY; i++) {
-	_stream.seekg(_index.at(getIndex(tiles[i])).startOffset+2, std::ios::beg);
-	if(_stream.get() != height || _stream.get() != width) {
-	    throw(Exception(LOG_ERROR, __FILE__, "getSurfaceArray(): Not all pictures have the same size!"));
-	}
-    }
+    Surface first = getSurface(getIndex(tiles[0]));
+    const int width = first.width();
+    const int height = first.height();
+    Surface pic(width * tilesX, height * tilesY, 8, _palette);
 
-    Surface pic(width*tilesX, height*tilesY, 8, _palette);
+    for (int row = 0; row < tilesY; ++row)
+        for (int column = 0; column < tilesX; ++column)
+        {
+            const int index = row * tilesX + column;
+            const uint32_t tile = tiles[index];
+            const Surface image = index == 0 ? std::move(first) : getSurface(getIndex(tile));
+            if (image.width() != width || image.height() != height)
+                throw Exception(LOG_ERROR, __FUNCTION__, "SHP tiles have different dimensions");
 
-    for(auto j = 0; j < tilesY; j++)	{
-	for(auto i = 0; i < tilesX; i++) {
+            const auto type = getType(tile);
+            if (type != 0 && type != TILE_NORMAL && type != TILE_FLIPH &&
+                type != TILE_FLIPV && type != TILE_ROTATE)
+                throw Exception(LOG_ERROR, __FUNCTION__, "Invalid SHP tile transform");
 
-	    Surface imageOut = getSurface(getIndex(tiles[j*tilesX+i]));
-
-	    //Now we can copy line by line
-	    switch(getType(tiles[i])) {
-		case TILE_NORMAL:
-		    for(auto y = 0; y < height; y++)
-			memcpy(reinterpret_cast<char*>(static_cast<uint8_t*>(pic)) + i*width + (y+j*height) * pic.pitch(), static_cast<uint8_t*>(imageOut) + y * width, width);
-		    break;
-
-		case TILE_FLIPH:
-		    for(auto y = 0; y < height; y++)
-			memcpy(reinterpret_cast<char*>(static_cast<uint8_t*>(pic)) + i*width + (y+j*height) * pic.pitch(), static_cast<uint8_t*>(imageOut) + (height-1-y) * width, width);
-		    break;
-
-		case TILE_FLIPV:
-		    for(auto y = 0; y < height; y++)
-			for(auto x = 0; x < width; x++)
-			    *(reinterpret_cast<char*>(static_cast<uint8_t*>(pic)) + i*width + (y+j*height) * pic.pitch() + x) = *(static_cast<uint8_t*>(imageOut) + y * width + (width-1-x));
-		    break;
-
-		case TILE_ROTATE:
-		    for(auto y = 0; y < height; y++)
-			for(auto x = 0; x < width; x++)
-			    *(reinterpret_cast<char*>(static_cast<uint8_t*>(pic)) + i*width + (y+j*height) * pic.pitch() + x) = *(static_cast<uint8_t*>(imageOut) + (height-1-y) * width + (width-1-x));
-		    break;
-
-		default:
-		    throw(Exception(LOG_ERROR, __FUNCTION__, "Invalid type for this parameter. Must be one of TILE_NORMAL, TILE_FLIPH, TILE_FLIPV or TILE_ROTATE!"));
-		    break;
-	    }
-	}
-    }
+            const bool flipRows = type == TILE_FLIPH || type == TILE_ROTATE;
+            const bool flipColumns = type == TILE_FLIPV || type == TILE_ROTATE;
+            const auto *pixels = static_cast<uint8_t*>(image);
+            for (int y = 0; y < height; ++y)
+            {
+                const auto *source = pixels + (flipRows ? height - 1 - y : y) * width;
+                auto *dest = static_cast<uint8_t*>(pic) + (row * height + y) * pic.pitch() + column * width;
+                if (flipColumns)
+                    std::reverse_copy(source, source + width, dest);
+                else
+                    std::copy_n(source, width, dest);
+            }
+        }
 
     return pic;
 }

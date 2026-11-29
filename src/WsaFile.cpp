@@ -1,6 +1,7 @@
 #include <vector>
 #include <stdexcept>
 #include <iostream>
+#include <iterator>
 
 #include "eastwood/StdDef.h"
 
@@ -14,15 +15,14 @@ namespace eastwood {
 
 WsaFile::WsaFile(std::istream &stream, Palette palette,
 	Surface firstFrame) :
-    Decode(stream, 0, 0, palette), _frameOffsTable(0),
-    _decodedFrames(0), _deltaBufferSize(0), _framesPer1024ms(0)
+    Decode(stream, 0, 0, palette), _deltaBufferSize(0), _framesPer1024ms(0)
 {
     uint32_t frameDataOffs = 0;
     int offsetadjust = 0;
     bool newformat = false;
 
-    _decodedFrames.resize(_stream.getU16LE());
-    LOG_DEBUG("numframes = %zu", _decodedFrames.size());
+    _frameCount = _stream.getU16LE();
+    LOG_DEBUG("numframes = %u", _frameCount);
 
     _width = _stream.getU16LE();
     _height = _stream.getU16LE();
@@ -40,7 +40,7 @@ WsaFile::WsaFile(std::istream &stream, Palette palette,
     if(newformat){
         _deltaBufferSize = _stream.getU32LE();
         
-        _frameOffsTable.resize(_decodedFrames.size()+2);
+        _frameOffsTable.resize(static_cast<size_t>(_frameCount) + 2);
         for (uint32_t i = 0; i < _frameOffsTable.size(); ++i) {
             _frameOffsTable[i] = _stream.getU32LE();
             if (_frameOffsTable[i])
@@ -64,9 +64,10 @@ WsaFile::WsaFile(std::istream &stream, Palette palette,
         
         if (frameDataOffs == 0) {
             frameDataOffs = _stream.getU32LE();
-            _decodedFrames.pop_back();
+            if (_frameCount > 0)
+                --_frameCount;
         }
-    _frameOffsTable.resize(_decodedFrames.size()+2);
+    _frameOffsTable.resize(static_cast<size_t>(_frameCount) + 2);
     for (auto i = 1; i < _frameOffsTable.size(); ++i) {
 	_frameOffsTable[i] = _stream.getU32LE() + offsetadjust;
 	if (_frameOffsTable[i])
@@ -83,28 +84,49 @@ WsaFile::WsaFile(std::istream &stream, Palette palette,
         _palette = pal.getPalette();
     }
 
-    _decodedFrames.front() = firstFrame ? firstFrame : Surface(_width, _height, 8, _palette);
+    if (!_stream || !_frameCount)
+        throw Exception(LOG_ERROR, __FUNCTION__, "Invalid WSA header");
 
-    decodeFrames();
+    if (firstFrame && (firstFrame.width() != _width || firstFrame.height() != _height ||
+                       firstFrame.bpp() != 8))
+        throw Exception(LOG_ERROR, __FUNCTION__, "WSA continuation frame dimensions do not match");
+
+    _firstFrame = std::move(firstFrame);
+    _frameBuffer.str(std::string(std::istreambuf_iterator<char>(_stream), {}));
 }
 
-WsaFile::~WsaFile()
+WsaFile::~WsaFile() = default;
+
+Surface WsaFile::getSurface(uint16_t frameNumber) const
 {
-}
+    if (frameNumber >= _frameCount)
+        throw std::out_of_range("WSA frame index out of range");
 
-void WsaFile::decodeFrames()
-{
-    std::vector<uint8_t> dec80(_decodedFrames.front().size());
-    Surface *pic = nullptr;
-
-    for(std::vector<Surface>::iterator it = _decodedFrames.begin();
-	    it != _decodedFrames.end(); pic = &(*it), ++it) {
-	if(pic)
-	    *it = Surface(*pic);
-	decode80(&dec80.front(), 0);
-	decode40(&dec80.front(), *it);
-
+    const std::lock_guard lock(_frameMutex);
+    if (_nextFrame > static_cast<uint32_t>(frameNumber) + 1 || !_frames)
+        _nextFrame = 0;
+    if (_nextFrame == 0) {
+        _frames.clear();
+        _frames.seekg(0);
+        _decodedFrame = _firstFrame ? _firstFrame : Surface(_width, _height, 8, _palette);
     }
+
+    if (_nextFrame <= frameNumber) {
+        // WSA stores deltas. Decode the necessary prefix and retain one frame
+        // for subsequent forward requests, rewinding for older frames.
+        std::vector<uint8_t> delta(_decodedFrame.size());
+        try {
+            while (_nextFrame <= frameNumber) {
+                decode80(_frames, delta.data(), 0);
+                decode40(delta.data(), _decodedFrame);
+                ++_nextFrame;
+            }
+        } catch (...) {
+            _nextFrame = 0;
+            throw;
+        }
+    }
+    return _decodedFrame;
 }
 
 }
