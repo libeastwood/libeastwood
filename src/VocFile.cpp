@@ -17,6 +17,9 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301, USA.
  *
  */
+#include <limits>
+#include <memory>
+
 #include "eastwood/StdDef.h"
 
 #include "eastwood/Exception.h"
@@ -118,8 +121,8 @@ invalid:
 
 Sound VocFile::getSound()
 {
-    uint8_t *buffer = nullptr,
-	    channels = 0;
+    std::unique_ptr<uint8_t[]> buffer;
+    uint8_t channels = 0;
     uint16_t vocLoops = 0;
     uint32_t len = 0,
 	     size = 0,
@@ -133,6 +136,17 @@ Sound VocFile::getSound()
 
     _stream.seekg(sizeof(VocFileHeader), std::ios::beg);
 
+
+    const auto appendSpace = [&](uint32_t count) {
+        if (count > std::numeric_limits<uint32_t>::max() - size)
+            throw Exception(LOG_ERROR, "VocFile", "PCM data exceeds the supported size");
+        const auto total = size + count;
+        auto next = std::make_unique_for_overwrite<uint8_t[]>(total);
+        if (size)
+            std::memcpy(next.get(), buffer.get(), size);
+        buffer = std::move(next);
+        return buffer.get() + size;
+    };
 
     while (!_stream.eof()) {
 	code = static_cast<VocCode>(_stream.get());
@@ -178,13 +192,8 @@ Sound VocFile::getSound()
 		}
 		//debug(9, "VOC Data Block: %d, %d, %d", rate, packing, len);
 		if (packing == 0) {
-    		    if (size) {
-    			uint8_t *newBuffer = new uint8_t[size + len];
-    			buffer = reinterpret_cast<uint8_t*>(memcpy(newBuffer, buffer, size));
-    		    } else
-    			buffer = new uint8_t[len];
-
-		    _stream.read(reinterpret_cast<char*>(buffer) + size, len);
+		    auto* output = appendSpace(len);
+		    _stream.read(reinterpret_cast<char*>(output), len);
 		    size += len;
 		    vocBeginLoop = size;
 		    vocEndLoop = size;
@@ -207,13 +216,7 @@ Sound VocFile::getSound()
 		    length = silenceLength; 
 		}
 
-		if (size) {
-		    uint8_t *newBuffer = new uint8_t[size + length];
-		    buffer = reinterpret_cast<uint8_t*>(memcpy(newBuffer, buffer, size));
-		} else
-		    buffer = new uint8_t[length];
-
-		memset(buffer + size, 0x80, length);
+		std::memset(appendSpace(length), 0x80, length);
 
 		size += length;
 	    } break;
@@ -241,7 +244,9 @@ Sound VocFile::getSound()
 	}
     }
 
-    return Sound(size, buffer, channels, frequency, format);
+    Sound sound(size, buffer.get(), channels, frequency, format);
+    buffer.release(); // Sound now owns the PCM bytes.
+    return sound;
 }
 
 }
