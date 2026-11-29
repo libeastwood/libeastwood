@@ -3,8 +3,11 @@
 
 #include <SDL_video.h>
 
-#include "eastwood/StdDef.h"
-#include "eastwood/Decode.h"
+#include <limits>
+#include <stdexcept>
+#include <utility>
+
+#include "eastwood/Surface.h"
 #include "eastwood/SDL/Palette.h"
 
 namespace eastwood { namespace SDL {
@@ -12,82 +15,144 @@ namespace eastwood { namespace SDL {
 class Surface : public eastwood::Surface
 {
     public:
-	Surface() : _surface(nullptr) {};
-	Surface(const eastwood::Surface& surface,
-		uint32_t Rmask = 0, uint32_t Gmask = 0, uint32_t Bmask = 0, uint32_t Amask = 0) :
-	    eastwood::Surface(surface.width(), surface.height(), surface.bpp(), surface.palette()),
-	    _surface(SDL_CreateRGBSurfaceFrom(*this, surface.width(), surface.height(),
-			surface.bpp(), surface.pitch(), Rmask, Gmask, Bmask, Amask)) {
-		memcpy(_surface->pixels, surface, surface.size());
-		setPalette(_palette);
-	    }
+        Surface() = default;
 
-	Surface(uint16_t width, uint16_t height, uint8_t bpp, Palette palette,
-		uint32_t Rmask = 0, uint32_t Gmask = 0, uint32_t Bmask = 0, uint32_t Amask = 0) :
-	    eastwood::Surface(width, height, bpp, palette),
-	    _surface(SDL_CreateRGBSurfaceFrom(*this, width, height, bpp,
-			_pitch, Rmask, Gmask, Bmask, Amask)) {
-		setPalette(_palette);
-	    }
+        Surface(const eastwood::Surface &surface,
+                uint32_t Rmask = 0, uint32_t Gmask = 0, uint32_t Bmask = 0, uint32_t Amask = 0) :
+            eastwood::Surface(surface)
+        {
+            if (surface)
+                bind(Rmask, Gmask, Bmask, Amask);
+        }
 
-	Surface(const SDL_Surface *surface) :
-	    eastwood::Surface(surface->w, surface->h, surface->format->BitsPerPixel, SDL::Palette(surface->format->palette)),
-	    _surface(SDL_ConvertSurface(const_cast<SDL_Surface*>(surface), surface->format, surface->flags)) {
-		_pixels.reset(new Bytes(reinterpret_cast<uint8_t*>(_surface->pixels), (surface->flags & SDL_PREALLOC) ? BufNewArray : BufMalloc));
-	    }
+        Surface(uint16_t width, uint16_t height, uint8_t bpp, Palette palette,
+                uint32_t Rmask = 0, uint32_t Gmask = 0, uint32_t Bmask = 0, uint32_t Amask = 0) :
+            eastwood::Surface(validWidth(width, height, bpp), height, bpp, palette)
+        {
+            bind(Rmask, Gmask, Bmask, Amask);
+        }
 
-	virtual ~Surface() {
-	    SDL_FreeSurface(_surface);
-	}
+        // Copy from a borrowed SDL surface; the caller still owns the source.
+        Surface(const SDL_Surface *surface) :
+            eastwood::Surface(copyPixels(surface))
+        {
+            const auto *format = surface->format;
+            bind(format->Rmask, format->Gmask, format->Bmask, format->Amask);
+        }
 
-	virtual operator SDL_Surface*() const {
-	    return _surface;
-	}
+        Surface(const Surface &surface) :
+            eastwood::Surface(static_cast<const eastwood::Surface &>(surface))
+        {
+            if (surface._surface) {
+                const auto *format = surface._surface->format;
+                bind(format->Rmask, format->Gmask, format->Bmask, format->Amask);
+            }
+        }
 
-	Surface &operator=(const eastwood::Surface &surface) {
-	    *(static_cast<eastwood::Surface*>(this)) = surface;
+        virtual operator SDL_Surface *() const {
+            return _surface.get();
+        }
 
-	    _surface = SDL_CreateRGBSurfaceFrom(*this, _width, _height, _bpp, _pitch, 0, 0, 0, 0);
+        Surface &operator=(const eastwood::Surface &surface) {
+            Surface replacement(surface);
+            swap(replacement);
+            return *this;
+        }
 
-	    setPalette(_palette);
+        Surface &operator=(const Surface &surface) {
+            if (this != &surface) {
+                Surface replacement(surface);
+                swap(replacement);
+            }
+            return *this;
+        }
 
-	    return *this;
-	}
-
-	Surface &operator=(const eastwood::SDL::Surface &surface) {
-	    *(static_cast<eastwood::Surface*>(this)) = surface;
-
-	    _surface = SDL_ConvertSurface(surface._surface, surface._surface->format, surface._surface->flags);
-
-	    setPalette(_palette);
-
-	    return *this;
-	}
-
-	Surface &operator=(const SDL_Surface *surface) {
-	    _surface = const_cast<SDL_Surface*>(surface);
-	    _bpp = surface->format->BitsPerPixel;
-	    _Bpp = surface->format->BytesPerPixel;
-	    _width = surface->w;
-	    _height = surface->h;
-	    _pitch = surface->pitch;
-	    _pixels.reset(new Bytes(reinterpret_cast<uint8_t*>(_surface->pixels), (surface->flags & SDL_PREALLOC) ? BufNewArray : BufMalloc));
-	    if(surface->format->palette != nullptr)
-		_palette = SDL::Palette(surface->format->palette);
-
-	    return *this;
-	}
-
+        Surface &operator=(const SDL_Surface *surface) {
+            Surface replacement(surface);
+            swap(replacement);
+            return *this;
+        }
 
     protected:
-	bool setPalette(eastwood::Palette &palette, int firstColor = 0, int flags = (SDL_LOGPAL|SDL_PHYSPAL)) {
-	    Palette sdlPal = palette;
-	    _palette = sdlPal;
-	    return SDL_SetPalette(_surface, flags, sdlPal, firstColor, _palette.size());
-	}
+        bool setPalette(eastwood::Palette &palette, int firstColor = 0, int flags = SDL_LOGPAL | SDL_PHYSPAL) {
+            if (!_surface || !_surface->format->palette)
+                return false;
+            const int colors = _surface->format->palette->ncolors;
+            if (firstColor < 0 || firstColor > colors || palette.size() > colors - firstColor)
+                return false;
+            if (!palette.size())
+                return true;
+            Palette sdlPalette(palette);
+            if (!SDL_SetPalette(_surface.get(), flags, sdlPalette, firstColor, sdlPalette.size()))
+                return false;
+            _palette = Palette(_surface->format->palette);
+            return true;
+        }
 
+    private:
+        // SDL_PREALLOC tells SDL not to free the C++ pixel buffer.
+        std::unique_ptr<SDL_Surface, decltype(&SDL_FreeSurface)> _surface{nullptr, SDL_FreeSurface};
 
-	SDL_Surface *_surface;
+        static int validWidth(int width, int height, int bpp) {
+            if (width <= 0 || height <= 0 ||
+                (bpp != 8 && bpp != 16 && bpp != 24 && bpp != 32))
+                throw std::invalid_argument("unsupported SDL surface dimensions or pixel depth");
+            const auto bytes = bpp / 8;
+            if (width > (std::numeric_limits<uint16_t>::max)() / bytes ||
+                width > (std::numeric_limits<int32_t>::max)() / height / bytes)
+                throw std::invalid_argument("SDL surface exceeds the supported buffer size");
+            return width;
+        }
+
+        static eastwood::Surface copyPixels(const SDL_Surface *surface) {
+            if (!surface || !surface->format)
+                throw std::invalid_argument("missing SDL surface or pixel format");
+            const auto bpp = surface->format->BitsPerPixel;
+            const auto width = validWidth(surface->w, surface->h, bpp);
+            auto *source = const_cast<SDL_Surface *>(surface);
+            eastwood::Palette palette(0);
+            if (source->format->palette)
+                palette = Palette(source->format->palette);
+            eastwood::Surface result(width, source->h, bpp, palette);
+
+            const bool mustLock = SDL_MUSTLOCK(source);
+            if (mustLock && SDL_LockSurface(source) < 0)
+                throw std::runtime_error(SDL_GetError());
+            if (!source->pixels || source->pitch < result.pitch()) {
+                if (mustLock)
+                    SDL_UnlockSurface(source);
+                throw std::invalid_argument("invalid SDL pixel buffer or pitch");
+            }
+            const auto *input = static_cast<const uint8_t *>(source->pixels);
+            auto *output = static_cast<uint8_t *>(result);
+            for (int y = 0; y < result.height(); ++y)
+                std::memcpy(output + static_cast<std::size_t>(y) * result.pitch(),
+                    input + static_cast<std::size_t>(y) * source->pitch, result.pitch());
+            if (mustLock)
+                SDL_UnlockSurface(source);
+            return result;
+        }
+
+        void bind(uint32_t red, uint32_t green, uint32_t blue, uint32_t alpha) {
+            _surface.reset(SDL_CreateRGBSurfaceFrom(static_cast<void *>(*this), _width, _height,
+                _bpp, _pitch, red, green, blue, alpha));
+            if (!_surface)
+                throw std::runtime_error(SDL_GetError());
+            if (_palette.size() && _surface->format->palette && !setPalette(_palette))
+                throw std::runtime_error("could not copy the SDL palette");
+        }
+
+        void swap(Surface &other) {
+            using std::swap;
+            swap(_bpp, other._bpp);
+            swap(_Bpp, other._Bpp);
+            swap(_width, other._width);
+            swap(_height, other._height);
+            swap(_pitch, other._pitch);
+            swap(_pixels, other._pixels);
+            swap(_palette, other._palette);
+            swap(_surface, other._surface);
+        }
 };
 
 }}
