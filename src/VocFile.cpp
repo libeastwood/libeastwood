@@ -41,7 +41,7 @@ enum VocCode {
     VOC_CODE_LOOPBEGIN,
     VOC_CODE_LOOPEND,
     VOC_CODE_EXTENDED,
-    VOC_CODE_DATA_16,
+    VOC_CODE_EXPLICIT_PCM,
     VOC_CODE_INVALID
 };
 
@@ -135,7 +135,6 @@ Sound VocFile::getSound()
 	     size = 0,
 	     frequency = 0;
     AudioFormat format = FMT_INVALID;
-    bool canContinuePcm = false;
     struct Pause {
         uint32_t cycles;
         uint32_t rate;
@@ -179,15 +178,27 @@ Sound VocFile::getSound()
         return buffer ? buffer.get() + size : nullptr;
     };
 
+    const auto frameBytes = [&] {
+        // Preserve the one-byte fallback for a file with no PCM format.
+        return channels == 0 ? 1U : channels * (format == FMT_S16LE ? 2U : 1U);
+    };
+
+    const auto finishPcm = [&] {
+        if (size % frameBytes() != 0)
+            throw Exception(LOG_ERROR, "VocFile", "Incomplete VOC PCM frame");
+    };
+
     const auto appendPause = [&](Pause pause) {
-        // Convert duration to the output rate, rounded to the nearest sample.
-        const uint64_t samples = frequency == 0 ? pause.cycles :
+        finishPcm();
+        // Convert duration to the output rate, rounded to the nearest frame.
+        const uint64_t frames = frequency == 0 ? pause.cycles :
             (uint64_t{pause.cycles} * frequency + pause.rate / 2) / pause.rate;
-        if (samples > std::numeric_limits<uint32_t>::max())
+        const auto bytes = frames * frameBytes();
+        if (bytes > std::numeric_limits<uint32_t>::max())
             throw Exception(LOG_ERROR, "VocFile", "VOC silence exceeds the supported size");
-        const auto count = static_cast<uint32_t>(samples);
+        const auto count = static_cast<uint32_t>(bytes);
         if (count)
-            std::memset(appendSpace(count), 0x80, count);
+            std::memset(appendSpace(count), format == FMT_S16LE ? 0 : 0x80, count);
         size += count;
     };
 
@@ -204,6 +215,23 @@ Sound VocFile::getSound()
         size += count;
     };
 
+    const auto beginPcm = [&](AudioFormat nextFormat, uint8_t nextChannels, uint32_t nextRate) {
+        finishPcm();
+        if (format != FMT_INVALID && (format != nextFormat || channels != nextChannels))
+            throw Exception(LOG_ERROR, "VocFile", "VOC PCM format changes within one sound");
+        if (frequency != 0 && frequency != nextRate) {
+            if (nextFormat != FMT_U8 || nextChannels != 1)
+                throw Exception(LOG_ERROR, "VocFile", "VOC PCM rate changes within one sound");
+            // Preserve the historical handling of mixed rates in 8-bit mono files.
+            LOG_ERROR("This voc-file contains data blocks with different sampling rates: old rate: %u, new rate: %u",
+                      frequency, nextRate);
+        }
+        format = nextFormat;
+        channels = nextChannels;
+        frequency = nextRate;
+        appendLeadingPauses();
+    };
+
     for (;;) {
         const int next = _stream.get();
         if (next == VOC_CODE_TERM || (next == std::char_traits<char>::eof() && _stream.eof()))
@@ -216,47 +244,41 @@ Sound VocFile::getSound()
         len = uint32_t(length[0]) | (uint32_t(length[1]) << 8) | (uint32_t(length[2]) << 16);
 
 	switch (code) {
-	    case VOC_CODE_DATA:
-	    case VOC_CODE_DATA_16: {
+            case VOC_CODE_DATA: {
+                unsigned char pcmHeader[2];
+                if (len < sizeof(pcmHeader) ||
+                    !_stream.read(reinterpret_cast<char *>(pcmHeader), sizeof(pcmHeader)))
+                    throw Exception(LOG_ERROR, "VocFile", "Incomplete VOC PCM header");
+                if (pcmHeader[1] != 0)
+                    throw Exception(LOG_ERROR, "VocFile", "Unsupported VOC PCM packing");
+                beginPcm(FMT_U8, 1, getSampleRateFromVOCRate(pcmHeader[0]));
+                appendPcm(len - static_cast<uint32_t>(sizeof(pcmHeader)));
+                break;
+            }
 
-		uint16_t packing;
-		if(code == VOC_CODE_DATA) {
-		    unsigned char pcmHeader[2];
-		    if (len < sizeof(pcmHeader) ||
-		        !_stream.read(reinterpret_cast<char*>(pcmHeader), sizeof(pcmHeader)))
-		        throw Exception(LOG_ERROR, "VocFile", "Incomplete VOC PCM header");
-		    const auto time_constant = pcmHeader[0];
-		    packing = pcmHeader[1];
-		    len -= sizeof(pcmHeader);
-		    uint32_t tmp_rate = getSampleRateFromVOCRate(time_constant);
-		    if((frequency != 0) && (frequency != tmp_rate))
-			LOG_ERROR("This voc-file contains data blocks with different sampling rates: old rate: %d, new rate: %d", frequency, tmp_rate);
-		    frequency = tmp_rate;
-		    format = FMT_U8;
-		    channels = 1;
-		} else {
-                    unsigned char pcmHeader[12];
-                    if (len < sizeof(pcmHeader) ||
-                        !_stream.read(reinterpret_cast<char*>(pcmHeader), sizeof(pcmHeader)))
-                        throw Exception(LOG_ERROR, "VocFile", "Incomplete VOC PCM header");
-                    frequency = uint32_t{pcmHeader[0]} | (uint32_t{pcmHeader[1]} << 8) |
-                                (uint32_t{pcmHeader[2]} << 16) | (uint32_t{pcmHeader[3]} << 24);
-                    channels = pcmHeader[5];
-                    packing = vocWord(pcmHeader + 6);
-                    if (pcmHeader[4] != 8 || channels != 1 || packing != 0)
-                        throw Exception(LOG_ERROR, "VocFile", "Unsupported explicit-rate VOC PCM format");
-                    format = FMT_U8;
-                    len -= sizeof(pcmHeader);
-		}
-		canContinuePcm = packing == 0;
-                if (canContinuePcm) {
-                    appendLeadingPauses();
-                    appendPcm(len);
-                }
-	    } break;
+            case VOC_CODE_EXPLICIT_PCM: {
+                unsigned char pcmHeader[12];
+                if (len < sizeof(pcmHeader) ||
+                    !_stream.read(reinterpret_cast<char *>(pcmHeader), sizeof(pcmHeader)))
+                    throw Exception(LOG_ERROR, "VocFile", "Incomplete VOC PCM header");
+                const auto rate = uint32_t{pcmHeader[0]} | (uint32_t{pcmHeader[1]} << 8) |
+                    (uint32_t{pcmHeader[2]} << 16) | (uint32_t{pcmHeader[3]} << 24);
+                const auto bits = pcmHeader[4];
+                const auto pcmChannels = pcmHeader[5];
+                const auto packing = vocWord(pcmHeader + 6);
+                if (rate == 0 || (pcmChannels != 1 && pcmChannels != 2))
+                    throw Exception(LOG_ERROR, "VocFile", "Unsupported explicit-rate VOC PCM format");
+                const auto pcmFormat = bits == 8 && packing == 0 ? FMT_U8 :
+                    bits == 16 && packing == 4 ? FMT_S16LE : FMT_INVALID;
+                if (pcmFormat == FMT_INVALID)
+                    throw Exception(LOG_ERROR, "VocFile", "Unsupported explicit-rate VOC PCM format");
+                beginPcm(pcmFormat, pcmChannels, rate);
+                appendPcm(len - static_cast<uint32_t>(sizeof(pcmHeader)));
+                break;
+            }
 
             case VOC_CODE_CONT:
-                if (!canContinuePcm)
+                if (frequency == 0)
                     throw Exception(LOG_ERROR, "VocFile", "VOC continuation without supported PCM data");
                 appendPcm(len);
                 break;
@@ -270,7 +292,7 @@ Sound VocFile::getSound()
                 // The field stores the number of sampling cycles minus one.
                 const Pause duration{uint32_t{vocWord(pause)} + 1,
                                      getSampleRateFromVOCRate(pause[2])};
-                if (frequency == 0 && !canContinuePcm) {
+                if (frequency == 0) {
                     leadingPauses.push_back(duration);
                 } else {
                     appendLeadingPauses();
@@ -313,6 +335,7 @@ Sound VocFile::getSound()
 
     // With no PCM rate, preserve the unscaled cycle-count fallback.
     appendLeadingPauses();
+    finishPcm();
     Sound sound(size, buffer.get(), channels, frequency, format);
     buffer.release(); // Sound now owns the PCM bytes.
     return sound;

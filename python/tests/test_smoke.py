@@ -870,6 +870,36 @@ class SmokeTest(unittest.TestCase):
                              (11025, 1, 1))
             self.assertEqual(parsed.readframes(100), expected)
 
+    def test_voc_explicit_pcm_formats_in_wav(self):
+        def block(code, payload):
+            return bytes((code,)) + len(payload).to_bytes(3, "little") + payload
+
+        header = self.make_voc(b"")[:26]
+        # One quiet frame at 22050 Hz. Exercise both leading and midstream pauses.
+        pause = block(3, struct.pack("<HB", 0, 0xd2))
+        for bits, codec, width, quiet, first, last in (
+            (8, 0, 1, b"\x80", b"\x10\xf0", b"\x40\xc0"),
+            (16, 4, 2, b"\0\0", struct.pack("<hh", -32768, 32767), struct.pack("<hh", 1, -1)),
+        ):
+            for channels in (1, 2):
+                with self.subTest(bits=bits, channels=channels):
+                    pcm = struct.pack("<IBBHI", 22050, bits, channels, codec, 0)
+                    frame_size = channels * width
+                    first_frame, last_frame = first[:frame_size], last[:frame_size]
+                    voc = (header + pause + block(9, pcm + first_frame) + pause +
+                           block(2, last_frame) + b"\0")
+                    expected = quiet * channels + first_frame + quiet * channels + last_frame
+                    self.assertEqual(VocFile(voc).getSound().getBuffer(), expected)
+
+                    source = self.directory / "explicit.voc"
+                    source.write_bytes(voc)
+                    output = self.directory / "explicit.wav"
+                    self.run_cli("--voc", source, "-o", output)
+                    with wave.open(str(output), "rb") as parsed:
+                        self.assertEqual((parsed.getframerate(), parsed.getnchannels(), parsed.getsampwidth()),
+                                         (22050, channels, width))
+                        self.assertEqual(parsed.readframes(100), expected)
+
     def test_voc_interrupted_copy(self):
         complete = self.make_voc(b"\x00\x40\x80\xc0\xff")
         shortened = complete[:-3]  # The copy stopped in the final PCM block.

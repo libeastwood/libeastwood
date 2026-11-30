@@ -78,6 +78,26 @@ bool pausesKeepDuration()
         std::equal(expected, expected + sizeof(expected), samples);
 }
 
+bool explicitStereo16()
+{
+    std::string data("Creative Voice File\x1a", 20);
+    data.append("\x1a\x00\x14\x01\x1f\x11", 6);
+    data.append("\x09\x10\x00\x00", 4);
+    data.append("\x22\x56\x00\x00\x10\x02\x04\x00\x00\x00\x00\x00", 12);
+    data.append("\x00\x80\xff\x7f", 4); // Left minimum, right maximum.
+    data.append("\x03\x03\x00\x00\x00\x00\xd2", 7); // One silent stereo frame.
+    data.append("\x02\x04\x00\x00\x01\x00\xff\xff\x00", 9);
+
+    std::istringstream input(data, std::ios::binary);
+    eastwood::VocFile file(input);
+    const auto sound = file.getSound();
+    const uint8_t expected[] = {0x00, 0x80, 0xff, 0x7f, 0, 0, 0, 0, 1, 0, 0xff, 0xff};
+    const auto *samples = static_cast<uint8_t *>(sound);
+    return sound.size() == sizeof(expected) && sound.frequency() == 22050 &&
+        sound.channels() == 2 && sound.format() == eastwood::FMT_S16LE && samples &&
+        std::equal(expected, expected + sizeof(expected), samples);
+}
+
 int main()
 {
     std::string data("Creative Voice File\x1a", 20);
@@ -130,6 +150,10 @@ int main()
     }
     if (!pausesKeepDuration()) {
         std::cerr << "Unexpected VOC silence duration\n";
+        return 1;
+    }
+    if (!explicitStereo16()) {
+        std::cerr << "Unexpected explicit VOC stereo output\n";
         return 1;
     }
 }
