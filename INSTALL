@@ -33,17 +33,18 @@ the installed eastwood launcher locates it automatically.
 A CMake project can consume the installed library by adding the installation
 prefix to CMAKE_PREFIX_PATH and the installed share/cmake/Modules directory
 to CMAKE_MODULE_PATH (under the configured data directory if overridden).
-Then use find_package(LibEastwood REQUIRED MODULE) and link to
+Then use find_package(LibEastwood 1.0 REQUIRED MODULE) and link to
 LibEastwood::LibEastwood. Older consumers can still use
 LIBEASTWOOD_INCLUDE_DIRS and LIBEASTWOOD_LIBRARIES. The find module uses
-pkg-config as a hint when available, but does not require it.
+pkg-config as a hint when available, but does not require it. The selected
+installation version is available as LibEastwood_VERSION.
 
 For example, put these two files in a separate directory:
 
     # CMakeLists.txt
     cmake_minimum_required(VERSION 3.30)
     project(eastwood_example LANGUAGES CXX)
-    find_package(LibEastwood REQUIRED MODULE)
+    find_package(LibEastwood 1.0 REQUIRED MODULE)
     add_executable(eastwood_example main.cpp)
     set_target_properties(eastwood_example PROPERTIES
         CXX_STANDARD 26 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS ON)
