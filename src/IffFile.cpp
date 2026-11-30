@@ -137,7 +137,12 @@ IffChunk IffFile::next()
             auto chunk = std::make_shared<IFFChunk>();
             chunk->id = static_cast<IFF_ID>(id);
             chunk->size = readIffWord(stream);
-            chunk->readPayload(stream, groupBytesRemaining(*_formChunk.back()));
+            const auto available = groupBytesRemaining(*_formChunk.back());
+            chunk->readPayload(stream, available);
+            // IFF-85's zero pad is outside the payload length. If the next
+            // byte is a chunk ID instead, leave it for older unpadded files.
+            if ((chunk->size & 1u) && std::cmp_less(chunk->size, available) && stream.peek() == 0)
+                stream.get();
             _chunk = std::move(chunk);
             return _chunk;
         }
