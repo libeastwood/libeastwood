@@ -2,6 +2,7 @@
 #include <array>
 #include <limits>
 #include <memory>
+#include <string>
 
 #include "eastwood/StdDef.h"
 
@@ -62,6 +63,43 @@ void readRows(std::istream &input, std::vector<std::vector<uint8_t>> &rows,
     }
 }
 
+IffChunk requireChunk(IffChunk chunk, IFF_ID expected, const char *name)
+{
+    if (!chunk || chunk->id != expected)
+        throw Exception(LOG_ERROR, "readHeader",
+                        std::string("Invalid ICN-File: No ") + name + " chunk found");
+    return chunk;
+}
+
+struct TileGeometry {
+    uint16_t width;
+    uint16_t height;
+    uint16_t packedBytes;
+    uint8_t bits;
+};
+
+TileGeometry readGeometry(std::istream &input)
+{
+    std::array<uint8_t, 4> fields;
+    if (!input.read(reinterpret_cast<char *>(fields.data()), fields.size()))
+        throw Exception(LOG_ERROR, "readHeader", "Incomplete ICN SINF header");
+
+    const auto [widthUnits, heightUnits, shift, bits] = fields;
+    constexpr auto maxField = std::numeric_limits<uint16_t>::max();
+    if (widthUnits == 0 || heightUnits == 0 || shift >= 16 || bits > 8)
+        throw Exception(LOG_ERROR, "readHeader", "Invalid ICN tile geometry");
+    const auto width = uint32_t{widthUnits} << shift;
+    const auto height = uint32_t{heightUnits} << shift;
+    // Keep the original SINF size conversion, using wide arithmetic until
+    // we know that all three values fit the stored geometry.
+    const auto packedBytes = ((uint64_t{width} * height) << shift) >> bits;
+    if (width > maxField || height > maxField || packedBytes == 0 || packedBytes > maxField)
+        throw Exception(LOG_ERROR, "readHeader", "Invalid ICN tile geometry");
+
+    return {static_cast<uint16_t>(width), static_cast<uint16_t>(height),
+            static_cast<uint16_t>(packedBytes), bits};
+}
+
 } // namespace
 
 IcnFile::IcnFile(std::istream &stream, const Palette &palette, const MapFile &map) :
@@ -85,55 +123,33 @@ IcnFile::IcnFile(std::istream &stream) :
 void IcnFile::readHeader(std::istream &stream)
 {
     IffFile iff(stream);
+    if (!iff.getLevels() || iff.getGroupType() != ID_ICON)
+        throw Exception(LOG_ERROR, __FUNCTION__, "Invalid ICN-File: No ICON chunk found");
 
-    if(iff.getGroupType() != ID_ICON)
-	throw(Exception(LOG_ERROR, __FUNCTION__, "Invalid ICN-File: No ICON chunk found"));
+    auto chunk = requireChunk(iff.getChunk(), ID_SINF, "SINF");
+    const auto geometry = readGeometry(*chunk);
+    _width = geometry.width;
+    _height = geometry.height;
+    _tileSize = geometry.packedBytes;
+    _bpp = geometry.bits;
 
-    std::shared_ptr<IFFChunk> chunk = iff.getChunk();
-    // Session Information
-    if(chunk->id != ID_SINF)
-	throw(Exception(LOG_ERROR, __FUNCTION__, "Invalid ICN-File: No SINF chunk found "));
-
-    _width = chunk->get();
-    _height = chunk->get();
-    auto shift = chunk->get();
-    _width <<= shift;
-    _height <<= shift;
-    _bpp = chunk->get();
-    _tileSize = ((_width*_height)<<shift)>>_bpp;
-
-    chunk = iff.next();
-
-    // Structure Set
-    if(chunk->id != ID_SSET)
-	throw(Exception(LOG_ERROR, __FUNCTION__, "Invalid ICN-File: No SSET chunk found"));
-
+    chunk = requireChunk(iff.next(), ID_SSET, "SSET");
+    if (chunk->size < 8)
+        throw Exception(LOG_ERROR, __FUNCTION__, "Incomplete ICN SSET header");
     const auto reserved = chunk->getU16LE();
     const auto tileBytes = chunk->getU16LE();
     if (reserved != 0 || chunk->getU32LE() != ID_FILLER)
         throw Exception(LOG_WARNING, __FUNCTION__, "Suspicious ICN-File: Found non-null bytes where null bytes expected");
-    if (_tileSize == 0)
-        throw Exception(LOG_ERROR, __FUNCTION__, "Invalid ICN tile size");
     readRows(*chunk, _SSET, tileBytes / _tileSize, _tileSize);
 
-    chunk = iff.next();
-
-    // RIFF Palette
-    if(chunk->id != ID_RPAL)
-	throw(Exception(LOG_ERROR, __FUNCTION__, "Invalid ICN-File: No RPAL chunk found"));
+    chunk = requireChunk(iff.next(), ID_RPAL, "RPAL");
     const auto colors = std::size_t{1} << _bpp;
     readRows(*chunk, _RPAL, chunk->size / colors, colors);
 
-    chunk = iff.next();
-
-    // Reference table
-    if(chunk->id != ID_RTBL)
-	throw(Exception(LOG_ERROR, __FUNCTION__, "Invalid ICN-File: No RTBL chunk found"));
+    chunk = requireChunk(iff.next(), ID_RTBL, "RTBL");
     _RTBL.resize(chunk->size);
-
     if (!_RTBL.empty() && !chunk->read(reinterpret_cast<char *>(_RTBL.data()), _RTBL.size()))
         throw Exception(LOG_ERROR, __FUNCTION__, "Incomplete ICN reference table");
-
 }
 
 IcnFile::~IcnFile()
