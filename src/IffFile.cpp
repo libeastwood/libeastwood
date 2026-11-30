@@ -17,6 +17,15 @@ std::streamoff remainingBytes(std::istream &stream)
     return end - start;
 }
 
+bool groupAtEnd(IFFGroupChunk &group)
+{
+    const auto position = group.tellg();
+    if (position == std::streampos(-1))
+        throw(Exception(LOG_ERROR, __FUNCTION__, "Unable to determine IFF group position"));
+    // The group owns a buffer of exactly its declared payload size.
+    return std::cmp_equal(static_cast<std::streamoff>(position), group.size);
+}
+
 uint32_t readIffWord(std::istream &stream)
 {
     unsigned char bytes[4];
@@ -100,7 +109,7 @@ IffFile::~IffFile() = default;
 IffChunk IffFile::next()
 {
     for (;;) {
-        while (!_formChunk.empty() && remainingBytes(*_formChunk.back()) == 0)
+        while (!_formChunk.empty() && groupAtEnd(*_formChunk.back()))
             _formChunk.pop_back();
 
         if (_formChunk.empty() && remainingBytes(_stream) == 0) {
