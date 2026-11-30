@@ -9,16 +9,17 @@
 
 namespace {
 
-std::string makeWsa(uint8_t first, uint8_t second)
+std::string makeWsa(uint8_t first, uint8_t second, uint16_t frames = 2)
 {
     std::string bytes;
-    constexpr std::array<uint16_t, 6> header{2, 4, 4, 1024, 24, 0};
+    const std::array<uint16_t, 6> header{frames, 4, 4, 1024, 24, 0};
     for (auto word : header) {
         bytes.push_back(static_cast<char>(word & 0xff));
         bytes.push_back(static_cast<char>(word >> 8));
     }
-    bytes.append(12, '\0'); // Zero offsets; normal frames run consecutively.
-    for (auto color : {first, second}) {
+    bytes.append((static_cast<std::size_t>(frames) + 1) * 4, '\0');
+    for (unsigned i = 0; i < frames; ++i) {
+        const auto color = i % 2 ? second : first;
         // Format80 literal wrap around a single Format40 XOR pixel and terminator.
         bytes.append("\x85\x01", 2);
         bytes.push_back(static_cast<char>(color));
@@ -60,4 +61,16 @@ int main()
         std::cerr << "Unexpected WSA continuation frame or modified seed frame\n";
         return 1;
     }
+    constexpr uint16_t manyFrames = 6001; // Compressed payload crosses two 16 KiB boundaries.
+    std::istringstream longInput(makeWsa(0x11, 0x22, manyFrames), std::ios::binary);
+    const eastwood::WsaFile longAnimation(longInput, palette);
+    if (longAnimation.size() != manyFrames || !longInput.good() ||
+        longInput.rdbuf()->sgetc() != std::char_traits<char>::eof() ||
+        !matchesFrame(longAnimation.getSurface(manyFrames - 1), 0x11) ||
+        !matchesFrame(longAnimation.getSurface(manyFrames - 2), 0) ||
+        !matchesFrame(longAnimation.getSurface(1), 0x33)) {
+        std::cerr << "WSA block buffering changed frames or source stream state\n";
+        return 1;
+    }
+
 }

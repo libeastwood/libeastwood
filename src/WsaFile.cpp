@@ -1,7 +1,7 @@
 #include <vector>
 #include <stdexcept>
 #include <iostream>
-#include <iterator>
+#include <array>
 
 #include "eastwood/StdDef.h"
 
@@ -92,7 +92,23 @@ WsaFile::WsaFile(std::istream &stream, Palette palette,
         throw Exception(LOG_ERROR, __FUNCTION__, "WSA continuation frame dimensions do not match");
 
     _firstFrame = std::move(firstFrame);
-    _frameBuffer.str(std::string(std::istreambuf_iterator<char>(_stream), {}));
+    // Keep a private copy for deferred decoding. Use the stream buffer
+    // directly, as before, so copying to EOF does not set input stream flags.
+    auto* input = _stream.rdbuf();
+    std::array<char, 16 * 1024> block;
+    for (;;) {
+        auto count = input->sgetn(block.data(), block.size());
+        if (count == 0) {
+            // A custom buffer may decline a block read but still have a byte.
+            const auto value = input->sbumpc();
+            if (std::char_traits<char>::eq_int_type(value, std::char_traits<char>::eof()))
+                break;
+            block[0] = std::char_traits<char>::to_char_type(value);
+            count = 1;
+        }
+        if (_frameBuffer.sputn(block.data(), count) != count)
+            throw Exception(LOG_ERROR, __FUNCTION__, "Unable to buffer WSA frame data");
+    }
 }
 
 WsaFile::~WsaFile() = default;
