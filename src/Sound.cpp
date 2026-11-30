@@ -50,6 +50,14 @@ Sound::Sound(const Sound &sound) :
 
 Sound::~Sound() = default;
 
+std::span<const uint8_t> Sound::samples() const & noexcept
+{
+    if (!_size)
+        return {};
+    const auto* data = static_cast<uint8_t*>(*_buffer);
+    return {data, static_cast<std::size_t>(_size)};
+}
+
 namespace {
 
 unsigned sampleBytes(AudioFormat format)

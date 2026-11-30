@@ -35,16 +35,38 @@ Sound_dealloc(Py_Sound *self)
     Py_TYPE(self)->tp_free(reinterpret_cast<PyObject*>(self));
 }
 
+static int
+Sound_getbuffer(PyObject *object, Py_buffer *view, int flags)
+{
+    const auto *self = reinterpret_cast<const Py_Sound*>(object);
+    const auto samples = self->sound->samples();
+    if (samples.size() > static_cast<std::size_t>(PY_SSIZE_T_MAX)) {
+        PyErr_SetString(PyExc_OverflowError, "PCM data is too large for a Python view");
+        return -1;
+    }
+    // PyBuffer_FillInfo keeps the Sound alive until the view is released.
+    return PyBuffer_FillInfo(view, object, const_cast<uint8_t*>(samples.data()),
+                            static_cast<Py_ssize_t>(samples.size()), 1, flags);
+}
+
+static PyBufferProcs Sound_buffer = {Sound_getbuffer, nullptr};
+
 PyDoc_STRVAR(Sound_getBuffer__doc__,
 "getBuffer() -> bytes\n\
 \n\
-Returns the sound buffer from memory (mainly for debugging).\n\
+Returns a copy of the PCM bytes. Use memoryview(sound) for a read-only view.\n\
 ");
 
 static PyObject *
 Sound_getBuffer(Py_Sound *self)
 {
-    return PyBytes_FromStringAndSize(reinterpret_cast<const char*>(static_cast<uint8_t*>(*self->sound)), self->sound->size());
+    const auto samples = self->sound->samples();
+    if (samples.size() > static_cast<std::size_t>(PY_SSIZE_T_MAX)) {
+        PyErr_SetString(PyExc_OverflowError, "PCM data is too large for a Python bytes object");
+        return nullptr;
+    }
+    return PyBytes_FromStringAndSize(reinterpret_cast<const char*>(samples.data()),
+                                     static_cast<Py_ssize_t>(samples.size()));
 }
 
 PyDoc_STRVAR(Sound_getResampled__doc__,
@@ -131,6 +153,7 @@ PyTypeObject Sound_Type = [] {
     type.tp_basicsize = sizeof(Py_Sound);
     type.tp_dealloc = (destructor)Sound_dealloc;
     type.tp_flags = Py_TPFLAGS_DEFAULT;
+    type.tp_as_buffer = &Sound_buffer;
     type.tp_methods = Sound_methods;
     type.tp_members = Sound_members;
     type.tp_alloc = PyType_GenericAlloc;

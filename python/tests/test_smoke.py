@@ -592,6 +592,26 @@ class SmokeTest(unittest.TestCase):
                              (11025, 2, 2))
             self.assertEqual(parsed.readframes(100), expected)
 
+    def test_sound_memoryview_lifetime_and_layout(self):
+        pcm = b"\x00\x40\x80\xc0\xff"
+        stereo = b"".join(struct.pack("<hh", (x - 128) * 256, (x - 128) * 256) for x in pcm)
+        for source, expected, convert in ((pcm, pcm, False), (pcm, stereo, True), (b"", b"", False)):
+            sound = VocFile(self.make_voc(source)).getSound()
+            if convert:
+                sound = sound.getResampled(2, 11025, FMT_S16LE, I_LINEAR)
+            view = memoryview(sound)
+            self.assertIs(view.obj, sound)
+            self.assertTrue(view.readonly)
+            self.assertEqual(view.format, "B")
+            self.assertEqual(view.shape, (len(expected),))
+            self.assertEqual(sound.getBuffer(), expected)
+            if expected:
+                with self.assertRaises(TypeError):
+                    view[0] = 0
+            del sound
+            self.assertEqual(view.tobytes(), expected)
+            view.release()
+
     def test_voc_multiple_pcm_blocks(self):
         blocks = (b"\x00\x40", b"\x80", b"\xc0\xff")
         pcm = b"".join(blocks)
