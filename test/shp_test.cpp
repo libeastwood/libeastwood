@@ -40,6 +40,16 @@ std::string makeShp(const Pixels& first, const Pixels& second)
     return bytes;
 }
 
+std::string makePalettedShp()
+{
+    // One 2x2 frame, flag 3: remap followed by literal Format2 pixels.
+    std::string bytes("\x01\0\x06\0\x24\0\x03\0\x02\x02\0\x02\x1e\0\x04\0", 16);
+    for (uint8_t i = 0; i < 16; ++i)
+        bytes.push_back(static_cast<char>(32 + i));
+    bytes.append("\x01\x02\x03\x04", 4);
+    return bytes;
+}
+
 bool matchesFrame(const eastwood::Surface& surface, const Pixels& expected)
 {
     if (surface.width() != 2 || surface.height() != 2 || surface.bpp() != 8)
@@ -58,15 +68,24 @@ bool matchesFrame(const eastwood::Surface& surface, const Pixels& expected)
 
 int main()
 {
-    constexpr Pixels first{1, 2, 3, 4}, second{5, 6, 7, 8};
+    constexpr Pixels first{1, 2, 3, 4}, second{5, 0, 2, 8};
+    constexpr Pixels expectedSecond{5, 0, 0, 8};
     std::istringstream input(makeShp(first, second), std::ios::binary);
     eastwood::ShpFile sprite(input, eastwood::Palette{});
     if (sprite.size() != 3 ||
         !matchesFrame(sprite.getSurface(2), first) ||
-        !matchesFrame(sprite.getSurface(1), second) ||
+        !matchesFrame(sprite.getSurface(1), expectedSecond) ||
         !matchesFrame(sprite.getSurface(0), first) ||
         !matchesFrame(sprite.getSurface(2), first)) {
         std::cerr << "Unexpected pixels in shared or out-of-order SHP frames\n";
         return 1;
     }
+
+    std::istringstream remappedInput(makePalettedShp(), std::ios::binary);
+    eastwood::ShpFile remapped(remappedInput, eastwood::Palette{});
+    if (!matchesFrame(remapped.getSurface(0), Pixels{33, 34, 35, 36})) {
+        std::cerr << "Unexpected SHP literal palette remap\n";
+        return 1;
+    }
+
 }

@@ -1,6 +1,8 @@
 #include <algorithm>
 #include <cstdarg>
+#include <cstring>
 #include <limits>
+#include <memory>
 #include "eastwood/StdDef.h"
 
 #include "eastwood/Log.h"
@@ -253,8 +255,27 @@ Surface ShpFile::decodeDune(uint16_t fileIndex)
     GNUC_ATTRIBUTE(unused) auto fileSize = readU16LE();
     /* size and also checksum */
     auto imageSize = readU16LE();
-    auto imageOutSize = width*height;
-    auto imageOut = new uint8_t[imageOutSize];
+    const auto imageOutSize = width * height;
+    auto pixels = std::make_unique_for_overwrite<uint8_t[]>(imageOutSize);
+    auto* imageOut = pixels.get();
+
+    const auto decodeStored = [&] {
+        // If the packed length equals the pixel count, this frame may
+        // already be a sequence of literal pixels. Read it once into the
+        // final surface buffer; zero bytes still require Format2 decoding.
+        if (imageSize != 0 && imageSize == imageOutSize) {
+            const auto start = _stream.tellg();
+            if (!_stream.read(reinterpret_cast<char*>(imageOut), imageSize))
+                throw Exception(LOG_ERROR, "ShpFile", "Incomplete SHP frame data");
+            if (!std::memchr(imageOut, 0, imageSize))
+                return;
+            _stream.seekg(start);
+        }
+        decodeDestination.resize(imageSize);
+        if (!_stream.read(reinterpret_cast<char*>(decodeDestination.data()), imageSize))
+            throw Exception(LOG_ERROR, "ShpFile", "Incomplete SHP frame data");
+        decode2(decodeDestination, imageOut);
+    };
 
     LOG_DEBUG("File Nr.: %d (Size: %dx%d)",fileIndex,width,height);
 
@@ -283,35 +304,21 @@ Surface ShpFile::decodeDune(uint16_t fileIndex)
 	    break;
 
 	case 2:
-#if 0	//FIXME
-	    decode2(_stream, imageOut, imageSize);
-#else	    
-	    decodeDestination.resize(imageSize);	    
-	    _stream.read(reinterpret_cast<char*>(&decodeDestination.front()), imageSize);
-	    decode2(decodeDestination, imageOut);
-#endif
+            decodeStored();
 	    break;
 
 	case 3:
 	    palOffsets.resize(16);
-	    _stream.read(reinterpret_cast<char*>(&palOffsets.front()), palOffsets.size());
-
-#if 0	//FIXME
-	    decode2(_stream, imageOut, imageSize);
-#else	    
-	    decodeDestination.resize(imageSize);	    
-	    _stream.read(reinterpret_cast<char*>(&decodeDestination.front()), imageSize);
-	    decode2(decodeDestination, imageOut);
-#endif
-
-	    apply_pal_offsets(palOffsets, imageOut, imageOutSize);
+	    _stream.read(reinterpret_cast<char*>(palOffsets.data()), palOffsets.size());
+            decodeStored();
+            apply_pal_offsets(palOffsets, imageOut, imageOutSize);
 	    break;
 
 	default:
 	    throw(Exception(LOG_ERROR, __FUNCTION__,"Type %d in SHP-Files not supported!", flags));
     }
 
-    return Surface(imageOut, width, height, 8, _palette);
+    return Surface(Surface::AdoptPixels{}, std::move(pixels), width, height, 8, _palette);
 }
 
 void ShpFile::decodeCnC(uint16_t fileIndex, uint8_t* imageOut)

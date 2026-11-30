@@ -58,6 +58,14 @@ Surface::Surface(uint8_t *buffer, int32_t width, int32_t height, uint8_t bpp, Pa
     _palette.swapColors(palette);
 }
 
+Surface::Surface(AdoptPixels, std::unique_ptr<uint8_t[]> buffer, int32_t width,
+                 int32_t height, uint8_t bpp, const Palette &palette) :
+    _bpp(bpp), _Bpp(bpp % 8 == 0 ? bpp / 8 : 0), _width(width), _height(height),
+    _pitch(checkedPitch(width, height, _Bpp)),
+    _pixels(ownPixels(std::move(buffer))), _palette(palette)
+{
+}
+
 Surface::Surface(const Surface &surface) :
     _bpp(surface._bpp), _Bpp(surface._Bpp), _width(surface._width), _height(surface._height),
     _pitch(surface._pitch), _pixels(), _palette(surface._palette)
