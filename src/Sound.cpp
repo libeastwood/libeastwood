@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <memory>
@@ -285,6 +286,21 @@ void writeInteger(std::ostream &output, uint32_t value, unsigned bytes, bool big
     output.write(reinterpret_cast<const char *>(encoded), bytes);
 }
 
+template<std::size_t SampleBytes>
+void writeRebiasedPcm(std::ostream& output, std::span<const uint8_t> pcm, std::size_t highByte)
+{
+    std::array<uint8_t, 4096> block;
+    static_assert(block.size() % SampleBytes == 0);
+    while (!pcm.empty() && output) {
+        const auto count = std::min(pcm.size(), block.size());
+        std::memcpy(block.data(), pcm.data(), count);
+        for (std::size_t i = highByte; i < count; i += SampleBytes)
+            block[i] ^= 0x80;
+        output.write(reinterpret_cast<const char*>(block.data()), static_cast<std::streamsize>(count));
+        pcm = pcm.subspan(count);
+    }
+}
+
 }
 
 uint64_t Sound::wavSize() const noexcept
@@ -344,14 +360,9 @@ void Sound::saveWAV(std::ostream &output)
     writeInteger(output, header.dataSize, 4, bigEndian);
     // PCM stores 8-bit samples unsigned and 16-bit samples signed.
     if (bits == 8 && isSigned) {
-        for (uint32_t i = 0; i < _size; ++i)
-            output.put(static_cast<char>(buffer[i] ^ 0x80));
+        writeRebiasedPcm<1>(output, samples(), 0);
     } else if (bits == 16 && !isSigned) {
-        const uint32_t highByte = bigEndian ? 0 : 1;
-        for (uint32_t i = 0; i < _size; ++i) {
-            const auto value = i % 2 == highByte ? buffer[i] ^ 0x80 : buffer[i];
-            output.put(static_cast<char>(value));
-        }
+        writeRebiasedPcm<2>(output, samples(), bigEndian ? 0 : 1);
     } else if (_size) {
         output.write(reinterpret_cast<const char *>(buffer), _size);
     }

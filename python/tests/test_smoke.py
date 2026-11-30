@@ -11,7 +11,7 @@ import unittest
 import wave
 
 from pyeastwood import __version__
-from pyeastwood import CpsFile, EmcFile, FMT_S16LE, Hq4X, I_LINEAR, IcnFile, MapFile, MISSION_DESCRIPTION, Mmpx2X, Scale2X, PakFile, PalFile, ShpFile, StringFile, SuperXbr2X, VocFile, WsaFile
+from pyeastwood import CpsFile, EmcFile, FMT_S16LE, FMT_S8, FMT_U16BE, FMT_U16LE, Hq4X, I_LINEAR, IcnFile, MapFile, MISSION_DESCRIPTION, Mmpx2X, Scale2X, PakFile, PalFile, ShpFile, StringFile, SuperXbr2X, VocFile, WsaFile
 
 CLI = Path(__file__).resolve().parents[1] / "eastwood.py"
 FIXTURES = Path(__file__).resolve().parents[2] / "test"
@@ -622,6 +622,17 @@ class SmokeTest(unittest.TestCase):
         self.assertEqual(wav[44:], pcm + b"\0")
         with wave.open(io.BytesIO(wav), "rb") as reader:
             self.assertEqual(reader.readframes(len(pcm)), pcm)
+
+    def test_wav_rebiased_pcm_across_output_blocks(self):
+        pcm = bytes(range(256)) * 32 + b"\x00\x80\xff"
+        sound = VocFile(self.make_voc(pcm)).getSound()
+        s8 = sound.getResampled(1, 11025, FMT_S8, I_LINEAR).saveWAV()
+        self.assertEqual(s8[44:], pcm + b"\0")
+        for fmt, endian, magic in ((FMT_U16LE, "<", b"RIFF"), (FMT_U16BE, ">", b"RIFX")):
+            output = sound.getResampled(1, 11025, fmt, I_LINEAR).saveWAV()
+            expected = b"".join(struct.pack(endian + "h", (x - 128) * 256) for x in pcm)
+            self.assertEqual(output[:4], magic)
+            self.assertEqual(output[44:], expected)
 
     def test_voc_multiple_pcm_blocks(self):
         blocks = (b"\x00\x40", b"\x80", b"\xc0\xff")
