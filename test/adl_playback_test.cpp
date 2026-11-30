@@ -14,12 +14,14 @@ constexpr unsigned sampleRate = 48000;
 constexpr unsigned ticks = 80;
 constexpr unsigned refreshRate = 72;
 
-std::string makeTrack()
+std::string makeTrack(unsigned char note = 0x40, bool extraEntry = false)
 {
     // V2 has 500 bytes of subsong entries, followed by the sound data.
     // Subsong 0 uses program 0. All remaining subsongs are unused.
     std::string trackEntries(500, static_cast<char>(0xff));
     trackEntries[0] = trackEntries[1] = 0;
+    if (extraEntry)
+        trackEntries[4] = trackEntries[5] = 0;
 
     std::string sound(1002, '\0');
     const auto putOffset = [&](std::size_t tableIndex, unsigned offset) {
@@ -30,7 +32,7 @@ std::string makeTrack()
         0, 100,       // Channel 0 and program priority.
         0xab, 0,      // Set extra level 3 (also patched by the player).
         0x90, 0,      // Select instrument 0.
-        0x40, 24,     // Start a fourth-octave note for 24 ticks.
+        note, 24,     // Start a note for 24 ticks.
         0x88, 0,      // Stop channel; include the fetched parameter byte.
     };
     putOffset(0, sound.size());
@@ -48,14 +50,14 @@ struct Playback {
     bool ended;
 };
 
-Playback render(const std::string &input, bool splitBlocks)
+bool load(eastwood::CadlPlayer &player, const std::string &input)
 {
-    std::stringbuf buffer(input, std::ios::in | std::ios::binary);
-    eastwood::IStream stream(&buffer);
-    eastwood::CEmuopl opl(sampleRate, true, true);
-    eastwood::CadlPlayer player(&opl, true);
-    if (!player.load(stream) || player.getrefresh() != refreshRate)
-        return {};
+    std::istringstream stream(input, std::ios::binary);
+    return player.load(stream);
+}
+
+Playback render(eastwood::CadlPlayer &player, eastwood::CEmuopl &opl, bool splitBlocks)
+{
     player.rewind(0);
 
     Playback result{std::vector<short>(2 * (ticks * sampleRate / refreshRate)), false};
@@ -77,6 +79,33 @@ Playback render(const std::string &input, bool splitBlocks)
     return result;
 }
 
+Playback render(const std::string &input, bool splitBlocks)
+{
+    eastwood::CEmuopl opl(sampleRate, true, true);
+    eastwood::CadlPlayer player(&opl, true);
+    if (!load(player, input) || player.getrefresh() != refreshRate)
+        return {};
+    return render(player, opl, splitBlocks);
+}
+
+bool reloadMatchesFreshPlayback(const Playback &fresh)
+{
+    eastwood::CEmuopl opl(sampleRate, true, true);
+    eastwood::CadlPlayer player(&opl, true);
+    const auto otherTrack = makeTrack(0x47, true);
+    if (!load(player, otherTrack) || player.getsubsongs() != 6)
+        return false;
+    player.rewind(0);
+    if (!player.update() || load(player, "") || player.getsubsongs() != 6 ||
+        !player.update())
+        return false;
+
+    if (!load(player, makeTrack()) || player.getsubsongs() != 2 || player.update())
+        return false;
+    const auto reloaded = render(player, opl, false);
+    return fresh.ended && reloaded.ended && fresh.pcm == reloaded.pcm;
+}
+
 } // namespace
 
 int main()
@@ -87,6 +116,10 @@ int main()
     if (!full.ended || !split.ended || full.pcm != split.pcm || full.pcm.empty() ||
         std::none_of(full.pcm.begin(), full.pcm.end(), [](short sample) { return sample != 0; })) {
         std::cerr << "ADL playback was silent, did not end, or changed across block sizes\n";
+        return 1;
+    }
+    if (!reloadMatchesFreshPlayback(full)) {
+        std::cerr << "ADL reload retained old state or failed to preserve ongoing playback on read failure\n";
         return 1;
     }
 }
