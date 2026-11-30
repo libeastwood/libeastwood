@@ -22,6 +22,9 @@ add_test(NAME pak-close-failure COMMAND eastwood-pak-close-test)
 add_executable(eastwood-opl-smoke-test opl_smoke_test.cpp)
 target_link_libraries(eastwood-opl-smoke-test PRIVATE eastwood)
 add_test(NAME opl-playback COMMAND eastwood-opl-smoke-test)
+add_executable(eastwood-adl-playback-test adl_playback_test.cpp)
+target_link_libraries(eastwood-adl-playback-test PRIVATE eastwood)
+add_test(NAME adl-stereo-playback COMMAND eastwood-adl-playback-test)
 
 # Use stand-in C entry points to exercise wrapper allocation failure paths.
 add_executable(eastwood-opl-ownership-test opl_ownership_test.cpp

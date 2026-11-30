@@ -64,12 +64,15 @@ namespace eastwood {
 
 #define CALLBACKS_PER_SECOND 72
 
+// ADL tables and opcodes store words at arbitrary byte offsets.
 static inline uint16_t READ_LE_UINT16(const void *ptr) {
-    return htole16(*reinterpret_cast<const uint16_t*>(ptr));
+    const auto *bytes = static_cast<const unsigned char*>(ptr);
+    return static_cast<uint16_t>(bytes[0] | (static_cast<uint16_t>(bytes[1]) << 8));
 }
 
 static inline uint16_t READ_BE_UINT16(const void *ptr) {
-    return htobe16(*reinterpret_cast<const uint16_t*>(ptr));
+    const auto *bytes = static_cast<const unsigned char*>(ptr);
+    return static_cast<uint16_t>((static_cast<uint16_t>(bytes[0]) << 8) | bytes[1]);
 }
 
 class AdlibDriver {
