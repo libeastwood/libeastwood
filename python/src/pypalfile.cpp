@@ -1,11 +1,11 @@
 #include <exception>
 #include <memory>
-#include <sstream>
 #include "pyeastwood.h"
 
 #include "eastwood/Exception.h"
 #include "eastwood/PalFile.h"
 
+#include "pyinputstream.h"
 #include "pypalfile.h"
 #include "pypalette.h"
 
@@ -29,9 +29,8 @@ PalFile_init(Py_PalFile *self, PyObject *args)
 
     try {
         // PalFile consumes the stream during construction; it does not retain it.
-        std::istringstream stream(std::string(static_cast<const char*>(data.view.buf),
-                                              static_cast<std::size_t>(data.view.len)));
-        auto replacement = std::make_unique<PalFile>(stream);
+        auto stream = pyEastwood::openInputStream(data.view);
+        auto replacement = std::make_unique<PalFile>(*stream);
         delete self->palFile;
         self->palFile = replacement.release();
         return 0;
@@ -72,9 +71,15 @@ Returns a Palette object.\n\
 static PyObject *
 PalFile_getPalette(Py_PalFile *self)
 {
-    Palette *palette = new Palette(self->palFile->getPalette());
-    PyObject *pypalette = Palette_wrap(palette);
-    return pypalette;
+    if (!self->palFile) {
+        PyErr_SetString(PyExc_RuntimeError, "PalFile is not initialized");
+        return nullptr;
+    }
+    try {
+        return Palette_wrap(new Palette(self->palFile->getPalette()));
+    } catch (const std::bad_alloc &) {
+        return PyErr_NoMemory();
+    }
 }
 
 static PyMethodDef PalFile_methods[] = {
