@@ -15,7 +15,7 @@ Python3_add_library(pyeastwood MODULE WITH_SOABI
     src/pywsafile.cpp
 )
 target_include_directories(pyeastwood PRIVATE "${LIBEASTWOOD_SOURCE_DIR}/include")
-target_compile_definitions(pyeastwood PRIVATE VERSION="${VERSION}")
+target_compile_definitions(pyeastwood PRIVATE VERSION="${PROJECT_VERSION}")
 target_link_libraries(pyeastwood PRIVATE eastwood)
 
 # Let packagers override the destination; the default follows the selected

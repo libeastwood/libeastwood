@@ -25,7 +25,7 @@ from setuptools import setup, Extension
 descr = "Python bindings for libeastwood"
 long_descr = """PyEastwood provides a python interface for the libeastwood
 library to read and write several data formats used by old Westwood games."""
-version = '0.3.2'
+version = '1.0.0'
 version_define = [('VERSION', '"%s"' % version)]
 
 modules = ['eastwood']
@@ -72,7 +72,7 @@ setup(
     long_description = long_descr,
     platforms = sys.platform,
     classifiers = [
-        'Development Status :: 4 - Beta',
+        'Development Status :: 5 - Production/Stable',
         'Programming Language :: Python :: 3',
         'Topic :: Software Development :: Libraries :: Python Modules',
         'Intended Audience :: Developers',

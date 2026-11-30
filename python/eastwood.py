@@ -3,6 +3,7 @@
 import sys
 from optparse import OptionGroup, OptionParser
 from pyeastwood import *
+from pyeastwood import __version__
 from os.path import basename, exists, join, samefile, splitdrive
 from os import makedirs
 
@@ -499,7 +500,7 @@ def main(argv=None):
     palette = None
     surface = None
 
-    parser = OptionParser(usage)
+    parser = OptionParser(usage, version="%prog " + __version__)
 
     parser.add_option("--pak", dest="pak", action="store_true", default=False,
             help="Options for PAK files")

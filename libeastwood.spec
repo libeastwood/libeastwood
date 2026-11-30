@@ -1,10 +1,10 @@
-%define	major	0
+%define	major	1
 %define	libname %mklibname eastwood %{major}
 %define	libdev	%mklibname -d eastwood %{major}
 
 Summary:	Game data library
 Name:		libeastwood
-Version:	0.1
+Version:	1.0.0
 Release:	1
 License:	LGPLv2.1
 Group:		System/Libraries
@@ -51,6 +51,7 @@ rm -rf %{buildroot}
 %files -n %{libname}
 %defattr(-,root,root)
 %{_libdir}/libeastwood.so.%{major}*
+%{_datadir}/licenses/libeastwood/Scale2x-COPYING
 
 %files -n %{libdev}
 %defattr(-,root,root)
@@ -61,5 +62,5 @@ rm -rf %{buildroot}
 %{_datadir}/cmake/Modules/FindLibEastwood.cmake
 
 %changelog
-* Mon Jan 27 2009 Per Øyvind Karlsen <peroyvind@mandriva.org> 0.1-1
+* Mon Jan 27 2009 Per Ã˜yvind Karlsen <peroyvind@mandriva.org> 0.1-1
 - initial package

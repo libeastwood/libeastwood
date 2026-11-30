@@ -5,7 +5,7 @@ includedir=@LIBEASTWOOD_PC_INCLUDEDIR@
 
 Name: @PACKAGE@
 Description: libeastwood game data library
-Version: @VERSION@
+Version: @PROJECT_VERSION@
 URL: https://launchpad.net/doonlunacy
 Cflags: -I${includedir}
 Libs: -L${libdir} -leastwood
