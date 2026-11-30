@@ -94,6 +94,7 @@ int main()
         std::ostream stream(&sink);
         stream << "prefix";
         require(surface.saveBMP(stream), "Writing BMP to non-seekable output failed");
+        require(surface.bmpSize() == sizeof(expected) - 1, "Indexed BMP size omits header, palette or padding");
         require(sink.str() == "prefix" + std::string(expected, sizeof(expected) - 1),
             "BMP header, palette, or bottom-up padded pixel rows are incorrect");
 

@@ -69,6 +69,8 @@ class Surface {
 	bool scalePrecondition(Scaler scale);
 	Surface getScaled(Scaler scale);
 	// Writes indexed 8-bit or packed RGB24 surfaces as BMP.
+        // Exact encoded length, including palette and scanline padding.
+        [[nodiscard]] uint32_t bmpSize() const;
 	bool saveBMP(std::ostream &output);
 
     private:

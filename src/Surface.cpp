@@ -184,24 +184,49 @@ Surface Surface::getScaled(Scaler scaler)
     return scaled;
 }
 
+namespace {
+constexpr uint32_t fileHeaderSize = 14;
+constexpr uint32_t infoHeaderSize = 40;
+
+struct BmpLayout {
+    uint16_t colors;
+    uint32_t pixelOffset;
+    uint32_t padding;
+    uint32_t imageSize;
+};
+
+BmpLayout bmpLayout(int32_t width, int32_t height, uint8_t bpp, uint8_t bytesPerPixel,
+                    uint16_t pitch, uint16_t paletteSize)
+{
+    const bool rgb = bpp == 24;
+    const uint16_t colors = rgb ? 0 : paletteSize;
+    if (!rgb && (bpp != 8 || !colors || colors > 256))
+        throw Exception(LOG_ERROR, "saveBMP", "Format not supported");
+
+    if (width <= 0 || height <= 0 || static_cast<int64_t>(width) * bytesPerPixel != pitch)
+        throw Exception(LOG_ERROR, "saveBMP", "Invalid BMP dimensions");
+
+    const uint32_t pixelOffset = fileHeaderSize + infoHeaderSize + 4u * colors;
+    const uint32_t padding = (4u - pitch % 4u) % 4u;
+    const uint64_t imageSize = static_cast<uint64_t>(height) * (pitch + padding);
+    if (imageSize > std::numeric_limits<uint32_t>::max() - pixelOffset)
+        throw Exception(LOG_ERROR, "saveBMP", "BMP file is too large");
+
+    return {colors, pixelOffset, padding, static_cast<uint32_t>(imageSize)};
+}
+}
+
+uint32_t Surface::bmpSize() const
+{
+    const auto layout = bmpLayout(_width, _height, _bpp, _Bpp, _pitch, _palette.size());
+    return layout.pixelOffset + layout.imageSize;
+}
+
 bool Surface::saveBMP(std::ostream &output)
 {
+    const auto [colors, pixelOffset, padding, imageSize] =
+        bmpLayout(_width, _height, _bpp, _Bpp, _pitch, _palette.size());
     const bool rgb = _bpp == 24;
-    const uint16_t colors = rgb ? 0 : _palette.size();
-    if (!rgb && (_bpp != 8 || !colors || colors > 256))
-        throw Exception(LOG_ERROR, __FUNCTION__, "Format not supported");
-
-    if (_width <= 0 || _height <= 0 || static_cast<int64_t>(_width) * _Bpp != _pitch)
-        throw Exception(LOG_ERROR, __FUNCTION__, "Invalid BMP dimensions");
-
-    constexpr uint32_t fileHeaderSize = 14;
-    constexpr uint32_t infoHeaderSize = 40;
-    const uint32_t pixelOffset = fileHeaderSize + infoHeaderSize + 4u * colors;
-    const uint32_t padding = (4u - _pitch % 4u) % 4u;
-    const uint64_t imageSize = static_cast<uint64_t>(_height) * (_pitch + padding);
-    if (imageSize > std::numeric_limits<uint32_t>::max() - pixelOffset)
-        throw Exception(LOG_ERROR, __FUNCTION__, "BMP file is too large");
-
     std::vector<char> bgr(rgb ? _pitch + padding : 0);
 
     // Encode the header and palette into one bounded buffer. This avoids
@@ -214,7 +239,7 @@ bool Surface::saveBMP(std::ostream &output)
     };
     *next++ = 'B';
     *next++ = 'M';
-    putLE(pixelOffset + static_cast<uint32_t>(imageSize), 4);
+    putLE(pixelOffset + imageSize, 4);
     putLE(0, 4); // reserved
     putLE(pixelOffset, 4);
     putLE(infoHeaderSize, 4);
@@ -223,7 +248,7 @@ bool Surface::saveBMP(std::ostream &output)
     putLE(1, 2); // planes
     putLE(_bpp, 2);
     putLE(0, 4); // BI_RGB
-    putLE(static_cast<uint32_t>(imageSize), 4);
+    putLE(imageSize, 4);
     putLE(0, 4); // horizontal resolution
     putLE(0, 4); // vertical resolution
     putLE(colors, 4);

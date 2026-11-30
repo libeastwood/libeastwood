@@ -66,7 +66,7 @@ int main()
     }
     const auto bmp = output.str();
     const std::string firstRow{"\x37\xa0\xbe\xd2\x5a\x23\xd2\x5a\x23\0\0\0", 12};
-    if (bmp.size() != 90 || bmp.substr(0, 2) != "BM" || bmp[2] != 90 ||
+    if (bmp.size() != 90 || rgb.bmpSize() != bmp.size() || bmp.substr(0, 2) != "BM" || bmp[2] != 90 ||
         bmp[10] != 54 || bmp[28] != 24 || bmp[34] != 36 || bmp[46] != 0 ||
         bmp.substr(54, 12) != firstRow) {
         std::cerr << "RGB24 BMP header, bottom-up BGR row, or padding is incorrect\n";

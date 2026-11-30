@@ -2,6 +2,11 @@
 #include <utility>
 #include <fstream>
 #include <sstream>
+#include <memory>
+#include <version>
+#if defined(__cpp_lib_spanstream)
+#include <spanstream>
+#endif
 #include "pyeastwood.h"
 #include <structmember.h>
 
@@ -94,27 +99,40 @@ Returns the surface encoded as BMP bytes.\n\
 static PyObject *
 Surface_saveBMP(Py_Surface *self)
 {
-    std::stringbuf rdbuf;
-    std::ostream output(&rdbuf);
     try {
-        self->surface->saveBMP(output);
+        const auto size = self->surface->bmpSize();
+        if (size > static_cast<std::size_t>(PY_SSIZE_T_MAX)) {
+            PyErr_SetString(PyExc_OverflowError, "BMP output is too large for a Python bytes object");
+            return nullptr;
+        }
+#if defined(__cpp_lib_spanstream)
+        const auto release = [](PyObject *object) { Py_DECREF(object); };
+        std::unique_ptr<PyObject, decltype(release)> result(
+            PyBytes_FromStringAndSize(nullptr, static_cast<Py_ssize_t>(size)), release);
+        if (!result)
+            return nullptr;
+        // Do not expose the uninitialized bytes until the encoder has filled them.
+        std::ospanstream output(std::span(PyBytes_AS_STRING(result.get()), static_cast<std::size_t>(size)));
+        if (!self->surface->saveBMP(output) || output.span().size() != size) {
+            PyErr_SetString(PyExc_OSError, "Could not encode complete BMP output");
+            return nullptr;
+        }
+        return result.release();
+#else
+        std::stringbuf buffer;
+        std::ostream output(&buffer);
+        if (!self->surface->saveBMP(output) || buffer.view().size() != size) {
+            PyErr_SetString(PyExc_OSError, "Could not encode complete BMP output");
+            return nullptr;
+        }
+        return PyBytes_FromStringAndSize(buffer.view().data(), static_cast<Py_ssize_t>(size));
+#endif
     } catch (const Exception &e) {
         PyErr_Format(PyExc_Exception, "%s: %s", e.getLocation().c_str(), e.getMessage().c_str());
         return nullptr;
     } catch (const std::bad_alloc &) {
         return PyErr_NoMemory();
     }
-    if (!output) {
-        PyErr_SetString(PyExc_OSError, "Could not encode BMP output");
-        return nullptr;
-    }
-    const auto bytes = rdbuf.view();
-    if (bytes.size() > static_cast<std::size_t>(PY_SSIZE_T_MAX)) {
-        PyErr_SetString(PyExc_OverflowError, "BMP output is too large for a Python bytes object");
-        return nullptr;
-    }
-    // Copy once into the owning Python result while the stream buffer is alive.
-    return PyBytes_FromStringAndSize(bytes.data(), static_cast<Py_ssize_t>(bytes.size()));
 }
 
 static PyMethodDef Surface_methods[] = {
