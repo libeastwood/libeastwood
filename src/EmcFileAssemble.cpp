@@ -18,8 +18,10 @@
  *  
  */
 
+#include <cstring>
 #include <fstream>
 #include <iostream>
+#include <limits>
 
 #include "eastwood/StdDef.h"
 
@@ -27,6 +29,31 @@
 #include "eastwood/EmcFileAssemble.h"
 
 namespace eastwood {
+
+namespace {
+
+constexpr std::size_t tagSize = 4;
+constexpr std::size_t chunkLengthSize = 4;
+constexpr std::size_t wordSize = 2;
+
+constexpr std::size_t scriptDataOffset(uint16_t pointerCount)
+{
+    return sizeof(emcHeader) + chunkLengthSize + pointerCount * wordSize + tagSize + chunkLengthSize;
+}
+
+void writeEmcWord(uint8_t *out, uint16_t value)
+{
+    out[0] = static_cast<uint8_t>(value >> 8);
+    out[1] = static_cast<uint8_t>(value);
+}
+
+void writeEmcLength(uint8_t *out, uint32_t value)
+{
+    writeEmcWord(out, static_cast<uint16_t>(value >> 16));
+    writeEmcWord(out + wordSize, static_cast<uint16_t>(value));
+}
+
+} // namespace
 
 EmcFileAssemble::EmcFileAssemble(std::istream &input, std::ostream &output) :
     EmcFileBase(input, output), _currentLine(""), _opcodeCurrent(""), _data(""),
@@ -38,42 +65,36 @@ EmcFileAssemble::~EmcFileAssemble() {
 }
 
 
-bool EmcFileAssemble::headerCreate() {
-    uint16_t *buffer = reinterpret_cast<uint16_t*>(_scriptBuffer);
+bool EmcFileAssemble::headerCreate()
+{
+    // Script positions are still counted in 16-bit words by the assembler.
+    if (_scriptSize > std::numeric_limits<uint16_t>::max())
+        return false;
+    const auto fileSize = scriptDataOffset(_pointerCount) + _scriptSize;
+    std::memcpy(_scriptBuffer, emcHeader, sizeof(emcHeader));
 
-    // Copy the header in
-    memcpy(reinterpret_cast<uint8_t*>(buffer), emcHeader, sizeof(emcHeader));
+    // Preserve the historical FORM convention: count the entire file.
+    writeEmcLength(_scriptBuffer + tagSize, static_cast<uint32_t>(fileSize));
 
-    buffer += 0x3;
-
-    *buffer = htobe16(_scriptSize + (_pointerCount*2) + 0x1C);
-
-    // 0x6 is WORDS, not bytes like 0x10 above
-    buffer += 0x6;
-
-    // Write pointer counter
-    *buffer++ = htobe16(_pointerCount * 2);
-
-    // Write ID script pointers
-    for(size_t ptrCount = 0; ptrCount < _pointerCount; ptrCount++)
-	*buffer++ = htobe16(_headerPointers[ptrCount]);
-
-    buffer += snprintf(reinterpret_cast<char*>(buffer), 5, "DATA")-1;
-
-    // Write total script size
-    *buffer = htobe16(_scriptSize);
-
+    auto *out = _scriptBuffer + sizeof(emcHeader);
+    writeEmcLength(out, static_cast<uint32_t>(_pointerCount * wordSize));
+    out += chunkLengthSize;
+    for (std::size_t i = 0; i < _pointerCount; ++i) {
+        writeEmcWord(out, _headerPointers[i]);
+        out += wordSize;
+    }
+    std::memcpy(out, "DATA", tagSize);
+    writeEmcLength(out + tagSize, static_cast<uint32_t>(_scriptSize));
     return true;
 }
 
-bool EmcFileAssemble::scriptSave() {
-    // Set the header/pointers in the buffer
-    headerCreate();
-
-    // Write the header, the pointers and the script
-    _outputStream.write(reinterpret_cast<char*>(_scriptBuffer), _scriptSize + (_pointerCount*2) + 0x1C);
-
-    return true;
+bool EmcFileAssemble::scriptSave()
+{
+    if (!headerCreate())
+        return false;
+    const auto fileSize = scriptDataOffset(_pointerCount) + _scriptSize;
+    return static_cast<bool>(_outputStream.write(reinterpret_cast<const char *>(_scriptBuffer),
+                                                 static_cast<std::streamsize>(fileSize)));
 }
 
 int EmcFileAssemble::scriptSectionCheck() {
@@ -150,7 +171,7 @@ bool EmcFileAssemble::scriptAssemble() {
     _headerPointers = new uint16_t[_pointerCount];
 
     // Set the script pointer to the script starting position (in buffer)
-    _scriptPtr = reinterpret_cast<uint16_t*>(_scriptBuffer + (_pointerCount*2) + 0x1C);
+    _scriptPtr = reinterpret_cast<uint16_t*>(_scriptBuffer + scriptDataOffset(_pointerCount));
 
     // Clear memory
     memset(reinterpret_cast<void*>(_headerPointers), 0, _pointerCount * 2);

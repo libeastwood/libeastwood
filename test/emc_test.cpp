@@ -38,6 +38,26 @@ bool otherScriptTypes()
     return true;
 }
 
+bool serializesLegacyHeader()
+{
+    constexpr auto script = "[Team]\n[General]\npush 42\n[Staging]\npush 7\npopret (Return)\n";
+    const std::string expected(
+        "FORM\x00\x00\x00\x2e" "EMC2ORDR\x00\x00\x00\x0c"
+        "\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00"
+        "DATA\x00\x00\x00\x06\x44\x2a\x44\x07\x48\x01", 46);
+    std::istringstream source(script);
+    std::ostringstream encoded;
+    eastwood::EmcFileAssemble assembler(source, encoded);
+    if (!assembler.execute() || encoded.str() != expected)
+        return false;
+
+    std::istringstream retry(script);
+    std::ostringstream failedOutput;
+    failedOutput.setstate(std::ios::badbit);
+    eastwood::EmcFileAssemble failedAssembler(retry, failedOutput);
+    return !failedAssembler.execute();
+}
+
 int main()
 {
     std::istringstream source("[Team]\n[Normal]\npush 42\npushWord 4660\ngoto done\npush 7\ndone:\npopret (Return)\n");
@@ -69,6 +89,10 @@ int main()
     }
     if (!otherScriptTypes()) {
         std::cerr << "Build or Unit EMC round trip failed\n";
+        return 1;
+    }
+    if (!serializesLegacyHeader()) {
+        std::cerr << "EMC header bytes or output error reporting changed unexpectedly\n";
         return 1;
     }
 }
