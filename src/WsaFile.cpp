@@ -17,72 +17,59 @@ WsaFile::WsaFile(std::istream &stream, Palette palette,
 	Surface firstFrame) :
     Decode(stream, 0, 0, palette), _deltaBufferSize(0), _framesPer1024ms(0)
 {
-    uint32_t frameDataOffs = 0;
-    int offsetadjust = 0;
-    bool newformat = false;
-
     _frameCount = readU16LE();
     LOG_DEBUG("numframes = %u", _frameCount);
 
     _width = readU16LE();
     _height = readU16LE();
-    
-    //These shorts will be 0 if a new format wsa for x and y pos
-    if(!_width && !_height){
-        //following shorts are actual dimensions
+
+    // With the embedded-palette header, the first two words are X/Y,
+    // both zero in the supported variant; dimensions follow them.
+    const bool embeddedPalette = _width == 0 && _height == 0;
+    if (embeddedPalette) {
         _width = readU16LE();
         _height = readU16LE();
-        newformat = true;
     }
-    
     LOG_DEBUG("WsaFile size %d x %d", _width, _height);
-    
-    if(newformat){
-        _deltaBufferSize = readU32LE();
-        
-        _frameOffsTable.resize(static_cast<size_t>(_frameCount) + 2);
-        for (uint32_t i = 0; i < _frameOffsTable.size(); ++i) {
-            _frameOffsTable[i] = readU32LE();
-            if (_frameOffsTable[i])
-                _frameOffsTable[i] += 768; //offset to account for palette;
-        }
-        
-    } else {
-        
-        _deltaBufferSize = readU16LE();
-        
-        // "Regular" WSA files shipped with the Dune 2 demo version does not have
-        // 2 bytes padding here...
-        if(readU16LE())
-            _stream.seekg(-2, std::ios::cur);
 
-        frameDataOffs = readU16LE();
-        // "Continue" WSA files shipped with the Dune 2 demo version does not have
-        // 2 bytes padding here...
-        if(readU16LE())
-            _stream.seekg(-2, std::ios::cur);
-        
-        if (frameDataOffs == 0) {
-            frameDataOffs = readU32LE();
+    if (embeddedPalette) {
+        _deltaBufferSize = readU32LE();
+        _frameOffsTable.resize(static_cast<std::size_t>(_frameCount) + 2);
+        for (auto &offset : _frameOffsTable) {
+            offset = readU32LE();
+            if (offset)
+                offset += 768; // Embedded palette precedes the frame bytes.
+        }
+        PalFile paletteFile(_stream);
+        _palette = paletteFile.getPalette();
+    } else {
+        const auto skipOptionalPadding = [&] {
+            // In the Dune II demo, these words belong to the next field.
+            if (readU16LE() != 0)
+                _stream.seekg(-2, std::ios::cur);
+        };
+
+        _deltaBufferSize = readU16LE();
+        skipOptionalPadding();
+        uint32_t frameDataOffset = readU16LE();
+        skipOptionalPadding();
+        if (frameDataOffset == 0) {
+            // A continuation header has a leading zero offset.
+            frameDataOffset = readU32LE();
             if (_frameCount > 0)
                 --_frameCount;
         }
-    _frameOffsTable.resize(static_cast<size_t>(_frameCount) + 2);
-    for (auto i = 1; i < _frameOffsTable.size(); ++i) {
-	_frameOffsTable[i] = readU32LE() + offsetadjust;
-	if (_frameOffsTable[i])
-	    _frameOffsTable[i] -= frameDataOffs;
+
+        _frameOffsTable.resize(static_cast<std::size_t>(_frameCount) + 2);
+        for (auto offset = _frameOffsTable.begin() + 1; offset != _frameOffsTable.end(); ++offset) {
+            *offset = readU32LE();
+            if (*offset)
+                *offset -= frameDataOffset;
         }
     }
-    
+
     _framesPer1024ms = _deltaBufferSize / 1024.0f;
-
-    LOG_DEBUG("WsaFile _framesPer1024ms = %d", _framesPer1024ms);
-
-    if(newformat){
-        PalFile pal(_stream);
-        _palette = pal.getPalette();
-    }
+    LOG_DEBUG("WsaFile _framesPer1024ms = %u", _framesPer1024ms);
 
     if (!_stream || !_frameCount)
         throw Exception(LOG_ERROR, __FUNCTION__, "Invalid WSA header");
