@@ -127,75 +127,73 @@ int Decode::decode80(IStream &input, uint8_t *image_out, uint32_t checksum)
     return decode80From(input, image_out, checksum);
 }
 
+namespace {
+
+std::size_t decode80Bytes(std::istream &input, uint8_t *output, std::size_t capacity)
+{
+    std::size_t written = 0;
+    const auto checkRange = [&](std::size_t offset, std::size_t count) {
+        if (offset > capacity || count > capacity - offset)
+            throw Exception(LOG_ERROR, "decode80From", "Format80 command exceeds its output buffer");
+    };
+    const auto getByte = [&] {
+        const int byte = input.get();
+        if (byte == std::char_traits<char>::eof())
+            throw Exception(LOG_ERROR, "decode80From", "Incomplete Format80 data");
+        return static_cast<uint8_t>(byte);
+    };
+    const auto getWord = [&] {
+        const uint16_t low = getByte();
+        return static_cast<uint16_t>(low | (uint16_t{getByte()} << 8));
+    };
+    while (true) {
+        const auto command = getByte();
+        std::size_t count = 0;
+        if ((command & 0x80) == 0) {
+            // Relative copy from previously decoded data.
+            count = ((command & 0x70) >> 4) + 3;
+            const auto distance = (std::size_t{command & 0x0fU} << 8) | getByte();
+            if (distance > written)
+                throw Exception(LOG_ERROR, "decode80From", "Decode80 position is outside memory area (format probably not supported yet)");
+            checkRange(written, count);
+            my_memcpy(output + written, output + written - distance, static_cast<uint16_t>(count));
+        } else if ((command & 0x40) == 0) {
+            count = command & 0x3f;
+            if (!count)
+                return written;
+            checkRange(written, count);
+            if (!input.read(reinterpret_cast<char *>(output + written), static_cast<std::streamsize>(count)))
+                throw Exception(LOG_ERROR, "decode80From", "Incomplete Format80 data");
+        } else if (command == 0xfe) {
+            count = getWord();
+            const auto color = getByte();
+            checkRange(written, count);
+            if (count)
+                std::memset(output + written, color, count);
+        } else {
+            // The short and long forms use the same absolute copy.
+            count = command == 0xff ? getWord() : (command & 0x3fU) + 3U;
+            const auto position = getWord();
+            checkRange(written, count);
+            checkRange(position, count);
+            if (count)
+                my_memcpy(output + written, output + position, static_cast<uint16_t>(count));
+        }
+        written += count;
+    }
+}
+
+} // namespace
+
 int Decode::decode80From(std::istream &input, uint8_t *image_out, uint32_t checksum)
 {
-    uint8_t *writep = image_out;
+    // Keep the historical pointer-only overload for existing callers.
+    return decode80Bytes(input, image_out, std::numeric_limits<std::size_t>::max()) == checksum ? 0 : -1;
+}
 
-    uint16_t count,
-	     pos;
-    /*
-       1 0cccpppp p
-       2 10cccccc
-       3 11cccccc p p
-       4 11111110 c c v
-       5 11111111 c c p p
-       */
-
-    while (true) {
-	const int next = input.get();
-        if (next == std::char_traits<char>::eof())
-            throw Exception(LOG_ERROR, __FUNCTION__, "Incomplete Format80 data");
-        uint8_t command = next;
-	if ((command & 0x80) == 0x00) {
-	    // 0cccpppp p (1) 
-	    count = ((command & 0x70) >> 4) + 3;
-	    pos = (command  & 0xf) << 8 | input.get();
-	    //FIXME: This happens at least with WSA animations from Dune 2 demo...
-	    if (pos > writep - image_out)
-		throw(Exception(LOG_ERROR, __FUNCTION__,"Decode80 position is outside memory area (format probably not supported yet)"));
-	    //printf("Cmd 1(0x%x), count: %d, pos: %d\n", command, count, pos);
-	    my_memcpy(writep, writep - pos, count);
-	    writep += count;
-	} else {
-	    // 10cccccc (2) 
-	    count = command & 0x3f;
-	    if((command & 0x40) == 0) {
-		//printf("Cmd 2(0x%x), count: %d\n", command, count);
-		// Finished decoding
-		if (!count)
-		    break;
-		input.read(reinterpret_cast<char*>(writep), count);
-		writep += count;
-	    } else {
-		if(count < 0x3e) {
-		    // 11cccccc p p (3)
-		    count += 3;
-		    pos = readU16LEFrom(input);
-		    //printf("Cmd 3(0x%x), count: %d, pos: %d\n", command, count, pos);
-		    my_memcpy(writep, image_out + pos, count);
-		    writep += count;
-		    pos += count;
-		} else if (count == 0x3e) {
-		    // 11111110 c c v(4) 
-		    count = readU16LEFrom(input);
-		    uint8_t color = input.get();
-		    //printf("Cmd 4(0x%x), count: %d, color: %d\n", command, count, color);
-		    memset(writep, color, count);
-		    writep += count;
-		} else {
-		    // 11111111 c c p p (5)
-		    count = readU16LEFrom(input);
-		    pos = readU16LEFrom(input);
-		    //printf("Cmd 5(0x%x), count: %d, pos: %d\n", command, count, pos);
-		    my_memcpy(writep, image_out + pos, count);
-		    writep += count;
-		}
-	    }
-	}
-    }
-    if ((writep - image_out) != checksum)
-	return -1;
-    return 0;
+void Decode::decode80(std::istream &input, std::span<uint8_t> output)
+{
+    (void)decode80Bytes(input, output.data(), output.size());
 }
 
 int Decode::decode40(const uint8_t *image_in, uint8_t *image_out)

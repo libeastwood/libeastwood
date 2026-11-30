@@ -61,10 +61,30 @@ bool matchesEmbeddedPalette()
            matchesFrame(frame, 0x33) && color.r == 76 && color.g == 8 && color.b == 12;
 }
 
+class Format80Probe : public eastwood::Decode {
+public:
+    using eastwood::Decode::decode80;
+};
+
+bool matchesFormat80Commands()
+{
+    const std::string encoded(
+        "\x82" "AB" "\x00\x02\xc0\x00\x00"
+        "\xfe\x03\x00" "C" "\xff\x03\x00\x01\x00\x80", 18);
+    std::istringstream input(encoded, std::ios::binary);
+    std::array<uint8_t, 14> decoded{};
+    Format80Probe::decode80(input, std::span(decoded));
+    return std::string(reinterpret_cast<const char *>(decoded.data()), decoded.size()) == "ABABAABACCCBAB";
+}
+
 } // namespace
 
 int main()
 {
+    if (!matchesFormat80Commands()) {
+        std::cerr << "Unexpected literal, copy, or fill output from Format80\n";
+        return 1;
+    }
     if (!matchesEmbeddedPalette()) {
         std::cerr << "Unexpected WSA embedded palette or frame data\n";
         return 1;

@@ -1,6 +1,8 @@
 #ifndef EASTWOOD_DECODE_H
 #define EASTWOOD_DECODE_H
 
+#include <span>
+
 #include "eastwood/IStream.h"
 #include "eastwood/OStream.h"
 #include "eastwood/Palette.h"
@@ -19,6 +21,7 @@ protected:
     void decodeRLE(uint8_t *image_out, std::streamsize encodedBytes);
     int decode80(uint8_t *image_out, uint32_t checksum);
     static int decode80(IStream &input, uint8_t *image_out, uint32_t checksum);
+    static void decode80(std::istream &input, std::span<uint8_t> output);
     static int decode40(const unsigned char *image_in, unsigned char *image_out);
     void decode2(std::istream &stream, uint8_t *out, int size);
     void decode2(const std::vector<uint8_t> &in, uint8_t *out);
