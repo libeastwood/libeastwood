@@ -66,6 +66,14 @@ above (replace the path if you installed elsewhere):
     cmake --build build
     ./build/eastwood_example
 
+Linux packagers using GCC can opt in to link-time optimization for
+Release builds with -DCMAKE_BUILD_TYPE=Release and
+-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON. Linux CI compares stripped
+library and Python extension sizes and tests the LTO installation with
+the CLI, the Python binding, and a separate non-LTO CMake consumer.
+The default build is unchanged. Use the standard build on Windows:
+the tested UCRT64 linker rejected an export from the LTO DLL.
+
 On Windows, the CI-supported toolchain is MSYS2 UCRT64 with its GCC, CMake,
 Ninja, Python and libsamplerate packages. Configure and install using that
 toolchain; the DLL and command launcher go into the install prefix's bin
@@ -76,16 +84,6 @@ imports, set PYTHONPATH to the installed module directory and register the
 install prefix's bin directory and the UCRT64 bin directory with
 os.add_dll_directory before importing pyeastwood. Keep the returned handles
 alive. Add both bin directories to PATH to run a linked C++ program.
-
-For smaller Release builds, packagers can opt in to link-time optimization
-by configuring with -DCMAKE_BUILD_TYPE=Release and
--DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON. The default build is unchanged.
-On Windows UCRT64, the IPO build uses -flto-partition=one when linking the
-shared library and Python module. Pass it via CMAKE_SHARED_LINKER_FLAGS and
-CMAKE_MODULE_LINKER_FLAGS to match the CI build.
-Windows CI tests both settings, checks a stripped installation with the CLI,
-the Python binding and a separate CMake consumer built without IPO, and
-reports the installed DLL and Python extension sizes.
 
 Binary binding inputs and outputs use bytes (or bytes-like inputs). Text
 such as archive entry names, script mode, and decoded game strings uses str.
