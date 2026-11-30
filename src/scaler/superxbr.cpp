@@ -42,7 +42,9 @@ using Weights = std::array<int, 6>;
 constexpr Weights diagonalWeights{2, 1, -1, 4, -1, 1};
 constexpr Weights crossWeights{2, 0, 0, 0, 0, 0};
 
-int edge(const Block& samples, const Weights& w)
+// The cross pass has zero weights for five terms; specialize them away.
+template<const Weights& w>
+int edge(const Block& samples)
 {
     int m[4][4];
     for (int x = 0; x < 4; ++x)
@@ -68,11 +70,18 @@ int edge(const Block& samples, const Weights& w)
     return a - b;
 }
 
-Pixel interpolate(const Block& samples, const Block& limits, const Weights& weights, int weight)
+template<const Weights& weights, int weight>
+Pixel interpolate(const Block& samples, const Block& limits)
 {
+    // If the clamp window is one color, neither the edge direction nor
+    // the surrounding samples can change the clamped result.
+    const auto& center = limits[1][1];
+    if (center == limits[1][2] && center == limits[2][1] && center == limits[2][2])
+        return center;
+
     // Decimal coefficients represented exactly for stable edge ties and rounding.
     constexpr int unit = 1'000'000;
-    const bool rising = edge(samples, weights) <= 0;
+    const bool rising = edge<weights>(samples) <= 0;
     const int nearY = rising ? 2 : 1;
     const int farY = rising ? 3 : 0;
     Pixel result{};
@@ -144,7 +153,7 @@ void superXbrScale2x(const uint8_t* source, uint8_t* dest, int width, int height
             write(2*x, 2*y, center);
             write(2*x + 1, 2*y, center);
             write(2*x, 2*y + 1, center);
-            write(2*x + 1, 2*y + 1, interpolate(block, block, diagonalWeights, diagonalWeight));
+            write(2*x + 1, 2*y + 1, interpolate<diagonalWeights, diagonalWeight>(block, block));
         }
 
     // Fill the cross samples in reference order: the second sees the first.
@@ -153,19 +162,19 @@ void superXbrScale2x(const uint8_t* source, uint8_t* dest, int width, int height
             const auto horizontal = gather([&](int i, int j) {
                 return readOutput(x + i + j, y + i - j);
             });
-            write(x + 1, y, interpolate(horizontal, horizontal, crossWeights, crossWeight));
+            write(x + 1, y, interpolate<crossWeights, crossWeight>(horizontal, horizontal));
             const auto vertical = gather([&](int i, int j) {
                 return readOutput(x + i + j - 1, y + i - j + 1);
             });
             // As in the CPU reference, the cross pair shares the first clamp window.
-            write(x, y + 1, interpolate(vertical, horizontal, crossWeights, crossWeight));
+            write(x, y + 1, interpolate<crossWeights, crossWeight>(vertical, horizontal));
         }
 
     // Reverse traversal reproduces the reference's final in-place pass.
     for (int y = outHeight - 1; y >= 0; --y)
         for (int x = outWidth - 1; x >= 0; --x) {
             const auto block = gather([&](int i, int j) { return readOutput(x + i - 1, y + j - 1); });
-            write(x, y, interpolate(block, block, diagonalWeights, diagonalWeight));
+            write(x, y, interpolate<diagonalWeights, diagonalWeight>(block, block));
         }
 }
 }

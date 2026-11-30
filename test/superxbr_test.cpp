@@ -53,6 +53,26 @@ int main()
         return 1;
     }
 
+    // This grid exercises both flat windows and boundaries with interpolated colors.
+    // The checksum is from the original non-specialized implementation.
+    constexpr int gridWidth = 320, gridHeight = 200;
+    eastwood::Palette gridPalette(16);
+    for (uint16_t i = 0; i < gridPalette.size(); ++i)
+        gridPalette[i] = {uint8_t(i * 37), uint8_t(i * 89), uint8_t(i * 51), 0};
+    eastwood::Surface grid(gridWidth, gridHeight, 8, gridPalette);
+    auto gridPixels = grid.pixels();
+    for (int y = 0; y < gridHeight; ++y)
+        for (int x = 0; x < gridWidth; ++x)
+            gridPixels[y * gridWidth + x] = static_cast<uint8_t>((x / 4 ^ y / 4) % 16);
+    const auto zoomedGrid = grid.getScaled(eastwood::SuperXbr2X);
+    uint64_t checksum = 14695981039346656037ULL;
+    for (const auto value : zoomedGrid.pixels())
+        checksum = (checksum ^ value) * 1099511628211ULL;
+    if (checksum != 15385751400119838475ULL) {
+        std::cerr << "Super-xBR changed the mix of flat areas and interpolated edges\n";
+        return 1;
+    }
+
     eastwood::Surface wide(10923, 1, 8, palette);
     if (wide.scalePrecondition(eastwood::SuperXbr2X)) {
         std::cerr << "Super-xBR accepted a result with an unrepresentable pitch\n";
