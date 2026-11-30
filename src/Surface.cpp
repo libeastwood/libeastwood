@@ -7,6 +7,8 @@
 
 namespace eastwood {
 
+void mmpxScale2x(const uint8_t*, uint8_t*, int, int, const Palette&);
+
 namespace {
 
 uint16_t checkedPitch(int32_t width, int32_t height, uint8_t bytesPerPixel)
@@ -98,6 +100,10 @@ Surface::~Surface() = default;
 
 bool Surface::scalePrecondition(Scaler scaler)
 {
+    if (scaler == Mmpx2X)
+        return _Bpp == 1 && _palette.size() != 0 && _width > 0 && _height > 0 &&
+               _width <= std::numeric_limits<uint16_t>::max() / 2 &&
+               _height <= std::numeric_limits<int32_t>::max() / (4 * _width);
     return scale_precondition(scaler, _Bpp, _width, _height);
 }
 
@@ -105,6 +111,13 @@ Surface Surface::getScaled(Scaler scaler)
 {
     if (!scalePrecondition(scaler))
         throw Exception(LOG_ERROR, __FUNCTION__, "Unsupported scaler or input dimensions");
+
+    if (scaler == Mmpx2X) {
+        Surface scaled(_width * 2, _height * 2, _bpp, _palette);
+        mmpxScale2x(static_cast<uint8_t*>(*this), static_cast<uint8_t*>(scaled),
+                    _width, _height, _palette);
+        return scaled;
+    }
 
     const int sx = scaler & 0xff;
     const int sy = scaler >> 8;
