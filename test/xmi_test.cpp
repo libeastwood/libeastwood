@@ -69,6 +69,38 @@ bool failedWritesAreReported(eastwood::XmiFile &file, std::string_view midi)
     return false;
 }
 
+bool exportsMultipleTracksIndependently()
+{
+    constexpr char xmi[] =
+        "FORM\x00\x00\x00\x0e" "XDIR"
+        "INFO\x00\x00\x00\x02\x02\x00"
+        "CAT \x00\x00\x00\x38" "XMID"
+        "FORM\x00\x00\x00\x12" "XMID"
+        "EVNT\x00\x00\x00\x06" "\xc0\x05\x04\xff\x2f\x00"
+        "FORM\x00\x00\x00\x12" "XMID"
+        "EVNT\x00\x00\x00\x06" "\xc1\x08\x07\xff\x2f\x00";
+    constexpr char first[] =
+        "MThd\x00\x00\x00\x06\x00\x00\x00\x01\x00\x3c"
+        "MTrk\x00\x00\x00\x07" "\x00\xc0\x05\x0c\xff\x2f\x00";
+    constexpr char second[] =
+        "MThd\x00\x00\x00\x06\x00\x00\x00\x01\x00\x3c"
+        "MTrk\x00\x00\x00\x07" "\x00\xc1\x08\x15\xff\x2f\x00";
+    std::stringbuf buffer(std::string(xmi, sizeof(xmi) - 1), std::ios::in | std::ios::binary);
+    eastwood::IStream input(&buffer);
+    eastwood::XmiFile file(input);
+    if (file.number_of_tracks() != 2)
+        return false;
+    const auto matches = [&file](uint32_t index, std::string_view expected) {
+        std::ostringstream output(std::ios::binary);
+        return file.retrieve(index, output) == static_cast<int32_t>(expected.size()) &&
+               output.view() == expected;
+    };
+    // Spot accidental reuse of the last track or advancing of shared state.
+    return matches(1, {second, sizeof(second) - 1}) &&
+           matches(0, {first, sizeof(first) - 1}) &&
+           matches(1, {second, sizeof(second) - 1});
+}
+
 } // namespace
 
 int main()
@@ -105,6 +137,10 @@ int main()
     }
     if (!failedWritesAreReported(file, std::string_view(midi, sizeof(midi) - 1))) {
         std::cerr << "MIDI export did not report a failed stream write\n";
+        return 1;
+    }
+    if (!exportsMultipleTracksIndependently()) {
+        std::cerr << "XMI directory did not export both tracks independently\n";
         return 1;
     }
 }
