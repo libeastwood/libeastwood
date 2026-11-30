@@ -43,7 +43,7 @@ class CadlPlayer
 
 	bool _v2;
 	uint8_t _trackEntries[500];
-	uint8_t *_soundDataPtr;
+	uint8_t *_soundDataPtr; // Non-owning; the driver owns the bytes.
 	int _sfxPlayingSound;
 
 	uint8_t _sfxPriority;

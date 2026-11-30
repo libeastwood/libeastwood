@@ -52,8 +52,11 @@
 
 #include "eastwood/AdlFile.h"
 #include "eastwood/Log.h"
-#include "eastwood/IStream.h"
 #include "eastwood/adl/emuopl.h"
+
+#include <array>
+#include <memory>
+#include <utility>
 
 namespace eastwood {
 
@@ -82,6 +85,10 @@ class AdlibDriver {
 
 	int callback(int opcode, ...);
 	void callback();
+	uint8_t *takeSoundData(std::unique_ptr<uint8_t[]> data) noexcept {
+	    _soundData = std::move(data);
+	    return _soundData.get();
+	}
 
 	// AudioStream API
 	// 	int readBuffer(int16_t *buffer, const int numSamples) {
@@ -127,7 +134,6 @@ class AdlibDriver {
 	int snd_ret0x1983(va_list &list);
 	int snd_initDriver(va_list &list);
 	int snd_deinitDriver(va_list &list);
-	int snd_setSoundData(va_list &list);
 	int snd_unkOpcode1(va_list &list);
 	int snd_startSong(va_list &list);
 	int snd_isChannelPlaying(va_list &list);
@@ -253,16 +259,16 @@ class AdlibDriver {
 	// * One for instruments, starting at offset 500.
 
 	uint8_t *getProgram(int progId) {
-	    uint16_t offset = READ_LE_UINT16(_soundData + 2 * progId);
+	    uint16_t offset = READ_LE_UINT16(_soundData.get() + 2 * progId);
 	    //TODO: Check in LoL CD Adlib driver
 	    if (offset == 0xFFFF)
 		return 0;
 
-	    return _soundData + READ_LE_UINT16(_soundData + 2 * progId);
+	    return _soundData.get() + offset;
 	}
 
 	uint8_t *getInstrument(int instrumentId) {
-	    return _soundData + READ_LE_UINT16(_soundData + (_v2 ? 1000 : 500) + 2 * instrumentId);
+	    return _soundData.get() + READ_LE_UINT16(_soundData.get() + (_v2 ? 1000 : 500) + 2 * instrumentId);
 	}
 
 	void setupPrograms();
@@ -400,7 +406,7 @@ class AdlibDriver {
 
 	int _flags;
 
-	uint8_t *_soundData;
+	std::unique_ptr<uint8_t[]> _soundData;
 
 	uint8_t _soundIdTable[0x10];
 	Channel _channels[10];
@@ -514,15 +520,6 @@ int AdlibDriver::snd_initDriver(__attribute__((unused)) va_list &list) {
 
 int AdlibDriver::snd_deinitDriver(__attribute__((unused)) va_list &list) {
     resetAdlibState();
-    return 0;
-}
-
-int AdlibDriver::snd_setSoundData(va_list &list) {
-    if (_soundData) {
-	delete[] _soundData;
-	_soundData = 0;
-    }
-    _soundData = va_arg(list, uint8_t*);
     return 0;
 }
 
@@ -1899,7 +1896,7 @@ void AdlibDriver::setupOpcodeList() {
 	COMMAND(snd_ret0x1983),
 	COMMAND(snd_initDriver),
 	COMMAND(snd_deinitDriver),
-	COMMAND(snd_setSoundData),
+	COMMAND(snd_dummy), // Retain the legacy opcode numbering.
 	COMMAND(snd_unkOpcode1),
 	COMMAND(snd_startSong),
 	COMMAND(snd_isChannelPlaying),
@@ -2232,10 +2229,7 @@ CadlPlayer::CadlPlayer(Copl *newopl, bool v2) :
 }
 
 CadlPlayer::~CadlPlayer() {
-    if(_soundDataPtr)
-	delete[] _soundDataPtr;
-    if(_driver)
-	delete _driver;
+    delete _driver;
 }
 
 void CadlPlayer::init() {
@@ -2377,30 +2371,50 @@ void CadlPlayer::play(uint8_t track) {
 
 bool CadlPlayer::load(std::istream &stream)
 {
-    IStream &is(reinterpret_cast<IStream&>(stream));
-    int soundDataSize;
+    if (!_driver)
+        return false;
 
-    unk2();
-    unk1();
+    std::array<uint8_t, sizeof(_trackEntries)> tracks{};
+    const auto trackBytes = static_cast<std::streamsize>(_v2 ? tracks.size() : 120);
+    if (!stream.read(reinterpret_cast<char*>(tracks.data()), trackBytes))
+        return false;
 
-    _driver->callback(8, int(-1));
+    const auto start = stream.tellg();
+    if (start == std::streampos(-1) || !stream.seekg(0, std::ios::end))
+        return false;
+    const auto end = stream.tellg();
+    if (end <= start || !stream.seekg(start))
+        return false;
 
-    if(_v2)
-    	is.read(reinterpret_cast<char*>(_trackEntries), 500);
-    else
-    	is.read(reinterpret_cast<char*>(_trackEntries), 120);
+    const auto soundBytes = end - start;
+    if (!std::in_range<std::size_t>(soundBytes) || !std::in_range<std::streamsize>(soundBytes))
+        return false;
+    auto sound = std::make_unique_for_overwrite<uint8_t[]>(static_cast<std::size_t>(soundBytes));
+    if (!stream.read(reinterpret_cast<char*>(sound.get()), static_cast<std::streamsize>(soundBytes)))
+        return false;
 
-    soundDataSize = is.sizeg() - static_cast<int>(is.tellg());
+    if (_soundDataPtr) {
+        // Playback channels and queued programs refer to the old file. A
+        // fresh driver drops all of that state before releasing its data.
+        auto driver = std::make_unique<AdlibDriver>(_opl, _v2);
+        _driver->callback(8, -1);
+        driver->callback(2);
+        driver->callback(16, 4);
+        delete _driver;
+        _driver = driver.release();
+    } else {
+        _driver->callback(8, -1);
+    }
 
-    _soundDataPtr = new uint8_t[soundDataSize];
-
-    is.read(reinterpret_cast<char*>(_soundDataPtr), soundDataSize);
-
-    _driver->callback(4, _soundDataPtr);
-
-    for(uint16_t i = 0; i < sizeof(_trackEntries)/sizeof(_trackEntries[0]); i++)
-	if(_trackEntries[i] != 0xff)
-	    numsubsongs = i + 1;
+    _soundDataPtr = _driver->takeSoundData(std::move(sound));
+    std::memcpy(_trackEntries, tracks.data(), tracks.size());
+    _sfxPlayingSound = 0; // Preserve the initial playback behavior.
+    _sfxPriority = _sfxFourthByteOfSong = 0;
+    cursubsong = numsubsongs = 0;
+    // Keep the legacy byte-based count, including the zero-filled V1 tail.
+    for (std::size_t i = 0; i < tracks.size(); ++i)
+        if (tracks[i] != 0xff)
+            numsubsongs = static_cast<int>(i + 1);
 
     return true;
 }
