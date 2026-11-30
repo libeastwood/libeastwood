@@ -38,6 +38,10 @@ add_executable(eastwood-iff-test iff_test.cpp)
 target_link_libraries(eastwood-iff-test PRIVATE eastwood)
 add_test(NAME iff-group-traversal COMMAND eastwood-iff-test)
 
+add_executable(eastwood-fnt-test fnt_test.cpp)
+target_link_libraries(eastwood-fnt-test PRIVATE eastwood)
+add_test(NAME fnt-glyph-rendering COMMAND eastwood-fnt-test)
+
 # Use stand-in C entry points to exercise wrapper allocation failure paths.
 add_executable(eastwood-opl-ownership-test opl_ownership_test.cpp
     ${LIBEASTWOOD_SOURCE_DIR}/src/adl/emuopl.cpp)
