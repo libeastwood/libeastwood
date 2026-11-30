@@ -2,6 +2,7 @@
 
 #include <iostream>
 #include <sstream>
+#include <stdexcept>
 #include <streambuf>
 #include <string>
 #include <utility>
@@ -18,6 +19,31 @@ public:
 private:
     std::string bytes_;
 };
+
+class InterruptedInput : public NonSeekableInput {
+public:
+    using NonSeekableInput::NonSeekableInput;
+
+private:
+    int_type underflow() override
+    {
+        throw std::runtime_error("simulated input failure");
+    }
+};
+
+bool interruptedReadPropagates()
+{
+    InterruptedInput buffer("; comment before any section\nmode = stereo\n"
+                            "[Sound]\nvolume = 40\n; trailing comment\n");
+    std::istream stream(&buffer);
+    stream.exceptions(std::ios::badbit);
+    try {
+        eastwood::IniFile ini(stream);
+    } catch (const std::runtime_error &error) {
+        return stream.bad() && std::string(error.what()) == "simulated input failure";
+    }
+    return false;
+}
 
 bool editsPreservePresentation()
 {
@@ -110,7 +136,7 @@ bool firstKeyInEmptyFile()
 int main()
 {
     if (!editsPreservePresentation() || !emptyInputAndCurrentPosition() ||
-        !repeatedEditsAndGlobalKeys() || !firstKeyInEmptyFile()) {
+        !repeatedEditsAndGlobalKeys() || !firstKeyInEmptyFile() || !interruptedReadPropagates()) {
         std::cerr << "INI stream or formatting regression\n";
         return 1;
     }
