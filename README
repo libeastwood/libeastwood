@@ -22,6 +22,7 @@ The library currently supports the following:
 ** pixel art scaling using scale2x, scale2x3, scale2x4, scale3x & scale4x algorithms
 ** 2x MMPX scaling for indexed images (CLI: --scale mmpx; Python: Mmpx2X)
 ** 2x Super-xBR scaling for smooth color edges, with RGB24 output (CLI: --scale super-xbr; Python: SuperXbr2X)
+** HQ4x scaling with RGB24 output (CLI: --scale hq4x; Python: Hq4X), distinct from Scale4x
 * Audio:
 ** reading of VOC format
 ** reading of ADL format (XMI, C55 & PCS in the works...)

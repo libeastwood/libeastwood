@@ -16,7 +16,8 @@ enum Scaler {
     Scale3X = 3 + (3<<8),
     Scale4X = 4 + (4<<8),
     Mmpx2X = 0x10000 + Scale2X,
-    SuperXbr2X = 0x20000 + Scale2X
+    SuperXbr2X = 0x20000 + Scale2X,
+    Hq4X = 0x30000 + Scale4X
 };
 
 class Surface {
@@ -51,7 +52,7 @@ class Surface {
 	Palette palette() const noexcept { return _palette; }
 	auto size() const noexcept { return _pitch * _height; }
 
-	// SuperXbr2X accepts indexed 8-bit or packed RGB24, and returns RGB24 (R, G, B).
+	// SuperXbr2X and Hq4X accept indexed 8-bit or packed RGB24 and return RGB24 (R, G, B).
 	bool scalePrecondition(Scaler scale);
 	Surface getScaled(Scaler scale);
 	// Writes indexed 8-bit or packed RGB24 surfaces as BMP.

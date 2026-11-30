@@ -50,7 +50,7 @@ PyDoc_STRVAR(Surface_getScaled__doc__,
 "getScaled(scaler) -> Surface object\n\
 \n\
 Returns a scaled Surface object using scaler.\n\
-Use a Scale* constant, Mmpx2X (indexed), or SuperXbr2X (RGB24 output).\n\
+Use a Scale* constant, Mmpx2X (indexed), SuperXbr2X or Hq4X (both RGB24 output).\n\
 ");
 
 static PyObject *

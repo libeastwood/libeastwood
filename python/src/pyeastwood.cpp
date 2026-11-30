@@ -67,6 +67,7 @@ PyInit_pyeastwood()
         {"Scale4X", Scale4X},
         {"Mmpx2X", Mmpx2X},
         {"SuperXbr2X", SuperXbr2X},
+        {"Hq4X", Hq4X},
         {"TILE_NORMAL", TILE_NORMAL},
         {"TILE_FLIPH", TILE_FLIPH},
         {"TILE_FLIPV", TILE_FLIPV},

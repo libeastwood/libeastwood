@@ -68,3 +68,7 @@ add_test(NAME shp-shared-frames COMMAND eastwood-shp-test)
 add_executable(eastwood-scale2x-test scale2x_test.cpp)
 target_link_libraries(eastwood-scale2x-test PRIVATE eastwood)
 add_test(NAME scale2x-upstream-parity COMMAND eastwood-scale2x-test)
+
+add_executable(eastwood-hq4x-test hq4x_test.cpp)
+target_link_libraries(eastwood-hq4x-test PRIVATE eastwood)
+add_test(NAME hq4x-rgb COMMAND eastwood-hq4x-test)

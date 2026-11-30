@@ -10,6 +10,7 @@ namespace eastwood {
 
 void mmpxScale2x(const uint8_t*, uint8_t*, int, int, const Palette&);
 void superXbrScale2x(const uint8_t*, uint8_t*, int, int, bool, Palette&);
+void hq4xScale(const uint8_t*, uint8_t*, int, int, bool, Palette&);
 
 namespace {
 
@@ -102,11 +103,13 @@ Surface::~Surface() = default;
 
 bool Surface::scalePrecondition(Scaler scaler)
 {
-    if (scaler == SuperXbr2X)
+    if (scaler == SuperXbr2X || scaler == Hq4X) {
+        const int factor = scaler == Hq4X ? 4 : 2;
         return (_bpp == 24 || (_bpp == 8 && _palette.size() != 0)) &&
                _width > 0 && _height > 0 &&
-               _width <= std::numeric_limits<uint16_t>::max() / 6 &&
-               _height <= std::numeric_limits<int32_t>::max() / (12 * _width);
+               _width <= std::numeric_limits<uint16_t>::max() / (3 * factor) &&
+               _height <= std::numeric_limits<int32_t>::max() / (3 * factor * factor * _width);
+    }
     if (scaler == Mmpx2X)
         return _Bpp == 1 && _palette.size() != 0 && _width > 0 && _height > 0 &&
                _width <= std::numeric_limits<uint16_t>::max() / 2 &&
@@ -121,10 +124,12 @@ Surface Surface::getScaled(Scaler scaler)
     if (!scalePrecondition(scaler))
         throw Exception(LOG_ERROR, __FUNCTION__, "Unsupported scaler or input dimensions");
 
-    if (scaler == SuperXbr2X) {
-        Surface scaled(_width * 2, _height * 2, 24, Palette(0));
-        superXbrScale2x(static_cast<uint8_t*>(*this), static_cast<uint8_t*>(scaled),
-                        _width, _height, _bpp == 8, _palette);
+    if (scaler == SuperXbr2X || scaler == Hq4X) {
+        const int factor = scaler == Hq4X ? 4 : 2;
+        const auto scaleRgb = scaler == Hq4X ? hq4xScale : superXbrScale2x;
+        Surface scaled(_width * factor, _height * factor, 24, Palette(0));
+        scaleRgb(static_cast<uint8_t*>(*this), static_cast<uint8_t*>(scaled),
+                 _width, _height, _bpp == 8, _palette);
         return scaled;
     }
 

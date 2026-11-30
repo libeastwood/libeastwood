@@ -11,7 +11,7 @@ import unittest
 import wave
 
 from pyeastwood import __version__
-from pyeastwood import CpsFile, EmcFile, FMT_S16LE, I_LINEAR, IcnFile, MapFile, MISSION_DESCRIPTION, Mmpx2X, Scale2X, PakFile, PalFile, ShpFile, StringFile, SuperXbr2X, VocFile, WsaFile
+from pyeastwood import CpsFile, EmcFile, FMT_S16LE, Hq4X, I_LINEAR, IcnFile, MapFile, MISSION_DESCRIPTION, Mmpx2X, Scale2X, PakFile, PalFile, ShpFile, StringFile, SuperXbr2X, VocFile, WsaFile
 
 CLI = Path(__file__).resolve().parents[1] / "eastwood.py"
 FIXTURES = Path(__file__).resolve().parents[2] / "test"
@@ -73,6 +73,17 @@ class SmokeTest(unittest.TestCase):
         self.assertEqual(struct.unpack_from("<H", bmp, 28)[0], 24)
         output = self.directory / "super-xbr.bmp"
         self.run_cli("--cps", source, "--scale", "super-xbr", "-o", output)
+        self.assertEqual(output.read_bytes(), bmp)
+
+    def test_hq4x_binding_and_cli(self):
+        source = FIXTURES / "palette.cps"
+        surface = CpsFile(source.read_bytes()).getSurface().getScaled(Hq4X)
+        self.assertEqual((surface.width, surface.height, surface.bpp), (1280, 800, 24))
+        bmp = surface.saveBMP()
+        self.assertEqual(struct.unpack_from("<I", bmp, 10)[0], 54)
+        self.assertEqual(struct.unpack_from("<H", bmp, 28)[0], 24)
+        output = self.directory / "hq4x.bmp"
+        self.run_cli("--cps", source, "--scale", "hq4x", "-o", output)
         self.assertEqual(output.read_bytes(), bmp)
 
     def test_cps_interrupted_copy(self):

@@ -95,7 +95,7 @@ class SoundOptionParser(SubOptionParser):
 class SurfaceOptionParser(SubOptionParser):
     scalers = {"2x": Scale2X, "2x3": Scale2X3, "2x4": Scale2X4,
                "3x": Scale3X, "4x": Scale4X, "mmpx": Mmpx2X,
-               "super-xbr": SuperXbr2X}
+               "super-xbr": SuperXbr2X, "hq4x": Hq4X}
 
     def selected_scaler(self):
         name = self.options.scale
