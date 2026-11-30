@@ -112,11 +112,11 @@ bool exportsMultipleTracksIndependently()
 int main()
 {
     // One directory-less XMID track. Program 5 at time 0; note 60 starts
-    // after 2 XMI ticks and lasts 4, then the track ends after 90 more.
+    // after 2 XMI ticks and lasts 4, then the track ends after 90 more across four delay bytes.
     constexpr char xmi[] =
-        "FORM\x00\x00\x00\x1e" "XMID"
-        "EVNT\x00\x00\x00\x12"
-        "\xff\x03\x03" "Dun" "\xc0\x05" "\x02\x90\x3c\x64\x04" "\x28\x32\xff\x2f\x00";
+        "FORM\x00\x00\x00\x20" "XMID"
+        "EVNT\x00\x00\x00\x14"
+        "\xff\x03\x03" "Dun" "\xc0\x05" "\x02\x90\x3c\x64\x04" "\x0a\x14\x1e\x1e\xff\x2f\x00";
     std::stringbuf input(std::string(xmi, sizeof(xmi) - 1), std::ios::in | std::ios::binary);
     eastwood::IStream stream(&input);
     eastwood::XmiFile file(stream);

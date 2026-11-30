@@ -177,23 +177,18 @@ int32_t XmiFile::getVLQ(uint32_t &quant)
     return i;
 }
 
-// XMIDI Delta Variable Length Quantity
-int32_t XmiFile::getVLQ2(uint32_t &quant)
+// XMI delays add up to four low-bit bytes. Leave the next status byte
+// in the stream; it belongs to the event decoder, not to the delay.
+static uint32_t readXmiDelta(std::istream &chunk)
 {
-    int32_t i;
-    quant = 0;
-    int32_t data;
-    IffChunk chunk = _iff.getChunk();
-
-    for (i = 0; i < 4; i++) {
-	data = chunk->get();
-	if (data & EV_NOTE_OFF) {
-	    chunk->seekg(-1, std::ios::cur);
-	    break;
-	}
-	quant += data;
+    uint32_t delta = 0;
+    for (unsigned count = 0; count < 4; ++count) {
+        const auto next = chunk.peek();
+        if (next == std::istream::traits_type::eof() || (next & 0x80))
+            break;
+        delta += static_cast<uint32_t>(chunk.get());
     }
-    return i;
+    return delta;
 }
 
 void XmiFile::putVLQ(std::ostream &dest, uint32_t value)
@@ -305,9 +300,7 @@ int32_t XmiFile::decodeXmiEvents()
     const auto chunk = _iff.getChunk();
 
     while (!end && !chunk->eof()) {
-        uint32_t delta;
-        getVLQ2(delta);
-        time += delta * 3;
+        time += readXmiDelta(*chunk) * 3;
         const auto status = static_cast<EventType>(chunk->get());
 
 	switch (status & 0xf0) {
