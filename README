@@ -25,7 +25,8 @@ The library currently supports the following:
 ** HQ4x scaling with RGB24 output (CLI: --scale hq4x; Python: Hq4X), distinct from Scale4x
 * Audio:
 ** reading of VOC format
-** reading of ADL format (XMI, C55 & PCS in the works...)
+** reading of ADL format (C55 & PCS in the works...)
+** conversion of XMI tracks to standard MIDI files via the C++ XmiFile API
 ** several different OPL emulators, hardware OPL & disk writer plugin for midi playback
 ** writing to WAV format
 ** sample rate conversion using Secret Rabbit Code (aka libsamplerate)
