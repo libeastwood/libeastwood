@@ -328,6 +328,27 @@ class SmokeTest(unittest.TestCase):
         self.run_cli("--icn", icn, "-p", palette, "-m", tilemap, "--tiles", "0", "-o", output)
         self.assertEqual(struct.unpack_from("<ii", output.read_bytes(), 18), (16, 8))
 
+    def test_icn_tile_rows_across_input_blocks(self):
+        def chunk(tag, payload):
+            return tag + struct.pack(">I", len(payload)) + payload
+
+        count = 150  # More than one 4096-byte block of tiles.
+        packed = bytes((0x12, 0x34, 0x56, 0x78)) * 8
+        refs = bytes(i % 2 for i in range(count))
+        data = chunk(b"FORM", b"ICON" + b"".join((
+            chunk(b"SINF", bytes((1, 1, 3, 4))),
+            chunk(b"SSET", struct.pack("<HHI", 0, 32 * count, 0) + packed * count),
+            chunk(b"RPAL", bytes(range(32))),
+            chunk(b"RTBL", refs),
+        )))
+        palette = PalFile(bytes(768)).getPalette()
+        icn = IcnFile(data, palette)
+        self.assertEqual(icn.size, count)
+        for i in (0, 127, 128, count - 1):
+            first = 1 + 16 * refs[i]
+            expected = bytes(range(first, first + 8)) * 8
+            self.assertEqual(bytes(memoryview(icn.getSurface(i))), expected)
+
     def test_icn_sheet_layout_keeps_frame_and_row_order(self):
         data = self.make_icn()
         start = data.index(b"SSET") + 16

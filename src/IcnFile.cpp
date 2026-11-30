@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <array>
 #include <limits>
 #include <memory>
 
@@ -33,6 +35,31 @@ TileLayout tileLayout(std::size_t count, bool frameByFrame)
     if (count >= 40 && count % 5 == 0)
         return {count / 5, 5, 1};
     return {1, 1, count};
+}
+
+void readRows(std::istream &input, std::vector<std::vector<uint8_t>> &rows,
+              std::size_t count, std::size_t width)
+{
+    rows.reserve(count);
+    std::array<uint8_t, 4096> block;
+    const auto read = [&](uint8_t *bytes, std::size_t size) {
+        if (!input.read(reinterpret_cast<char *>(bytes), static_cast<std::streamsize>(size)))
+            throw Exception(LOG_ERROR, "IcnFile", "Incomplete ICN tile or palette data");
+    };
+    if (width > block.size()) {
+        for (std::size_t i = 0; i < count; ++i)
+            read(rows.emplace_back(width).data(), width);
+        return;
+    }
+    const auto rowsPerBlock = block.size() / width;
+    while (count) {
+        const auto n = std::min(count, rowsPerBlock);
+        read(block.data(), n * width);
+        auto *first = block.data();
+        for (std::size_t i = 0; i < n; ++i, first += width)
+            rows.emplace_back(first, first + width);
+        count -= n;
+    }
 }
 
 } // namespace
@@ -81,23 +108,22 @@ void IcnFile::readHeader(std::istream &stream)
     if(chunk->id != ID_SSET)
 	throw(Exception(LOG_ERROR, __FUNCTION__, "Invalid ICN-File: No SSET chunk found"));
 
-    auto tmp = chunk->getU16LE();
-    _SSET.resize(chunk->getU16LE()/_tileSize, std::vector<uint8_t>(_tileSize));
-
-    if(tmp != 0 || chunk->getU32LE() != ID_FILLER)
-	throw(Exception(LOG_WARNING, __FUNCTION__, "Suspicious ICN-File: Found non-null bytes where null bytes expected"));
-    for(std::vector<std::vector<uint8_t> >::iterator file = _SSET.begin(); file != _SSET.end(); file++)
-    	chunk->read(reinterpret_cast<char*>(&file->front()), file->size());
+    const auto reserved = chunk->getU16LE();
+    const auto tileBytes = chunk->getU16LE();
+    if (reserved != 0 || chunk->getU32LE() != ID_FILLER)
+        throw Exception(LOG_WARNING, __FUNCTION__, "Suspicious ICN-File: Found non-null bytes where null bytes expected");
+    if (_tileSize == 0)
+        throw Exception(LOG_ERROR, __FUNCTION__, "Invalid ICN tile size");
+    readRows(*chunk, _SSET, tileBytes / _tileSize, _tileSize);
 
     chunk = iff.next();
 
     // RIFF Palette
     if(chunk->id != ID_RPAL)
 	throw(Exception(LOG_ERROR, __FUNCTION__, "Invalid ICN-File: No RPAL chunk found"));
-    _RPAL.resize(chunk->size >> _bpp, std::vector<uint8_t>(1<<_bpp));
-    for(std::vector<std::vector<uint8_t> >::iterator pal = _RPAL.begin(); pal != _RPAL.end(); pal++)
-    	chunk->read(reinterpret_cast<char*>(&pal->front()), pal->size());
-    
+    const auto colors = std::size_t{1} << _bpp;
+    readRows(*chunk, _RPAL, chunk->size / colors, colors);
+
     chunk = iff.next();
 
     // Reference table
@@ -105,7 +131,8 @@ void IcnFile::readHeader(std::istream &stream)
 	throw(Exception(LOG_ERROR, __FUNCTION__, "Invalid ICN-File: No RTBL chunk found"));
     _RTBL.resize(chunk->size);
 
-    chunk->read(reinterpret_cast<char*>(&_RTBL.front()), _RTBL.size());
+    if (!_RTBL.empty() && !chunk->read(reinterpret_cast<char *>(_RTBL.data()), _RTBL.size()))
+        throw Exception(LOG_ERROR, __FUNCTION__, "Incomplete ICN reference table");
 
 }
 
