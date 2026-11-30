@@ -10,7 +10,7 @@ import tempfile
 import unittest
 import wave
 
-from pyeastwood import CpsFile, FMT_S16LE, I_LINEAR, IcnFile, MapFile, MISSION_DESCRIPTION, PakFile, PalFile, ShpFile, StringFile, VocFile, WsaFile
+from pyeastwood import CpsFile, EmcFile, FMT_S16LE, I_LINEAR, IcnFile, MapFile, MISSION_DESCRIPTION, PakFile, PalFile, ShpFile, StringFile, VocFile, WsaFile
 
 CLI = Path(__file__).resolve().parents[1] / "eastwood.py"
 FIXTURES = Path(__file__).resolve().parents[2] / "test"
@@ -583,6 +583,29 @@ class SmokeTest(unittest.TestCase):
         self.assertRegex(text, r"popret\s+\(Return\)")
         self.run_cli("--emc", listing, "--assemble", "-o", reencoded)
         self.assertEqual(reencoded.read_bytes(), encoded.read_bytes())
+
+    def test_emc_reinitialization(self):
+        source = bytearray(b"[Team]\n[Normal]\npush 42\npopret (Return)\n")
+        script = EmcFile(source, "a")
+        source.clear()
+        encoded = script.get()
+        self.assertEqual((script.mode, script.type), ("a", "TEAM"))
+
+        replacement = bytearray(encoded)
+        script.__init__(replacement, "d")
+        replacement.clear()
+        listing = script.get()
+        self.assertIn(b"[Team]", listing)
+        self.assertEqual((script.mode, script.type), ("d", "TEAM"))
+        self.assertTrue(encoded.startswith(b"FORM"))
+
+        rejected = bytearray(listing)
+        with self.assertRaisesRegex(ValueError, "expected mode"):
+            script.__init__(rejected, "x")
+        rejected.clear()
+        self.assertEqual((script.mode, script.type, script.get()), ("d", "TEAM", listing))
+        script.__init__(listing, "a")
+        self.assertEqual(script.get(), encoded)
 
     def test_decoded_string_is_text(self):
         # One compressed string containing the game's escape for ü.
