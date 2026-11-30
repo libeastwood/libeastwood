@@ -96,7 +96,7 @@ class SurfaceOptionParser(SubOptionParser):
         SubOptionParser.__init__(self, *args, **kwargs)
         self.add_option("-p", "--pal", help="PAL", dest="palfile")
         self.add_option("--scale", dest="scale", help="Scale graphics using " \
-                "either '2x', '2x3', '2x4', '3x' or '4x'")
+                "either '2x', '2x3', '2x4', '3x', '4x' or 'mmpx'")
         self.palette = None
         self.surface = None
 
@@ -127,6 +127,8 @@ class SurfaceOptionParser(SubOptionParser):
                     scaler = Scale3X
                 elif self.options.scale == "4x":
                     scaler = Scale4X
+                elif self.options.scale == "mmpx":
+                    scaler = Mmpx2X
                 else:
                     self.error("Invalid scaler: %s" % self.options.scale)
                 self.surface = self.surface.getScaled(scaler)
@@ -378,7 +380,7 @@ class WsaOptionParser(SurfaceOptionParser):
         scaler = None
         if index is None and self.options.scale:
             scalers = {"2x": Scale2X, "2x3": Scale2X3, "2x4": Scale2X4,
-                       "3x": Scale3X, "4x": Scale4X}
+                       "3x": Scale3X, "4x": Scale4X, "mmpx": Mmpx2X}
             scaler = scalers.get(self.options.scale)
             if scaler is None:
                 self.error("Invalid scaler: %s" % self.options.scale)

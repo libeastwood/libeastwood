@@ -10,7 +10,7 @@ import tempfile
 import unittest
 import wave
 
-from pyeastwood import CpsFile, EmcFile, FMT_S16LE, I_LINEAR, IcnFile, MapFile, MISSION_DESCRIPTION, PakFile, PalFile, ShpFile, StringFile, VocFile, WsaFile
+from pyeastwood import CpsFile, EmcFile, FMT_S16LE, I_LINEAR, IcnFile, MapFile, MISSION_DESCRIPTION, Mmpx2X, Scale2X, PakFile, PalFile, ShpFile, StringFile, VocFile, WsaFile
 
 CLI = Path(__file__).resolve().parents[1] / "eastwood.py"
 FIXTURES = Path(__file__).resolve().parents[2] / "test"
@@ -46,6 +46,16 @@ class SmokeTest(unittest.TestCase):
         output = self.directory / "out.bmp"
         self.run_cli("--cps", src, "-o", output)
         self.assertEqual(output.read_bytes(), bmp)
+
+    def test_mmpx_binding_and_cli(self):
+        source = FIXTURES / "palette.cps"
+        image = CpsFile(source.read_bytes()).getSurface()
+        scaled = image.getScaled(Mmpx2X)
+        self.assertEqual((scaled.width, scaled.height), (640, 400))
+        self.assertNotEqual(scaled.getPixels(), image.getScaled(Scale2X).getPixels())
+        output = self.directory / "mmpx.bmp"
+        self.run_cli("--cps", source, "--scale", "mmpx", "-o", output)
+        self.assertEqual(output.read_bytes(), scaled.saveBMP())
 
     def test_cps_interrupted_copy(self):
         shortened = (FIXTURES / "palette.cps").read_bytes()[:-1]

@@ -14,7 +14,8 @@ enum Scaler {
     Scale2X3 = 2 + (3<<8),
     Scale2X4 = 2 + (4<<8),
     Scale3X = 3 + (3<<8),
-    Scale4X = 4 + (4<<8)
+    Scale4X = 4 + (4<<8),
+    Mmpx2X = 0x10000 + Scale2X
 };
 
 class Surface {

@@ -65,6 +65,7 @@ PyInit_pyeastwood()
         {"Scale2X4", Scale2X4},
         {"Scale3X", Scale3X},
         {"Scale4X", Scale4X},
+        {"Mmpx2X", Mmpx2X},
         {"TILE_NORMAL", TILE_NORMAL},
         {"TILE_FLIPH", TILE_FLIPH},
         {"TILE_FLIPV", TILE_FLIPV},
