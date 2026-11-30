@@ -23,28 +23,38 @@
 #include "eastwood/adl/fmopl.h"
 
 #include <memory>
+#include <new>
 
 namespace eastwood {
 
 CEmuopl::CEmuopl(int rate, bool bit16, bool usestereo)
-  : use16bit(bit16), stereo(usestereo), mixbufSamples(0)
+  : use16bit(bit16), stereo(usestereo), opl{}, mixbuf0(nullptr), mixbuf1(nullptr),
+    mixbufSamples(0)
 {
-  opl[0] = OPLCreate(OPL_TYPE_YM3812, 3579545, rate);
-  opl[1] = OPLCreate(OPL_TYPE_YM3812, 3579545, rate);
+  using ChipOwner = std::unique_ptr<FM_OPL, decltype(&OPLDestroy)>;
+  const auto createChip = [rate] {
+    ChipOwner chip(OPLCreate(OPL_TYPE_YM3812, 3579545, rate), OPLDestroy);
+    if (!chip)
+      throw std::bad_alloc();
+    return chip;
+  };
 
+  auto first = createChip();
+  auto second = createChip();
+  // Keep both chips owned locally until initialization has succeeded.
+  OPLResetChip(first.get());
+  OPLResetChip(second.get());
+  opl[0] = first.release();
+  opl[1] = second.release();
   currType = TYPE_DUAL_OPL2;
-
-  init();
 }
 
 CEmuopl::~CEmuopl()
 {
-  OPLDestroy(opl[0]); OPLDestroy(opl[1]);
-
-  if(mixbufSamples) {
-    delete [] mixbuf0;
-    delete [] mixbuf1;
-  }
+  OPLDestroy(opl[0]);
+  OPLDestroy(opl[1]);
+  delete[] mixbuf0;
+  delete[] mixbuf1;
 }
 
 namespace {
@@ -96,10 +106,8 @@ void CEmuopl::update(short *buf, int samples)
   if (mixbufSamples < samples) {
     auto left = std::make_unique_for_overwrite<short[]>(frames);
     auto right = std::make_unique_for_overwrite<short[]>(frames);
-    if (mixbufSamples) {
-      delete[] mixbuf0;
-      delete[] mixbuf1;
-    }
+    delete[] mixbuf0;
+    delete[] mixbuf1;
     mixbuf0 = left.release();
     mixbuf1 = right.release();
     mixbufSamples = samples;
