@@ -156,26 +156,17 @@ void XmiFile::createNewEvent(int32_t time)
 }
 
 
-// Conventional Variable Length Quantity
-int32_t XmiFile::getVLQ(uint32_t &quant)
+// Conventional 7-bit MIDI variable-length value (payload size or duration).
+static uint32_t readMidiVlq(std::istream &chunk)
 {
-    int32_t i;
-    quant = 0;
-    uint32_t data;
-    IffChunk chunk = _iff.getChunk();
-
-    for (i = 0; i < 4; i++) {
-	data = chunk->get();
-	quant <<= 7;
-	quant |= data & 0x7F;
-
-	if (!(data & EV_NOTE_OFF)) {
-	    i++;
-	    break;
-	}
-
+    uint32_t value = 0;
+    for (unsigned group = 0; group < 4; ++group) {
+        const auto byte = static_cast<uint32_t>(chunk.get());
+        value = (value << 7) | (byte & 0x7f);
+        if (!(byte & 0x80))
+            break;
     }
-    return i;
+    return value;
 }
 
 // XMI delays add up to four low-bit bytes. Leave the next status byte
@@ -207,105 +198,58 @@ void XmiFile::putVLQ(std::ostream &dest, uint32_t value)
     dest.write(reinterpret_cast<const char*>(first), bytes.data() + bytes.size() - first);
 }
 
-// Converts Events
-//
-// Source is at the first data byte
-// size 1 is single data byte
-// size 2 is dual data byte
-// size 3 is XMI Note on
-// Returns bytes converted
-
-int32_t XmiFile::convertEvent(const int32_t time, const EventType status, const int32_t size)
+// Size 1 and 2 are ordinary event payloads; size 3 adds XMI duration.
+void XmiFile::convertEvent(std::istream &chunk, int32_t time, EventType status, int32_t size)
 {
-    uint32_t	delta = 0;
-    int32_t	data;
-    IffChunk chunk = _iff.getChunk();
-
-    data = chunk->get();
-
-
-    // Bank changes are handled here
-    if ((status & 0xf0) == EV_CONTROL && data == 0) {
-	data = chunk->get();
-
-	createNewEvent (time);
-	current->status = status;
-	current->data[0] = 0;
-	current->data[1] = data;
-
-
-	return 2;
-    }
-
+    const auto data = static_cast<uint8_t>(chunk.get());
     createNewEvent(time);
     current->status = status;
-
     current->data[0] = data;
-
     if (size == 1)
-	return 1;
+        return;
 
-    current->data[1] = chunk->get();
-
+    current->data[1] = static_cast<uint8_t>(chunk.get());
     if (size == 2)
-	return 2;
+        return;
 
-    // XMI Note On handling
-    midi_event *prev = current;
-    int32_t i = getVLQ(delta);
-    createNewEvent(time+delta*3);
-
+    // XMI stores the duration on the note-on; MIDI needs a later note-off.
+    auto *noteOn = current;
+    const auto delta = readMidiVlq(chunk);
+    createNewEvent(time + delta * 3);
     current->status = status;
     current->data[0] = data;
     current->data[1] = 0;
-    current = prev;
-
-    return i + 2;
+    current = noteOn;
 }
 
-// Simple routine to convert system messages
-int32_t XmiFile::convertSystemMessage(const int32_t time, const EventType status)
+void XmiFile::convertSystemMessage(std::istream &chunk, int32_t time, EventType status)
 {
-    int32_t i=0;
-    uint32_t bufsiz;
-    IffChunk chunk = _iff.getChunk();
-
     createNewEvent(time);
     current->status = status;
+    if (status == EV_META)
+        current->data[0] = static_cast<uint8_t>(chunk.get());
 
-    // Handling of Meta events
-    if (status == EV_META) {
-	current->data[0] = chunk->get();
-	i++;	
-    }
-
-    i += getVLQ(bufsiz);
-    current->buffer.resize(bufsiz);
-
-    if (current->buffer.empty()) return i;
-
-    chunk->read(reinterpret_cast<char*>(&current->buffer.front()), current->buffer.size());
-
-    return i+current->buffer.size();
+    current->buffer.resize(readMidiVlq(chunk));
+    if (!current->buffer.empty())
+        chunk.read(reinterpret_cast<char*>(current->buffer.data()),
+                   static_cast<std::streamsize>(current->buffer.size()));
 }
 
 // Decode an XMIDI EVNT chunk and return its MIDI timing division.
-int32_t XmiFile::decodeXmiEvents()
+int32_t XmiFile::decodeXmiEvents(std::istream &chunk)
 {
     int32_t time = 0;
     bool end = false;
     int32_t tempo = 500000;
     bool tempoSet = false;
 
-    const auto chunk = _iff.getChunk();
-
-    while (!end && !chunk->eof()) {
-        time += readXmiDelta(*chunk) * 3;
-        const auto status = static_cast<EventType>(chunk->get());
+    while (!end && !chunk.eof()) {
+        time += readXmiDelta(chunk) * 3;
+        const auto status = static_cast<EventType>(chunk.get());
 
 	switch (status & 0xf0) {
 	    case EV_NOTE_ON:
-		convertEvent(time, status, 3);
+		convertEvent(chunk, time, status, 3);
 		break;
 
 		// 2 byte data
@@ -313,36 +257,34 @@ int32_t XmiFile::decodeXmiEvents()
 	    case EV_POLY_PRESS:
 	    case EV_CONTROL:
 	    case EV_PITCH:
-		convertEvent(time, status, 2);
+		convertEvent(chunk, time, status, 2);
 		break;
 
 
 		// 1 byte data
 	    case EV_PROG:
 	    case EV_CHAN_PRES:
-		convertEvent(time, status, 1);
+		convertEvent(chunk, time, status, 1);
 		break;
 
 
 	    case EV_SYSEX: {
 		bool firstTempo = false;
 		if (status == EV_META) {
-		    const auto position = chunk->tellg();
-		    const auto type = chunk->get();
+		    const auto position = chunk.tellg();
+		    const auto type = chunk.get();
 		    if (type == META_EOT)
 			end = true;
 		    if (type == META_TEMPO) {
 			if (tempoSet) {
-			    uint32_t length;
-			    getVLQ(length);
-			    chunk->ignore(length);
+			    chunk.ignore(readMidiVlq(chunk));
 			    break;
 			}
 			firstTempo = !tempoSet;
 		    }
-		    chunk->seekg(position);
+		    chunk.seekg(position);
 		}
-		convertSystemMessage(time, status);
+		convertSystemMessage(chunk, time, status);
 		if (firstTempo && current->buffer.size() == 3) {
 		    const auto &bytes = current->buffer;
 		    const auto micros = (static_cast<int32_t>(bytes[0]) << 16) |
@@ -455,7 +397,7 @@ int32_t XmiFile::extractTracks()
 	    list = nullptr;
 
 	    // Convert it
-	    if (!(ppqn = decodeXmiEvents())) {
+	    if (!(ppqn = decodeXmiEvents(*chunk))) {
 		//cerr << "Unable to convert data" << endl;
 		break;
 	    }
