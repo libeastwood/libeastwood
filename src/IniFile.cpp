@@ -1,5 +1,7 @@
 #include <algorithm>
 #include <iostream>
+#include <stdexcept>
+#include <utility>
 
 #include "eastwood/StdDef.h"
 
@@ -135,7 +137,9 @@ bool IniFile::getBoolValue(std::string section, std::string key, bool defaultVal
 */
 void IniFile::setStringValue(std::string section, std::string key, std::string value)
 {
-	CommentEntry *curEntry = nullptr;
+	if (!std::in_range<int>(value.size()))
+		throw std::length_error("INI value is too long");
+
 	SectionEntry *curSection = getSection(section);
 	
 	if(curSection == nullptr) {
@@ -162,19 +166,10 @@ void IniFile::setStringValue(std::string section, std::string key, std::string v
 		if((curSection = new SectionEntry(completeLine,1,section.size())) == nullptr)
 	    	    throw(std::bad_alloc());
 
-		if(FirstLine == nullptr) {
-			FirstLine = curSection;
-		} else {
-			curEntry = FirstLine;
-			while(curEntry->nextEntry != nullptr) {
-				curEntry = curEntry->nextEntry;
-			}
-			
-			curEntry->nextEntry = curSection;
-			curSection->prevEntry = curEntry;
-			curEntry = curSection;
-		}
-					
+		CommentEntry *last = nullptr;
+		for (auto *line = FirstLine; line; line = line->nextEntry)
+			last = line;
+		insertLineAfter(last, curSection);
 		InsertSection(curSection);
 	}
 	
@@ -237,48 +232,24 @@ void IniFile::setStringValue(std::string section, std::string key, std::string v
 		if((curKey = new KeyEntry(completeLine,KeyStringStart,KeyStringLength,ValueStringStart,ValueStringLength)) == nullptr)
 	    	    throw(std::bad_alloc());
 		
-		if(curEntry != nullptr) {
-			curEntry->nextEntry = curKey;
-			curKey->prevEntry = curEntry;
-		} else {
-			KeyEntry *pKey = curSection->KeyRoot;
-			if(pKey == nullptr) {
-				// Section has no key yet
-				if(curSection->nextEntry == nullptr) {
-					// no line after this section declaration
-					curSection->nextEntry = curKey;
-					curKey->prevEntry = curSection;
-				} else {
-					// lines after this section declaration
-					curSection->nextEntry->prevEntry = curKey;
-					curKey->nextEntry = curSection->nextEntry;
-					curSection->nextEntry = curKey;
-					curKey->prevEntry = curSection;
-				}
-			} else {
-				// Section already has some keys
-				while(pKey->nextKey != nullptr) {
-					pKey = pKey->nextKey;
-				}
-				
-				if(pKey->nextEntry == nullptr) {
-					// no line after this key
-					pKey->nextEntry = curKey;
-					curKey->prevEntry = pKey;					
-				} else {
-					// lines after this section declaration
-					pKey->nextEntry->prevEntry = curKey;
-					curKey->nextEntry = pKey->nextEntry;
-					pKey->nextEntry = curKey;
-					curKey->prevEntry = pKey;
-				}
-			}
-			
+		CommentEntry *previous = curSection;
+		if (auto *lastKey = curSection->KeyRoot) {
+			while (lastKey->nextKey)
+				lastKey = lastKey->nextKey;
+			previous = lastKey;
+		} else if (curSection == SectionRoot) {
+			// The unnamed section has no header in the serialized list.
+			// Put its first key after the preamble, before any named section.
+			previous = nullptr;
+			for (auto *line = FirstLine; line && line != SectionRoot->nextSection;
+			     line = line->nextEntry)
+				previous = line;
 		}
-					
+		insertLineAfter(previous, curKey);
 		InsertKey(curSection,curKey);
 	} else {
 		curKey->CompleteLine.replace(curKey->ValueStringBegin,curKey->ValueStringLength,value);
+		curKey->ValueStringLength = static_cast<int>(value.size());
 	}
 }
 
@@ -581,6 +552,16 @@ void IniFile::readFile()
 		
 		
 	}
+}
+
+void IniFile::insertLineAfter(CommentEntry *previous, CommentEntry *entry)
+{
+	auto *&next = previous ? previous->nextEntry : FirstLine;
+	entry->prevEntry = previous;
+	entry->nextEntry = next;
+	if (next)
+		next->prevEntry = entry;
+	next = entry;
 }
 
 void IniFile::InsertSection(SectionEntry *newSection) {

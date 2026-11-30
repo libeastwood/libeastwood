@@ -117,6 +117,7 @@ private:
 	void flush();
 	void readFile();
 	
+	void insertLineAfter(CommentEntry *previous, CommentEntry *entry);
 	void InsertSection(SectionEntry *newSection);
 	void InsertKey(SectionEntry *section, KeyEntry *newKeyEntry);
 
