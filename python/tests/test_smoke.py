@@ -338,6 +338,26 @@ class SmokeTest(unittest.TestCase):
         self.assertEqual(animation.getSurface(1).getPixels()[0], 0xcc)
         self.assertEqual(previous.getPixels()[0], 0x33)
 
+    def test_wsa_bytes_stream_ownership(self):
+        palette = PalFile(bytes(768)).getPalette()
+        original = self.make_wsa(0x11, 0x22)
+        animation = WsaFile(original, palette)
+        del original
+
+        with self.assertRaisesRegex(Exception, "Invalid WSA header"):
+            animation.__init__(bytes(2) + self.make_wsa(0x11, 0x22)[2:], palette)
+        self.assertEqual(animation.getSurface(1).getPixels(), bytes([0x33]) + bytes(15))
+
+        mutable = bytearray(self.make_wsa(0x44, 0x88))
+        view = memoryview(mutable).toreadonly()
+        animation.__init__(view, palette)
+        view.release()
+        mutable.clear()
+        self.assertEqual(animation.getSurface(1).getPixels(), bytes([0xcc]) + bytes(15))
+
+        animation.__init__(self.make_wsa(0x55, 0xaa), palette)
+        self.assertEqual(animation.getSurface(1).getPixels(), bytes([0xff]) + bytes(15))
+
     def test_shp_reused_frames_and_cli_tiles(self):
         palette = FIXTURES / "temperat.pal"
         sprite = FIXTURES / "mouse.shp"
