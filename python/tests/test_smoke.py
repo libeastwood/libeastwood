@@ -10,6 +10,7 @@ import tempfile
 import unittest
 import wave
 
+from pyeastwood import __version__
 from pyeastwood import CpsFile, EmcFile, FMT_S16LE, I_LINEAR, IcnFile, MapFile, MISSION_DESCRIPTION, Mmpx2X, Scale2X, PakFile, PalFile, ShpFile, StringFile, SuperXbr2X, VocFile, WsaFile
 
 CLI = Path(__file__).resolve().parents[1] / "eastwood.py"
@@ -30,6 +31,10 @@ class SmokeTest(unittest.TestCase):
             capture_output=True, text=True, check=check,
             env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
         )
+
+    def test_cli_version_matches_binding(self):
+        result = self.run_cli("--version")
+        self.assertEqual(result.stdout.strip().split()[-1], __version__)
 
     def test_palette_and_cps(self):
         palette = PalFile(bytes(768)).getPalette()

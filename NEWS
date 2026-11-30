@@ -1,3 +1,14 @@
+Version 1.0.0
+
+* C++ library, Python bindings and command-line tool built and tested on Linux
+  and Windows, with installed C++ consumer tests.
+* Improved decoder and Python object lifetime handling, plus regression tests
+  for PAK archives, images, animations, script files and audio.
+* Scale2x family updated to the upstream 4.1 development sources, with MMPX 2x
+  and Super-xBR 2x available as additional choices for pixel art.
+* BMP export supports both indexed and 24-bit RGB images.
+* Use eastwood --version to check the installed CLI and bindings.
+
 Version 0.3 - 13 October 2009, by Per Øyvind Karlsen
 
 * api and code in general cleaned up a *LOT*
