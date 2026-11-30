@@ -37,7 +37,7 @@ class VocFile
 	 */
 	uint32_t getSampleRateFromVOCRate(uint32_t vocSR);
 
-	IStream &_stream;
+	std::istream &_stream;
 };
 
 }

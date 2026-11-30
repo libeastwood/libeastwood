@@ -6,6 +6,24 @@
 #include <sstream>
 #include <string>
 
+bool explicitRatePcm()
+{
+    std::string data("Creative Voice File\x1a", 20);
+    data.append("\x1a\x00\x14\x01\x1f\x11", 6);
+    data.append("\x09\x0f\x00\x00", 4); // Type 9, 12-byte header and 3 samples.
+    data.append("\x22\x56\x00\x00\x08\x01\x00\x00\x00\x00\x00\x00", 12);
+    data.append("\x10\x80\xf0\x00", 4);
+
+    std::istringstream input(data, std::ios::binary);
+    eastwood::VocFile file(input);
+    const auto sound = file.getSound();
+    if (sound.size() != 3 || sound.frequency() != 22050 ||
+        sound.channels() != 1 || sound.format() != eastwood::FMT_U8)
+        return false;
+    const auto *samples = static_cast<uint8_t*>(sound);
+    return samples && samples[0] == 0x10 && samples[1] == 0x80 && samples[2] == 0xf0;
+}
+
 int main()
 {
     std::string data("Creative Voice File\x1a", 20);
@@ -46,6 +64,10 @@ int main()
     const auto* samples = static_cast<uint8_t*>(sound);
     if (!samples || !std::equal(allSamples.begin(), allSamples.end(), reinterpret_cast<const char*>(samples))) {
         std::cerr << "Unexpected PCM samples from consecutive VOC blocks\n";
+        return 1;
+    }
+    if (!explicitRatePcm()) {
+        std::cerr << "Unexpected explicit-rate VOC PCM output\n";
         return 1;
     }
 }

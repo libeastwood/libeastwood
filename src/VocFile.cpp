@@ -53,8 +53,25 @@ struct VocFileHeader {
 } GNUC_ATTRIBUTE(packed);
 PACK
 
+namespace {
+
+uint16_t vocWord(const unsigned char *bytes)
+{
+    return static_cast<uint16_t>(bytes[0] | (uint16_t{bytes[1]} << 8));
+}
+
+uint16_t readVocWord(std::istream &stream)
+{
+    unsigned char bytes[2];
+    if (!stream.read(reinterpret_cast<char*>(bytes), sizeof(bytes)))
+        throw Exception(LOG_ERROR, "VocFile", "Incomplete VOC block data");
+    return vocWord(bytes);
+}
+
+} // namespace
+
 VocFile::VocFile(std::istream &stream) :
-    _stream(reinterpret_cast<IStream&>(stream))
+    _stream(stream)
 {
     readHeader();
 }
@@ -90,7 +107,8 @@ uint32_t VocFile::getSampleRateFromVOCRate(uint32_t vocSR) {
 void VocFile::readHeader() {
     VocFileHeader fileHeader;    
 
-    _stream.read(reinterpret_cast<char*>(&fileHeader), 8);
+    if (!_stream.read(reinterpret_cast<char*>(&fileHeader), 8))
+        throw Exception(LOG_ERROR, __FUNCTION__, "Invalid header");
 
     if (!memcmp(&fileHeader, "VTLK", 4)) {
 	_stream.read(reinterpret_cast<char*>(&fileHeader), offsetof(VocFileHeader,datablock_offset));
@@ -107,8 +125,15 @@ invalid:
     if (memcmp(fileHeader.desc, "Creative Voice File", 19) != 0)
 	goto invalid;
 
-    _stream.readU16LE(&fileHeader.datablock_offset, (sizeof(VocFileHeader)-offsetof(VocFileHeader,datablock_offset))/sizeof(uint16_t));
-    
+    {
+        unsigned char words[6];
+        if (!_stream.read(reinterpret_cast<char*>(words), sizeof(words)))
+            goto invalid;
+        fileHeader.datablock_offset = vocWord(words);
+        fileHeader.version = vocWord(words + 2);
+        fileHeader.id = vocWord(words + 4);
+    }
+
     if(fileHeader.datablock_offset != sizeof(VocFileHeader))
     	throw(Exception(LOG_ERROR, __FUNCTION__,"Incorrect data block offset"));
     // 0x100 is an invalid VOC version used by German version of DOTT (Disk) and
@@ -196,21 +221,18 @@ Sound VocFile::getSound()
 		    format = FMT_U8;
 		    channels = 1;
 		} else {
-		    _stream.read(reinterpret_cast<char*>(frequency), sizeof(frequency));
-		    frequency = _stream.getU32LE();
-		    uint8_t bits = _stream.get();
-		    channels = _stream.get();
-		    if (bits != 8 || channels != 1) {
-			//warning("Unsupported VOC file format (%d bits per sample, %d channels)", bits, channels);
-			break;
-		    }
-		    if(bits == 8)
-			format = FMT_U8;
-		    else if(bits == 16)
-			format = FMT_U16LE;
-		    packing = _stream.getU16LE();
-		    _stream.seekg(sizeof(uint32_t), std::ios::cur);
-		    len -= 12;
+                    unsigned char pcmHeader[12];
+                    if (len < sizeof(pcmHeader) ||
+                        !_stream.read(reinterpret_cast<char*>(pcmHeader), sizeof(pcmHeader)))
+                        throw Exception(LOG_ERROR, "VocFile", "Incomplete VOC PCM header");
+                    frequency = uint32_t{pcmHeader[0]} | (uint32_t{pcmHeader[1]} << 8) |
+                                (uint32_t{pcmHeader[2]} << 16) | (uint32_t{pcmHeader[3]} << 24);
+                    channels = pcmHeader[5];
+                    packing = vocWord(pcmHeader + 6);
+                    if (pcmHeader[4] != 8 || channels != 1 || packing != 0)
+                        throw Exception(LOG_ERROR, "VocFile", "Unsupported explicit-rate VOC PCM format");
+                    format = FMT_U8;
+                    len -= sizeof(pcmHeader);
 		}
 		//debug(9, "VOC Data Block: %d, %d, %d", rate, packing, len);
 		if (packing == 0) {
@@ -226,7 +248,7 @@ Sound VocFile::getSound()
 	    } break;
 
 	    case VOC_CODE_SILENCE: {
-		uint16_t silenceLength = _stream.getU16LE();
+		uint16_t silenceLength = readVocWord(_stream);
 		uint8_t time_constant = _stream.get();
 		uint32_t silenceRate = getSampleRateFromVOCRate(time_constant);
 
@@ -251,7 +273,7 @@ Sound VocFile::getSound()
 	    case VOC_CODE_LOOPBEGIN:
 		if(len != sizeof(vocLoops))
 		    throw(Exception(LOG_ERROR, __FUNCTION__, "Size of vocLoops doesn't match expected size"));
-		vocLoops = _stream.getU16LE();
+		vocLoops = readVocWord(_stream);
 	    break;
 
 	    case VOC_CODE_LOOPEND:
