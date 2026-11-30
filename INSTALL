@@ -77,6 +77,13 @@ install prefix's bin directory and the UCRT64 bin directory with
 os.add_dll_directory before importing pyeastwood. Keep the returned handles
 alive. Add both bin directories to PATH to run a linked C++ program.
 
+For smaller Release builds, packagers can opt in to link-time optimization
+by configuring with -DCMAKE_BUILD_TYPE=Release and
+-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON. The default build is unchanged.
+Windows CI tests both settings, checks a stripped installation with the CLI,
+the Python binding and a separate CMake consumer built without IPO, and
+reports the installed DLL and Python extension sizes.
+
 Binary binding inputs and outputs use bytes (or bytes-like inputs). Text
 such as archive entry names, script mode, and decoded game strings uses str.
 To run the older integration suite, supply your own game archives under
