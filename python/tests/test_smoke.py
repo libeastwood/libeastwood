@@ -1,4 +1,5 @@
 """Smoke tests that do not require a Dune II installation."""
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import io
 import os
@@ -85,6 +86,21 @@ class SmokeTest(unittest.TestCase):
         output = self.directory / "hq4x.bmp"
         self.run_cli("--cps", source, "--scale", "hq4x", "-o", output)
         self.assertEqual(output.read_bytes(), bmp)
+
+    def test_concurrent_surface_scaling(self):
+        data = (FIXTURES / "palette.cps").read_bytes()
+        source = CpsFile(data).getSurface()
+        methods = (Mmpx2X, SuperXbr2X, Scale2X, Hq4X)
+        expected = [source.getScaled(method).getPixels() for method in methods]
+
+        def scale(method):
+            # The unsupported method exercises restoration before translation.
+            with self.assertRaisesRegex(ValueError, "Unsupported scaler"):
+                source.getScaled(0)
+            return source.getScaled(method).getPixels()
+
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            self.assertEqual(list(executor.map(scale, methods * 2)), expected * 2)
 
     def test_bmp_bytes_match_source_pixels(self):
         image = CpsFile((FIXTURES / "palette.cps").read_bytes()).getSurface()
