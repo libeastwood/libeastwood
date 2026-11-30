@@ -51,6 +51,31 @@ bool wrappedPcm()
     return true;
 }
 
+bool pausesKeepDuration()
+{
+    std::string data("Creative Voice File\x1a", 20);
+    data.append("\x1a\x00\x14\x01\x1f\x11", 6);
+    data.append("\x01\x03\x00\x00\xd2\x00\x10", 7); // PCM at 22050 Hz.
+    data.append("\x03\x03\x00\x00\x03\x00\xa5", 7); // Four cycles at 11025 Hz.
+    data.append("\x01\x03\x00\x00\xd2\x00\x40", 7);
+    data.append("\x03\x03\x00\x00\x02\x00\xd2", 7); // Three cycles at 22050 Hz.
+    data.append("\x01\x03\x00\x00\xd2\x00\xc0", 7);
+    data.append("\x03\x03\x00\x00\x00\x00\xd2", 7); // One cycle, not zero.
+    data.append("\x01\x03\x00\x00\xd2\x00\xf0\x00", 8);
+
+    std::istringstream input(data, std::ios::binary);
+    eastwood::VocFile file(input);
+    const auto sound = file.getSound();
+    const uint8_t expected[] = {
+        0x10, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
+        0x40, 0x80, 0x80, 0x80, 0xc0, 0x80, 0xf0,
+    };
+    const auto *samples = static_cast<uint8_t *>(sound);
+    return sound.size() == sizeof(expected) && sound.frequency() == 22050 &&
+        sound.channels() == 1 && sound.format() == eastwood::FMT_U8 && samples &&
+        std::equal(expected, expected + sizeof(expected), samples);
+}
+
 int main()
 {
     std::string data("Creative Voice File\x1a", 20);
@@ -99,6 +124,10 @@ int main()
     }
     if (!wrappedPcm()) {
         std::cerr << "Unexpected wrapped VOC PCM output\n";
+        return 1;
+    }
+    if (!pausesKeepDuration()) {
+        std::cerr << "Unexpected VOC silence duration\n";
         return 1;
     }
 }

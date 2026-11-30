@@ -823,6 +823,24 @@ class SmokeTest(unittest.TestCase):
                              (11025, 1, 1))
             self.assertEqual(parsed.readframes(100), pcm)
 
+    def test_voc_silence_duration_in_wav(self):
+        # The audio is 11025 Hz, the pause is eight cycles at 22050 Hz.
+        first = self.make_voc(b"\x10")
+        pause = b"\x03\x03\x00\x00" + struct.pack("<HB", 7, 0xd2)
+        tail = self.make_voc(b"\xf0")[26:]
+        voc = first[:-1] + pause + tail
+        expected = b"\x10" + b"\x80" * 4 + b"\xf0"
+        self.assertEqual(VocFile(voc).getSound().getBuffer(), expected)
+
+        source = self.directory / "pause.voc"
+        source.write_bytes(voc)
+        output = self.directory / "pause.wav"
+        self.run_cli("--voc", source, "-o", output)
+        with wave.open(str(output), "rb") as parsed:
+            self.assertEqual((parsed.getframerate(), parsed.getnchannels(), parsed.getsampwidth()),
+                             (11025, 1, 1))
+            self.assertEqual(parsed.readframes(100), expected)
+
     def test_voc_interrupted_copy(self):
         complete = self.make_voc(b"\x00\x40\x80\xc0\xff")
         shortened = complete[:-3]  # The copy stopped in the final PCM block.
