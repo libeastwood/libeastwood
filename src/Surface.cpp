@@ -185,6 +185,32 @@ Surface Surface::getScaled(Scaler scaler)
 }
 
 namespace {
+// This portable loop is also inlined into the x86-targeted version below,
+// where GCC/Clang can vectorize the packing using byte shuffles.
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(_MSC_VER) && \
+    (defined(__i386__) || defined(__x86_64__))
+#define EASTWOOD_BMP_SSSE3 1
+__attribute__((always_inline))
+#endif
+inline void convertRgbRow(char* output, const uint8_t* input, std::size_t pixels) noexcept
+{
+    for (std::size_t pixel = 0; pixel < pixels; ++pixel) {
+        const auto i = 3 * pixel;
+        output[i] = static_cast<char>(input[i + 2]);
+        output[i + 1] = static_cast<char>(input[i + 1]);
+        output[i + 2] = static_cast<char>(input[i]);
+    }
+}
+
+#ifdef EASTWOOD_BMP_SSSE3
+__attribute__((target("ssse3")))
+void convertRgbRowSsse3(char* __restrict output, const uint8_t* __restrict input,
+                        std::size_t pixels) noexcept
+{
+    convertRgbRow(output, input, pixels);
+}
+#endif
+
 constexpr uint32_t fileHeaderSize = 14;
 constexpr uint32_t infoHeaderSize = 40;
 
@@ -263,17 +289,19 @@ bool Surface::saveBMP(std::ostream &output)
     }
     output.write(header.data(), next - header.data());
 
+    auto convert = convertRgbRow;
+#ifdef EASTWOOD_BMP_SSSE3
+    // Select once per image; the baseline build never requires SSSE3.
+    if (rgb && _width >= 16 && __builtin_cpu_supports("ssse3"))
+        convert = convertRgbRowSsse3;
+#endif
     const auto *pixels = static_cast<uint8_t*>(*this);
     constexpr char zeros[3] = {};
     for (int32_t row = _height; row > 0 && output; --row) {
         const auto offset = static_cast<uint64_t>(row - 1) * _pitch;
         const auto* scanline = pixels + offset;
         if (rgb) {
-            for (unsigned i = 0; i < _pitch; i += 3) {
-                bgr[i] = static_cast<char>(scanline[i + 2]);
-                bgr[i + 1] = static_cast<char>(scanline[i + 1]);
-                bgr[i + 2] = static_cast<char>(scanline[i]);
-            }
+            convert(bgr.data(), scanline, static_cast<std::size_t>(_width));
             // Padding in the reusable buffer stays zero across scanlines.
             output.write(bgr.data(), _pitch + padding);
         } else {
