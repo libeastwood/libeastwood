@@ -48,3 +48,7 @@ set_tests_properties(emc-roundtrip PROPERTIES TIMEOUT 15)
 add_executable(eastwood-wsa-test wsa_test.cpp)
 target_link_libraries(eastwood-wsa-test PRIVATE eastwood)
 add_test(NAME wsa-frames COMMAND eastwood-wsa-test)
+
+add_executable(eastwood-icn-test icn_test.cpp)
+target_link_libraries(eastwood-icn-test PRIVATE eastwood)
+add_test(NAME icn-map-tiles COMMAND eastwood-icn-test)
