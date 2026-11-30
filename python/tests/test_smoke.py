@@ -925,6 +925,18 @@ class SmokeTest(unittest.TestCase):
         strings = StringFile(b"\x04\x00\x06\x00\x1b\x02")
         self.assertEqual(strings.getString(0), "ü")
 
+    def test_stringfile_packed_offsets_and_escape_sequences(self):
+        first = b"A\x80\x1b\x02\x0d\x1f"
+        last = b"B\x90\x1b\x62\x00"
+        header_size = 8
+        first_end = header_size + len(first)
+        raw = struct.pack("<4H", header_size, first_end, first_end, first_end + len(last))
+        strings = StringFile(raw + first + last)
+        self.assertEqual(strings.size, 3)
+        self.assertEqual(strings.getString(0), "A tü\n.")
+        self.assertEqual(strings.getString(1), "")
+        self.assertEqual(strings.getString(2), "Bthß")
+
     def test_string_reinitialization_and_cli(self):
         original = bytearray(b"\x04\x00\x06\x00\x1b\x02")
         strings = StringFile(original)
