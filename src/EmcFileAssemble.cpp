@@ -27,6 +27,7 @@
 
 #include "eastwood/EmcFileBase.h"
 #include "eastwood/EmcFileAssemble.h"
+#include "eastwood/Exception.h"
 
 namespace eastwood {
 
@@ -51,6 +52,18 @@ void writeEmcLength(uint8_t *out, uint32_t value)
 {
     writeEmcWord(out, static_cast<uint16_t>(value >> 16));
     writeEmcWord(out + wordSize, static_cast<uint16_t>(value));
+}
+
+uint16_t jumpTarget(std::size_t position, const std::string &label, bool sizingPass)
+{
+    if (position == std::numeric_limits<std::size_t>::max()) {
+        if (sizingPass)
+            return 0; // A forward reference does not change the instruction size.
+        throw FileException(LOG_ERROR, "EmcFileAssemble", "Undefined EMC jump label: " + label);
+    }
+    if (position > 0x7FFF)
+        throw FileException(LOG_ERROR, "EmcFileAssemble", "EMC jump target out of range: " + label);
+    return static_cast<uint16_t>(position);
 }
 
 } // namespace
@@ -250,17 +263,10 @@ bool EmcFileAssemble::scriptAssemble() {
     return true;
 }
 
-void EmcFileAssemble::o_goto() {
-    size_t labelPos = scriptLabelGet(_currentLine);
-    int bb = 0;
-
-    // huh? this can't be right???
-    if(!_modePreProcess && labelPos == static_cast<size_t>(-1))
-	*(reinterpret_cast<uint8_t*>(bb)) = 01;
-
-    *(_scriptPtr) |= 0x80;
-    *(_scriptPtr) |= htobe16(labelPos);
-
+void EmcFileAssemble::o_goto()
+{
+    const auto target = jumpTarget(scriptLabelGet(_currentLine), _currentLine, _modePreProcess);
+    writeEmcWord(reinterpret_cast<uint8_t *>(_scriptPtr), static_cast<uint16_t>(0x8000 | target));
 }
 
 void EmcFileAssemble::o_setreturn() {
@@ -353,17 +359,13 @@ void EmcFileAssemble::o_execute() {
     dispatchOpcode(_opcodesExecute[opcode].function);
 }
 
-void EmcFileAssemble::o_ifnotgoto() {
-    size_t labelPos = scriptLabelGet(_currentLine);
-    int line = 0;
-
+void EmcFileAssemble::o_ifnotgoto()
+{
+    const auto target = jumpTarget(scriptLabelGet(_currentLine), _currentLine, _modePreProcess);
     *(_scriptPtr) |= 0x20;
-    line = labelPos;
-    line |= 0x8000;
-    *(_scriptPtr+1) = htobe16(line),
-
-    _scriptPtr++;
-    _scriptPos++;
+    writeEmcWord(reinterpret_cast<uint8_t *>(_scriptPtr + 1), static_cast<uint16_t>(0x8000 | target));
+    ++_scriptPtr;
+    ++_scriptPos;
 }
 
 void EmcFileAssemble::o_negate() {
