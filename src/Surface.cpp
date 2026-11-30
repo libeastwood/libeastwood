@@ -4,7 +4,7 @@
 #include <limits>
 #include <stdexcept>
 #include <vector>
-#if defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__)) && !defined(EASTWOOD_BMP_BENCH_BASELINE)
+#if defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
 #include <arm_neon.h>
 #define EASTWOOD_BMP_NEON 1
 #endif

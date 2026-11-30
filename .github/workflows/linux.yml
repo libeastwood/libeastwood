@@ -177,19 +177,3 @@ jobs:
       # exercise fallback. All are compared with the upstream scalar output.
       - name: Run the native ARM64 tests
         run: ctest --test-dir build-arm64 --output-on-failure --no-tests=error
-
-
-      - name: Compare native ARM64 RGB BMP exports
-        run: |
-          set -euo pipefail
-          cmake -S . -B build-arm64-baseline -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_CXX_FLAGS=-DEASTWOOD_BMP_BENCH_BASELINE \
-            -DBUILD_TESTING=OFF -DLIBEASTWOOD_BUILD_PYTHON=OFF
-          cmake --build build-arm64-baseline --parallel 2
-          "$CXX" -O3 -std=gnu++26 -I include test/arm64_bmp_bench.cpp \
-            -L build-arm64/src -leastwood -o arm64-bmp-bench
-          for i in 1 2 3 4 5; do
-            LD_LIBRARY_PATH="$PWD/build-arm64-baseline/src" ./arm64-bmp-bench | tee "baseline-$i.txt"
-            LD_LIBRARY_PATH="$PWD/build-arm64/src" ./arm64-bmp-bench | tee "neon-$i.txt"
-            diff <(awk '{print $1, $NF}' "baseline-$i.txt") <(awk '{print $1, $NF}' "neon-$i.txt")
-          done
