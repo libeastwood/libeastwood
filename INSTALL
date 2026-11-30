@@ -97,3 +97,8 @@ must not outlive the surface or be kept across assignment or moves.
 In Python, memoryview(surface) borrows the packed pixel bytes without a
 copy. The read-only byte view keeps its Surface alive; use getPixels()
 when you need an independent bytes copy.
+
+Sound::samples() in C++ and memoryview(sound) in Python similarly expose
+read-only, interleaved PCM bytes in the original format and byte order.
+They do not convert samples or produce WAV headers. The Python view keeps
+the Sound alive; getBuffer() still returns an independent bytes copy.

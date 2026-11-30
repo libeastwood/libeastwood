@@ -2,6 +2,7 @@
 #define EASTWOOD_SOUND_H
 
 #include <ostream>
+#include <span>
 
 #include "eastwood/Buffer.h"
 
@@ -49,6 +50,11 @@ class Sound
 	uint8_t channels() const noexcept { return _channels; }
 	uint32_t frequency() const noexcept { return _frequency; }
 	AudioFormat format() const noexcept { return _format; }
+
+        // Borrow packed, interleaved PCM bytes in the original format().
+        // The view must not outlive the Sound or be kept across assignment.
+        [[nodiscard]] std::span<const uint8_t> samples() const & noexcept;
+        std::span<const uint8_t> samples() const && = delete;
 
 	Sound getResampled(uint8_t channels, uint32_t frequency, AudioFormat format, Interpolator interpolator = I_LINEAR);
 	void saveWAV(std::ostream &output);

@@ -4,6 +4,7 @@
 #include <initializer_list>
 #include <iostream>
 #include <stdexcept>
+#include <utility>
 
 #include "eastwood/Exception.h"
 #include "eastwood/Sound.h"
@@ -11,6 +12,10 @@
 namespace {
 
 using namespace eastwood;
+
+template<class T>
+concept ViewTemporary = requires(T&& value) { std::move(value).samples(); };
+static_assert(!ViewTemporary<Sound>);
 
 void require(bool condition, const char *message)
 {
@@ -30,10 +35,14 @@ Sound fromBytes(std::initializer_list<uint8_t> samples, uint8_t channels, AudioF
 void testChannelsAndFormats()
 {
     auto mono = fromBytes({0x00, 0x80, 0xff}, 1, FMT_U8);
+    require(Sound{}.size() == 0, "default Sound is not empty");
+    const Sound empty;
+    require(empty.samples().empty(), "empty Sound has sample bytes");
     const auto stereo = mono.getResampled(2, 11025, FMT_S16BE, I_LINEAR);
     const uint8_t expected[] = {0x80, 0x00, 0x80, 0x00, 0, 0, 0, 0, 0x7f, 0, 0x7f, 0};
-    require(stereo.size() == sizeof(expected) &&
-        std::equal(std::begin(expected), std::end(expected), static_cast<uint8_t *>(stereo)),
+    const auto samples = stereo.samples();
+    require(samples.size() == sizeof(expected) && samples.data() == static_cast<uint8_t*>(stereo) &&
+        std::equal(std::begin(expected), std::end(expected), samples.begin()),
         "mono duplication or signed big-endian PCM is incorrect");
 
     auto source = fromBytes({0x10, 0xf0, 0x60, 0x80, 0x40, 0x40}, 2, FMT_S8);
