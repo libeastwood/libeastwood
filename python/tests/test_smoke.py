@@ -411,6 +411,27 @@ class SmokeTest(unittest.TestCase):
         self.assertEqual(shp.getSurface(31).saveBMP(), new_bmp)
         self.assertEqual(old_surface.saveBMP(), old_bmp)
 
+    def test_shp_deferred_bytes_stream(self):
+        fixture = FIXTURES / "mouse.shp"
+        palette = PalFile((FIXTURES / "temperat.pal").read_bytes()).getPalette()
+        original = fixture.read_bytes()
+        expected_file = ShpFile(bytearray(original), palette)
+        order = (31, 0, 31, 1)
+        expected = [expected_file.getSurface(i).saveBMP() for i in order]
+        shp = ShpFile(original, palette)
+        del original
+
+        with self.assertRaisesRegex(Exception, "Incomplete SHP index"):
+            shp.__init__(b"", palette)
+        self.assertEqual([shp.getSurface(i).saveBMP() for i in order], expected)
+
+        mutable = bytearray(fixture.read_bytes())
+        view = memoryview(mutable).toreadonly()
+        shp.__init__(view, palette)
+        view.release()
+        mutable.clear()
+        self.assertEqual([shp.getSurface(i).saveBMP() for i in order], expected)
+
     def test_pak_binding(self):
         name = "DATA.BIN"
         path = self.directory / "data.pak"
