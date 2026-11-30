@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <array>
 #include <cstdio>
 #include <iostream>
 #include "eastwood/StdDef.h"
@@ -72,15 +74,22 @@ std::string StringFile::decodeString(std::istream& stream, uint16_t offset)
     if (start == std::streampos(-1))
         throw Exception(LOG_ERROR, "StringFile", "Cannot determine string offset");
 
-    // Offsets are byte positions. Advance a local cursor through the
-    // encoded bytes rather than querying the stream for every character.
+    // Never read past this string's end. Keep parsing state across refills
+    // so an escape can start in one block and end in the next.
+    std::array<uint8_t, 256> buffer;
+    std::size_t next = 0;
+    std::size_t available = 0;
     auto position = static_cast<std::streamoff>(start);
     const auto readByte = [&] {
-        const auto byte = stream.get();
-        if (byte == std::char_traits<char>::eof())
-            throw Exception(LOG_ERROR, "StringFile", "Incomplete compressed string");
+        if (next == available) {
+            available = std::min<std::streamoff>(offset - position, buffer.size());
+            next = 0;
+            if (!stream.read(reinterpret_cast<char*>(buffer.data()),
+                             static_cast<std::streamsize>(available)))
+                throw Exception(LOG_ERROR, "StringFile", "Incomplete compressed string");
+        }
         ++position;
-        return static_cast<uint8_t>(byte);
+        return buffer[next++];
     };
     while (position < offset) {
         const auto databyte = readByte();

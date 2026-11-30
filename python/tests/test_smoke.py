@@ -937,6 +937,15 @@ class SmokeTest(unittest.TestCase):
         self.assertEqual(strings.getString(1), "")
         self.assertEqual(strings.getString(2), "Bthß")
 
+    def test_stringfile_escape_can_cross_input_block(self):
+        first = b"x" * 255 + b"\x1b\x05" + b"\x90" * 259 + b"\x0d"
+        second = b"next\x00"
+        raw = struct.pack("<3H", 6, 6 + len(first), 6 + len(first) + len(second))
+        strings = StringFile(raw + first + second)
+        self.assertEqual(strings.size, 2)
+        self.assertEqual(strings.getString(0), "x" * 255 + "\xe4" + "th" * 259 + "\n")
+        self.assertEqual(strings.getString(1), "next")
+
     def test_string_reinitialization_and_cli(self):
         original = bytearray(b"\x04\x00\x06\x00\x1b\x02")
         strings = StringFile(original)
