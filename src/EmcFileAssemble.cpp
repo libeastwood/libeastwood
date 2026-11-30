@@ -18,6 +18,7 @@
  *  
  */
 
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -52,6 +53,31 @@ void writeEmcLength(uint8_t *out, uint32_t value)
 {
     writeEmcWord(out, static_cast<uint16_t>(value >> 16));
     writeEmcWord(out + wordSize, static_cast<uint16_t>(value));
+}
+
+uint8_t *instructionBytes(uint16_t *cursor)
+{
+    return reinterpret_cast<uint8_t *>(cursor);
+}
+
+uint16_t *nextInstructionWord(uint16_t *cursor)
+{
+    return reinterpret_cast<uint16_t *>(instructionBytes(cursor) + wordSize);
+}
+
+void writeInstruction(uint16_t *cursor, uint16_t opcode, uint16_t operands = 0)
+{
+    writeEmcWord(instructionBytes(cursor), static_cast<uint16_t>((opcode << 8) | operands));
+}
+
+void writeByteOperand(uint16_t *cursor, uint16_t opcode, uint16_t value)
+{
+    writeInstruction(cursor, opcode, static_cast<uint16_t>(0x4000 | value));
+}
+
+uint16_t numericOperand(const std::string &token)
+{
+    return static_cast<uint16_t>(std::atoi(token.c_str()));
 }
 
 uint16_t jumpTarget(std::size_t position, const std::string &label, bool sizingPass)
@@ -241,20 +267,13 @@ bool EmcFileAssemble::scriptAssemble() {
 	_lineCount++;
 
 	// Write bytecode
-	*_scriptPtr = _opcode;
+	writeInstruction(_scriptPtr, _opcode);
 
 	// Execute opcode call
 	dispatchOpcode(_opcodes[_opcode].function);
 
-	// Debugging Use
-	//if(((uint8_t*) _scriptPtr) - _scriptBuffer > 0x89B)
-	//	std::cout << "a";
-
-	// Next Line Number
-	_scriptPos++;
-
-	// Next Word in _scriptBuffer pointer
-	_scriptPtr++;
+        ++_scriptPos;
+        _scriptPtr = nextInstructionWord(_scriptPtr);
     }
 
     // Set the size of the script to the Line numbers * 2 (sizeof uint16_t)
@@ -266,119 +285,93 @@ bool EmcFileAssemble::scriptAssemble() {
 void EmcFileAssemble::o_goto()
 {
     const auto target = jumpTarget(scriptLabelGet(_currentLine), _currentLine, _modePreProcess);
-    writeEmcWord(reinterpret_cast<uint8_t *>(_scriptPtr), static_cast<uint16_t>(0x8000 | target));
+    writeEmcWord(instructionBytes(_scriptPtr), static_cast<uint16_t>(0x8000 | target));
 }
 
 void EmcFileAssemble::o_setreturn() {
-    //*(_scriptPtr) |= 0x40;
-
 }
 
 void EmcFileAssemble::o_pushOp() {
-    *(_scriptPtr) |= 0x40;
-    *(_scriptPtr) |= htobe16(atoi(_currentLine.c_str()));
+    writeByteOperand(_scriptPtr, _opcode, numericOperand(_currentLine));
 }
 
-void  EmcFileAssemble::o_pushWord() {
-    *(_scriptPtr) |= 0x20;
-    *(_scriptPtr+1) |= htobe16(atoi(_currentLine.c_str()));
-    _scriptPtr++;
-    _scriptPos++;
+void EmcFileAssemble::o_pushWord()
+{
+    writeInstruction(_scriptPtr, _opcode, 0x2000);
+    _scriptPtr = nextInstructionWord(_scriptPtr);
+    writeEmcWord(instructionBytes(_scriptPtr), numericOperand(_currentLine));
+    ++_scriptPos;
 }
 
-void EmcFileAssemble::o_push() {
-    uint16_t value = atoi(_currentLine.c_str());
-
-    // Just incase, we dont want to corrupt the opcode
-    if(value > 0xFF)
-	return o_pushWord();
-
-    *(_scriptPtr)  = 0x04;
-    *(_scriptPtr) |= 0x40;
-    *(_scriptPtr) |= htobe16(value);
+void EmcFileAssemble::o_push()
+{
+    const auto value = numericOperand(_currentLine);
+    if (value > 0xFF)
+        return o_pushWord();
+    writeByteOperand(_scriptPtr, _opcode, value);
 }
 
 void EmcFileAssemble::o_pushreg() {
-    *(_scriptPtr) |= 0x40;
-    *(_scriptPtr) |= htobe16(atoi(_currentLine.c_str()));
+    writeByteOperand(_scriptPtr, _opcode, numericOperand(_currentLine));
 }
 
 void EmcFileAssemble::o_pushframeMinArg() {
-    *(_scriptPtr) |= 0x40;
-    *(_scriptPtr) |= htobe16(atoi(_currentLine.c_str()));
+    writeByteOperand(_scriptPtr, _opcode, numericOperand(_currentLine));
 }
 
 void EmcFileAssemble::o_pushframePluArg() {
-    *(_scriptPtr) |= 0x40;
-    *(_scriptPtr) |= htobe16(atoi(_currentLine.c_str()));
+    writeByteOperand(_scriptPtr, _opcode, numericOperand(_currentLine));
 }
 
-void EmcFileAssemble::o_popret() {
-    *(_scriptPtr) |= 0x40;
-
-    if(_currentLine == "(Return)")
-	_currentLine = "1";
-    else
-	_currentLine = "0";
-
-    *(_scriptPtr) |= htobe16(atoi(_currentLine.c_str()));
+void EmcFileAssemble::o_popret()
+{
+    writeByteOperand(_scriptPtr, _opcode, _currentLine == "(Return)" ? 1 : 0);
 }
 
 void EmcFileAssemble::o_popreg() {
-    *(_scriptPtr) |= 0x40;
-    *(_scriptPtr) |= htobe16(atoi(_currentLine.c_str()));
+    writeByteOperand(_scriptPtr, _opcode, numericOperand(_currentLine));
 }
 
 void EmcFileAssemble::o_popframeMinArg() {
-    *(_scriptPtr) |= 0x40;
-    *(_scriptPtr) |= htobe16(atoi(_currentLine.c_str()));
+    writeByteOperand(_scriptPtr, _opcode, numericOperand(_currentLine));
 }
 
 void EmcFileAssemble::o_popframePluArg() {
-    *(_scriptPtr) |= 0x40;
-    *(_scriptPtr) |= htobe16(atoi(_currentLine.c_str()));
+    writeByteOperand(_scriptPtr, _opcode, numericOperand(_currentLine));
 }
 
 void EmcFileAssemble::o_spadd() {
-    *(_scriptPtr) |= 0x40;
-    *(_scriptPtr) |= htobe16(atoi(_currentLine.c_str()));
+    writeByteOperand(_scriptPtr, _opcode, numericOperand(_currentLine));
 }
 
 void EmcFileAssemble::o_spsub() {
-    *(_scriptPtr) |= 0x40;
-    *(_scriptPtr) |= htobe16(atoi(_currentLine.c_str()));
+    writeByteOperand(_scriptPtr, _opcode, numericOperand(_currentLine));
 }
 
-void EmcFileAssemble::o_execute() {
-    uint16_t opcode = 0;
-
-    *(_scriptPtr) |= 0x40;
-    opcode = scriptOpcodeFind(_currentLine, _opcodesExecute);
-    *(_scriptPtr) |= htobe16(opcode);
-
+void EmcFileAssemble::o_execute()
+{
+    const auto opcode = scriptOpcodeFind(_currentLine, _opcodesExecute);
+    writeByteOperand(_scriptPtr, _opcode, opcode);
     dispatchOpcode(_opcodesExecute[opcode].function);
 }
 
 void EmcFileAssemble::o_ifnotgoto()
 {
     const auto target = jumpTarget(scriptLabelGet(_currentLine), _currentLine, _modePreProcess);
-    *(_scriptPtr) |= 0x20;
-    writeEmcWord(reinterpret_cast<uint8_t *>(_scriptPtr + 1), static_cast<uint16_t>(0x8000 | target));
-    ++_scriptPtr;
+    writeInstruction(_scriptPtr, _opcode, 0x2000);
+    _scriptPtr = nextInstructionWord(_scriptPtr);
+    writeEmcWord(instructionBytes(_scriptPtr), static_cast<uint16_t>(0x8000 | target));
     ++_scriptPos;
 }
 
 void EmcFileAssemble::o_negate() {
-    *(_scriptPtr) |= 0x40;
-    *(_scriptPtr) |= htobe16(atoi(_currentLine.c_str()));
+    writeByteOperand(_scriptPtr, _opcode, numericOperand(_currentLine));
 }
 
-void EmcFileAssemble::o_evaluate() {
-    uint16_t opcode = 0;
-
-    *(_scriptPtr) |= 0x40;
-    opcode = scriptOpcodeFind(_currentLine, _opcodesEvaluate);
-    *(_scriptPtr) |= htobe16(opcode);
+void EmcFileAssemble::o_evaluate()
+{
+    const auto opcode = scriptOpcodeFind(_currentLine, _opcodesEvaluate);
+    writeByteOperand(_scriptPtr, _opcode, opcode);
 }
 
 void EmcFileAssemble::o_return() {

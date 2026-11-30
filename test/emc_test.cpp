@@ -70,6 +70,19 @@ bool resolvesJumpLabels()
     return encoded.str().ends_with(bytecode);
 }
 
+bool serializesInstructionOperands()
+{
+    std::istringstream source(
+        "[Team]\n[Normal]\npush 255\npush 256\npushWord 4660\npushreg 3\npopreg 7\n"
+        "spadd 2\nspsub 1\nnegate 0\nevaluate Add\nexecute Delay\npopret (Return)\n");
+    std::ostringstream encoded;
+    eastwood::EmcFileAssemble assembler(source, encoded);
+    const std::string bytecode(
+        "\x44\xff\x24\x00\x01\x00\x23\x00\x12\x34\x45\x03\x49\x07"
+        "\x4c\x02\x4d\x01\x50\x00\x51\x08\x4e\x00\x48\x01", 26);
+    return assembler.execute() && encoded.str().ends_with(bytecode);
+}
+
 int main()
 {
     std::istringstream source("[Team]\n[Normal]\npush 42\npushWord 4660\ngoto done\npush 7\ndone:\npopret (Return)\n");
@@ -109,6 +122,10 @@ int main()
     }
     if (!resolvesJumpLabels()) {
         std::cerr << "EMC forward or backward jump encoding changed unexpectedly\n";
+        return 1;
+    }
+    if (!serializesInstructionOperands()) {
+        std::cerr << "EMC operand encoding changed unexpectedly\n";
         return 1;
     }
 }
