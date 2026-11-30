@@ -86,6 +86,27 @@ class SmokeTest(unittest.TestCase):
         self.run_cli("--cps", source, "--scale", "hq4x", "-o", output)
         self.assertEqual(output.read_bytes(), bmp)
 
+    def test_bmp_bytes_match_source_pixels(self):
+        image = CpsFile((FIXTURES / "palette.cps").read_bytes()).getSurface()
+        for surface, pixel_offset in ((image, 1078), (image.getScaled(SuperXbr2X), 54)):
+            with self.subTest(bpp=surface.bpp):
+                bmp = surface.saveBMP()
+                self.assertIs(type(bmp), bytes)
+                self.assertEqual(struct.unpack_from("<I", bmp, 2)[0], len(bmp))
+                self.assertEqual(struct.unpack_from("<I", bmp, 10)[0], pixel_offset)
+                pitch = surface.width * (surface.bpp // 8)
+                stride = (pitch + 3) & ~3
+                self.assertEqual(len(bmp), pixel_offset + stride * surface.height)
+                pixels = surface.getPixels()
+                for row in (0, surface.height // 2, surface.height - 1):
+                    scanline = pixels[row * pitch:(row + 1) * pitch]
+                    if surface.bpp == 24:
+                        bgr = bytearray(pitch)
+                        bgr[::3], bgr[1::3], bgr[2::3] = scanline[2::3], scanline[1::3], scanline[::3]
+                        scanline = bytes(bgr)
+                    start = pixel_offset + (surface.height - 1 - row) * stride
+                    self.assertEqual(bmp[start:start + stride], scanline + bytes(stride - pitch))
+
     def test_surface_memoryview_lifetime_and_layout(self):
         data = (FIXTURES / "palette.cps").read_bytes()
         for scaler in (None, SuperXbr2X):
