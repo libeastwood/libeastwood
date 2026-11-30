@@ -35,3 +35,7 @@ add_test(NAME voc-pcm-blocks COMMAND eastwood-voc-test)
 add_executable(eastwood-cps-test cps_test.cpp)
 target_link_libraries(eastwood-cps-test PRIVATE eastwood)
 add_test(NAME cps-indexed COMMAND eastwood-cps-test)
+
+add_executable(eastwood-map-test map_test.cpp)
+target_link_libraries(eastwood-map-test PRIVATE eastwood)
+add_test(NAME map-tile-rows COMMAND eastwood-map-test)
