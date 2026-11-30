@@ -1097,6 +1097,16 @@ class SmokeTest(unittest.TestCase):
         self.assertEqual(strings.getString(0), "x" * 255 + "\xe4" + "th" * 259 + "\n")
         self.assertEqual(strings.getString(1), "next")
 
+    def test_stringfile_uncompressed_across_blocks(self):
+        # Split the first string and a separator run across two read boundaries.
+        first, last = b"A" * 4097, b"LAST"
+        raw = b"\x02" + first + b"\0\x80" * 2049 + last
+        strings = StringFile(raw)
+        self.assertEqual(strings.size, 3)
+        self.assertEqual(strings.getString(0), first.decode("ascii"))
+        self.assertEqual(strings.getString(1), "LAST")
+        self.assertEqual(strings.getString(2), "")
+
     def test_stringfile_input_exporters_are_not_retained(self):
         packed = struct.pack("<3H", 6, 9, 11) + b"A\x1b\x02B\x00"
         original_references = sys.getrefcount(packed)
