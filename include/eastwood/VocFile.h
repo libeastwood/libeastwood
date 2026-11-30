@@ -12,14 +12,10 @@ class VocFile
 	VocFile(std::istream &stream);
 	~VocFile();
 
-	/**
-	  Try to load a VOC from the stream. Returns a pointer to Mix_Chunk.
-	  It is the callers responsibility to deallocate that data again later on
-	  with Mix_FreeChunk()!
-	  \param	stream	The stream to load load VOC from. The sample is loaded from this VOC-File.
-	  \param	quality	Interpolator type, 0 gives best quality, 4 is fastest. (see libsamplerate API)
-	  \return	a pointer to the sample as a Mix_Chunk. nullptr is returned on errors.
-	  */
+        /**
+         * Decode the VOC into an owning Sound. The input stream must remain
+         * alive and seekable; decoding restarts at its beginning.
+         */
 	Sound getSound();
 
     private:

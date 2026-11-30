@@ -733,6 +733,14 @@ class SmokeTest(unittest.TestCase):
 
         return header + b"".join(map(data_block, (pcm, *additional_blocks))) + b"\x00"
 
+    def test_voc_header_versions_and_wrapper(self):
+        pcm = b"\x10\x80\xf0"
+        for version in (0x0100, 0x010a, 0x0114):
+            voc = self.make_voc(pcm, version)
+            for prefix in (b"", b"VTLK\x00\x00\x00\x00"):
+                with self.subTest(version=hex(version), wrapped=bool(prefix)):
+                    self.assertEqual(VocFile(prefix + voc).getSound().getBuffer(), pcm)
+
     def test_voc_to_wav(self):
         pcm = b"\x00\x40\x80\xc0\xff"
         voc = self.make_voc(pcm)
