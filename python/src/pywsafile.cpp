@@ -1,11 +1,7 @@
 #include <memory>
-#include <sstream>
 #include <stdexcept>
-#include <version>
-#if defined(__cpp_lib_spanstream)
-#include <spanstream>
-#endif
 #include "pyeastwood.h"
+#include "pyinputstream.h"
 #include <structmember.h>
 
 #include "eastwood/StdDef.h"
@@ -59,32 +55,15 @@ WsaFile_init(Py_WsaFile *self, PyObject *args)
     }
 
     try {
-        // Keep the stream alive for the native Decode base. Only exact
-        // bytes are safe to pin without changing the input snapshot semantics.
-        PyObject* streamBytes = nullptr;
-        std::unique_ptr<std::istream> stream;
-        const auto* bytes = static_cast<const char*>(data.view.buf);
-        const auto length = static_cast<std::size_t>(data.view.len);
-#if defined(__cpp_lib_spanstream)
-        if (PyBytes_CheckExact(data.view.obj)) {
-            stream = std::make_unique<std::ispanstream>(
-                std::span(bytes, length));
-            streamBytes = data.view.obj;
-        }
-#endif
-        if (!stream)
-            stream = std::make_unique<std::istringstream>(
-                std::string(bytes, length), std::ios::binary);
+        // The decoder borrows this stream, including for deferred reads.
+        auto stream = pyEastwood::openInputStream(data.view);
         auto decoder = std::make_unique<WsaFile>(*stream, *palette,
             firstFrame ? *firstFrame : Surface{});
         const auto size = decoder->size();
         const auto fpms = decoder->getFramesPer1024ms();
-        Py_XINCREF(streamBytes);
         delete self->wsaFile;
         delete self->stream;
-        Py_XDECREF(self->streamBytes);
         self->stream = stream.release();
-        self->streamBytes = streamBytes;
         self->wsaFile = decoder.release();
         self->size = size;
         self->fpms = fpms;
@@ -107,7 +86,6 @@ WsaFile_alloc(PyTypeObject *type, Py_ssize_t nitems)
         return nullptr;
     self->wsaFile = nullptr;
     self->stream = nullptr;
-    self->streamBytes = nullptr;
     self->size = 0;
     self->fpms = 0;
 
@@ -119,7 +97,6 @@ WsaFile_dealloc(Py_WsaFile *self)
 {
     delete self->wsaFile;
     delete self->stream;
-    Py_XDECREF(self->streamBytes);
     Py_TYPE(self)->tp_free(reinterpret_cast<PyObject*>(self));
 }
 

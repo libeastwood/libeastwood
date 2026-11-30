@@ -176,6 +176,23 @@ class SmokeTest(unittest.TestCase):
         needs_palette.clear()
         self.assertEqual(cps_file.getSurface().getPixels(), bytes([3]) * 64000)
 
+    def test_cps_deferred_bytes_stream(self):
+        original = (FIXTURES / "palette.cps").read_bytes()
+        expected = CpsFile(original).getSurface().getPixels()
+        image = CpsFile(original)
+        del original
+
+        with self.assertRaisesRegex(ValueError, "Invalid file size"):
+            image.__init__(b"", PalFile(bytes(768)).getPalette())
+        self.assertEqual(image.getSurface().getPixels(), expected)
+
+        mutable = bytearray((FIXTURES / "palette.cps").read_bytes())
+        view = memoryview(mutable).toreadonly()
+        image.__init__(view)
+        view.release()
+        mutable.clear()
+        self.assertEqual(image.getSurface().getPixels(), expected)
+
     def test_palette_interrupted_copy(self):
         complete = (FIXTURES / "temperat.pal").read_bytes()
         self.assertEqual(len(complete), 768)
