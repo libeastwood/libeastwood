@@ -83,8 +83,19 @@ class AdlibDriver {
 	AdlibDriver(Copl *opl, bool v2);
 	~AdlibDriver();
 
-	int callback(int opcode, ...);
-	void callback();
+	enum class ProgramByte { Channel = 0, Priority = 1, ExtraLevel3 = 3 };
+	static constexpr uint8_t controlChannel = 9;
+
+	void initializePlayback();
+	void tick();
+	void queueProgram(uint16_t programId);
+	void stopAllChannels();
+	bool isChannelPlaying(int channel) const { return _channels[channel].dataptr != nullptr; }
+	bool hasActiveChannels() const;
+	bool hasPendingStart() const { return (_flags & pendingStart) != 0; }
+	uint8_t soundTrigger() const { return _soundTrigger; }
+	uint8_t readProgramByte(uint16_t programId, ProgramByte field);
+	void writeProgramByte(uint16_t programId, ProgramByte field, uint8_t value);
 	uint8_t *takeSoundData(std::unique_ptr<uint8_t[]> data) noexcept {
 	    _soundData = std::move(data);
 	    return _soundData.get();
@@ -96,7 +107,7 @@ class AdlibDriver {
 	// 		memset(buffer, 0, sizeof(int16_t) * numSamples);
 	// 		while (samplesLeft) {
 	// 			if (!_samplesTillCallback) {
-	// 				callback();
+	// 				tick();
 	// 				_samplesTillCallback = _samplesPerCallback;
 	// 				_samplesTillCallbackRemainder += _samplesPerCallbackRemainder;
 	// 				if (_samplesTillCallbackRemainder >= CALLBACKS_PER_SECOND) {
@@ -119,34 +130,6 @@ class AdlibDriver {
 	// 	int getRate() const { return _mixer->getOutputRate(); }
 
 	void setSyncJumpMask(uint16_t mask) { _syncJumpMask = mask; }
-
-	struct OpcodeEntry {
-	    typedef int (AdlibDriver::*DriverOpcode)(va_list &list);
-	    DriverOpcode function;
-	    const char *name;
-	};
-
-	void setupOpcodeList();
-	const OpcodeEntry *_opcodeList;
-	int _opcodesEntries;
-
-	int snd_ret0x100(va_list &list);
-	int snd_ret0x1983(va_list &list);
-	int snd_initDriver(va_list &list);
-	int snd_deinitDriver(va_list &list);
-	int snd_unkOpcode1(va_list &list);
-	int snd_startSong(va_list &list);
-	int snd_isChannelPlaying(va_list &list);
-	int snd_unkOpcode3(va_list &list);
-	int snd_readByte(va_list &list);
-	int snd_writeByte(va_list &list);
-	int snd_getSoundTrigger(va_list &list);
-	int snd_unkOpcode4(va_list &list);
-	int snd_dummy(va_list &list);
-	int snd_getNullvar4(va_list &list);
-	int snd_setNullvar3(va_list &list);
-	int snd_setFlag(va_list &list);
-	int snd_clearFlag(va_list &list);
 
 	// These variables have not yet been named, but some of them are partly
 	// known nevertheless:
@@ -404,6 +387,8 @@ class AdlibDriver {
 	uint8_t _unkValue19;
 	uint8_t _unkValue20;
 
+	static constexpr int initialPlaybackFlag = 4;
+	static constexpr int pendingStart = 8;
 	int _flags;
 
 	std::unique_ptr<uint8_t[]> _soundData;
@@ -441,7 +426,7 @@ class AdlibDriver {
 };
 
 AdlibDriver::AdlibDriver(Copl *newopl, bool v2) :
-    _opcodeList(nullptr), _opcodesEntries(0), _parserOpcodeTable(nullptr), _parserOpcodeTableSize(0),
+    _parserOpcodeTable(nullptr), _parserOpcodeTableSize(0),
     _samplesPerCallback(0), _samplesPerCallbackRemainder(0), _samplesTillCallback(0),
     _samplesTillCallbackRemainder(0), _lastProcessed(0), _flagTrigger(0), _curChannel(0),
     _soundTrigger(0), _soundsPlaying(0), _rnd(0x1234), _unkValue1(0), _unkValue2(0), _unkValue3(0xff),
@@ -451,7 +436,6 @@ AdlibDriver::AdlibDriver(Copl *newopl, bool v2) :
     _soundData(nullptr), _vibratoAndAMDepthBits(0), _rhythmSectionBits(0), _curRegOffset(0), _tempo(0),
     _tablePtr1(0), _tablePtr2(0), _syncJumpMask(0),  _v2(v2), opl(newopl)
 {
-    setupOpcodeList();
     setupParserOpcodeTable();
 
     memset(_channels, 0, sizeof(_channels));
@@ -485,162 +469,54 @@ AdlibDriver::~AdlibDriver() {
 #endif
 }
 
-int AdlibDriver::callback(int opcode, ...) {
-    // 	lock();
-    if (opcode >= _opcodesEntries || opcode < 0) {
-	LOG_WARNING("calling unknown opcode '%d'", opcode);
-	return 0;
-    }
-
-    LOG_INFO("Calling opcode '%s' (%d)", _opcodeList[opcode].name, opcode);
-
-    va_list args;
-    va_start(args, opcode);
-    int returnValue = (this->*(_opcodeList[opcode].function))(args);
-    va_end(args);
-    // 	unlock();
-    return returnValue;
-}
-
-// Opcodes
-
-int AdlibDriver::snd_ret0x100(__attribute__((unused)) va_list &list) {
-    return 0x100;
-}
-
-int AdlibDriver::snd_ret0x1983(__attribute__((unused)) va_list &list) {
-    return 0x1983;
-}
-
-int AdlibDriver::snd_initDriver(__attribute__((unused)) va_list &list) {
+void AdlibDriver::initializePlayback() {
     _lastProcessed = _soundsPlaying = 0;
     resetAdlibState();
-    return 0;
+    _flags |= initialPlaybackFlag;
 }
 
-int AdlibDriver::snd_deinitDriver(__attribute__((unused)) va_list &list) {
-    resetAdlibState();
-    return 0;
-}
-
-int AdlibDriver::snd_unkOpcode1(__attribute__((unused)) va_list &list) {
-    LOG_WARNING("unimplemented: %s", __func__);
-    return 0;
-}
-
-int AdlibDriver::snd_startSong(va_list &list) {
-    int songId = va_arg(list, int);
-    _flags |= 8;
+void AdlibDriver::queueProgram(uint16_t programId) {
+    _flags |= pendingStart;
     _flagTrigger = 1;
 
-    uint8_t *ptr = getProgram(songId);
-    uint8_t chan = *ptr;
+    const auto channel = readProgramByte(programId, ProgramByte::Channel);
+    if (programId != 0 && (_flags & (channel == controlChannel ? 2 : 1)))
+        return;
 
-    if ((songId << 1) != 0) {
-	if (chan == 9) {
-	    if (_flags & 2)
-		return 0;
-	} else {
-	    if (_flags & 1)
-		return 0;
-	}
-    }
-
-    _soundIdTable[_soundsPlaying++] = songId;
+    _soundIdTable[_soundsPlaying++] = static_cast<uint8_t>(programId);
     _soundsPlaying &= 0x0F;
-
-    return 0;
 }
 
-int AdlibDriver::snd_isChannelPlaying(va_list &list) {
-    int channel = va_arg(list, int);
-    if (_channels[channel].dataptr)
-	return 1;
-    return 0;
+bool AdlibDriver::hasActiveChannels() const {
+    for (const auto &channel : _channels)
+        if (channel.dataptr)
+            return true;
+    return false;
 }
 
-int AdlibDriver::snd_unkOpcode3(va_list &list) {
-    int value = va_arg(list, int);
-    int loop = value;
-    if (value < 0) {
-	value = 0;
-	loop = 9;
+void AdlibDriver::stopAllChannels() {
+    for (int index = 0; index <= controlChannel; ++index) {
+        _curChannel = index;
+        auto &channel = _channels[index];
+        channel.priority = 0;
+        channel.dataptr = nullptr;
+        if (index != controlChannel)
+            noteOff(channel);
     }
-    loop -= value;
-    ++loop;
-
-    while (loop--) {
-	_curChannel = value;
-	Channel &channel = _channels[_curChannel];
-	channel.priority = 0;
-	channel.dataptr = 0;
-	if (value != 9)
-	    noteOff(channel);
-	++value;
-    }
-
-    return 0;
 }
 
-int AdlibDriver::snd_readByte(va_list &list) {
-    int a = va_arg(list, int);
-    int b = va_arg(list, int);
-    uint8_t *ptr = getProgram(a) + b;
-    return *ptr;
+uint8_t AdlibDriver::readProgramByte(uint16_t programId, ProgramByte field) {
+    return getProgram(programId)[static_cast<int>(field)];
 }
 
-int AdlibDriver::snd_writeByte(va_list &list) {
-    int a = va_arg(list, int);
-    int b = va_arg(list, int);
-    int c = va_arg(list, int);
-    uint8_t *ptr = getProgram(a) + b;
-    uint8_t oldValue = *ptr;
-    *ptr = static_cast<uint8_t>(c);
-    return oldValue;
+void AdlibDriver::writeProgramByte(uint16_t programId, ProgramByte field, uint8_t value) {
+    getProgram(programId)[static_cast<int>(field)] = value;
 }
 
-int AdlibDriver::snd_getSoundTrigger(__attribute__((unused)) va_list &list) {
-    return _soundTrigger;
-}
-
-int AdlibDriver::snd_unkOpcode4(__attribute__((unused)) va_list &list) {
-    LOG_WARNING("unimplemented: %s", __func__);
-    return 0;
-}
-
-int AdlibDriver::snd_dummy(__attribute__((unused)) va_list &list) {
-    return 0;
-}
-
-int AdlibDriver::snd_getNullvar4(__attribute__((unused)) va_list &list) {
-    LOG_WARNING("unimplemented: %s", __func__);
-    return 0;
-}
-
-int AdlibDriver::snd_setNullvar3(__attribute__((unused)) va_list &list) {
-    LOG_WARNING("unimplemented: %s", __func__);
-    return 0;
-}
-
-int AdlibDriver::snd_setFlag(va_list &list) {
-    int oldFlags = _flags;
-    _flags |= va_arg(list, int);
-    return oldFlags;
-}
-
-int AdlibDriver::snd_clearFlag(va_list &list) {
-    int oldFlags = _flags;
-    _flags &= ~(va_arg(list, int));
-    return oldFlags;
-}
-
-// timer callback
-
-void AdlibDriver::callback() {
-    // 	lock();
+void AdlibDriver::tick() {
     --_flagTrigger;
     if (_flagTrigger < 0)
-	_flags &= ~8;
+	_flags &= ~pendingStart;
     setupPrograms();
     executePrograms();
 
@@ -1298,7 +1174,7 @@ int AdlibDriver::update_setupProgram(__attribute__((unused)) uint8_t *&dataptr, 
 
     if (priority >= channel2.priority) {
 	_flagTrigger = 1;
-	_flags |= 8;
+	_flags |= pendingStart;
 	initChannel(channel2);
 	channel2.priority = priority;
 	channel2.dataptr = ptr;
@@ -1890,32 +1766,6 @@ int AdlibDriver::updateCallback56(uint8_t *&dataptr, Channel &channel, uint8_t v
 
 #define COMMAND(x) { &AdlibDriver::x, #x }
 
-void AdlibDriver::setupOpcodeList() {
-    static const OpcodeEntry opcodeList[] = {
-	COMMAND(snd_ret0x100),
-	COMMAND(snd_ret0x1983),
-	COMMAND(snd_initDriver),
-	COMMAND(snd_deinitDriver),
-	COMMAND(snd_dummy), // Retain the legacy opcode numbering.
-	COMMAND(snd_unkOpcode1),
-	COMMAND(snd_startSong),
-	COMMAND(snd_isChannelPlaying),
-	COMMAND(snd_unkOpcode3),
-	COMMAND(snd_readByte),
-	COMMAND(snd_writeByte),
-	COMMAND(snd_getSoundTrigger),
-	COMMAND(snd_unkOpcode4),
-	COMMAND(snd_dummy),
-	COMMAND(snd_getNullvar4),
-	COMMAND(snd_setNullvar3),
-	COMMAND(snd_setFlag),
-	COMMAND(snd_clearFlag)
-    };
-
-    _opcodeList = opcodeList;
-    _opcodesEntries = ARRAYSIZE(opcodeList);
-}
-
 void AdlibDriver::setupParserOpcodeTable() {
     static const ParserOpcode parserOpcodeTable[] = {
 	// 0
@@ -2250,12 +2100,11 @@ void CadlPlayer::init() {
 	_numSoundTriggers = _kyra1NumSoundTriggers;
     }
 
-    _driver->callback(2);
-    _driver->callback(16, int(4));
+    _driver->initializePlayback();
 }
 
 void CadlPlayer::process() {
-    uint8_t trigger = _driver->callback(11);
+    uint8_t trigger = _driver->soundTrigger();
 
     if (trigger < _numSoundTriggers) {
 	int soundId = _soundTriggers[trigger];
@@ -2292,7 +2141,7 @@ void CadlPlayer::haltTrack() {
 #endif
 
 bool CadlPlayer::isPlaying() {
-    return _driver->callback(7, int(0)) != 0;
+    return _driver->isChannelPlaying(0);
 }
 
 void CadlPlayer::playSoundEffect(uint8_t track) {
@@ -2321,14 +2170,16 @@ void CadlPlayer::play(uint8_t track) {
     }
 #endif
 
-    while ((_driver->callback(16, 0) & 8)) {
+    while (_driver->hasPendingStart()) {
 	// We call the system delay and not the game delay to avoid concurrency issues.
 	delayMillis(10);
     }
+    using Byte = AdlibDriver::ProgramByte;
     if (_sfxPlayingSound != -1) {
-	// Restore the sounds's normal values.
-	_driver->callback(10, _sfxPlayingSound, int(1), int(_sfxPriority));
-	_driver->callback(10, _sfxPlayingSound, int(3), int(_sfxFourthByteOfSong));
+	// Restore the sound's normal values.
+	const auto previous = static_cast<uint16_t>(_sfxPlayingSound);
+	_driver->writeProgramByte(previous, Byte::Priority, _sfxPriority);
+	_driver->writeProgramByte(previous, Byte::ExtraLevel3, _sfxFourthByteOfSong);
 	_sfxPlayingSound = -1;
     }
 
@@ -2337,12 +2188,12 @@ void CadlPlayer::play(uint8_t track) {
 	_vm->pauseEngine(true);
 #endif
 
-    int chan = _driver->callback(9, soundId, int(0));
+    const auto channel = _driver->readProgramByte(soundId, Byte::Channel);
 
-    if (chan != 9) {
+    if (channel != AdlibDriver::controlChannel) {
 	_sfxPlayingSound = soundId;
-	_sfxPriority = _driver->callback(9, soundId, int(1));
-	_sfxFourthByteOfSong = _driver->callback(9, soundId, int(3));
+	_sfxPriority = _driver->readProgramByte(soundId, Byte::Priority);
+	_sfxFourthByteOfSong = _driver->readProgramByte(soundId, Byte::ExtraLevel3);
 
 	// In the cases I've seen, the mysterious fourth byte has been
 	// the parameter for the update_setExtraLevel3() callback.
@@ -2357,12 +2208,12 @@ void CadlPlayer::play(uint8_t track) {
 
 	int newVal = ((((-_sfxFourthByteOfSong) + 63) * 0xFF) >> 8) & 0xFF;
 	newVal = -newVal + 63;
-	_driver->callback(10, soundId, int(3), newVal);
+	_driver->writeProgramByte(soundId, Byte::ExtraLevel3, static_cast<uint8_t>(newVal));
 	newVal = ((_sfxPriority * 0xFF) >> 8) & 0xFF;
-	_driver->callback(10, soundId, int(1), newVal);
+	_driver->writeProgramByte(soundId, Byte::Priority, static_cast<uint8_t>(newVal));
     }
 
-    _driver->callback(6, soundId);
+    _driver->queueProgram(soundId);
 }
 
 // void CadlPlayer::beginFadeOut() {
@@ -2397,13 +2248,12 @@ bool CadlPlayer::load(std::istream &stream)
         // Playback channels and queued programs refer to the old file. A
         // fresh driver drops all of that state before releasing its data.
         auto driver = std::make_unique<AdlibDriver>(_opl, _v2);
-        _driver->callback(8, -1);
-        driver->callback(2);
-        driver->callback(16, 4);
+        _driver->stopAllChannels();
+        driver->initializePlayback();
         delete _driver;
         _driver = driver.release();
     } else {
-        _driver->callback(8, -1);
+        _driver->stopAllChannels();
     }
 
     _soundDataPtr = _driver->takeSoundData(std::move(sound));
@@ -2435,18 +2285,8 @@ unsigned int CadlPlayer::getsubsongs()
 
 bool CadlPlayer::update()
 {
-    bool songend = true;
-
-    //   if(_trackEntries[cursubsong] == 0xff)
-    //     return false;
-
-    _driver->callback();
-
-    for(int i = 0; i < 10; i++)
-	if(_driver->_channels[i].dataptr != nullptr)
-	    songend = false;
-
-    return !songend;
+    _driver->tick();
+    return _driver->hasActiveChannels();
 }
 
 void CadlPlayer::unk1() {
