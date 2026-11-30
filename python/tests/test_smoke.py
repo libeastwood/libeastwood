@@ -977,7 +977,8 @@ class SmokeTest(unittest.TestCase):
 
     def test_emc_cli_roundtrip(self):
         source = self.directory / "example.txt"
-        source.write_bytes(b"[Team]\n[Normal]\npush 42\npopret (Return)\n")
+        source.write_bytes(b"[Team]\n[Normal]\npush 42\npushWord 4660\ngoto done\n"
+                           b"push 7\ndone:\npopret (Return)\n")
         encoded = self.directory / "example.emc"
         listing = self.directory / "listing.txt"
         reencoded = self.directory / "roundtrip.emc"
@@ -987,6 +988,9 @@ class SmokeTest(unittest.TestCase):
         text = listing.read_text()
         self.assertTrue(text.startswith("[Team]"))
         self.assertRegex(text, r"push\s+42\b")
+        self.assertRegex(text, r"pushWord\s+4660\b")
+        self.assertRegex(text, r"goto\s+l5\b")
+        self.assertIn("\nl5:\n", text)
         self.assertRegex(text, r"popret\s+\(Return\)")
         self.run_cli("--emc", listing, "--assemble", "-o", reencoded)
         self.assertEqual(reencoded.read_bytes(), encoded.read_bytes())
