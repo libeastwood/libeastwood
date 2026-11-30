@@ -19,10 +19,12 @@ std::streamoff remainingBytes(std::istream &stream)
 
 uint32_t readIffWord(std::istream &stream)
 {
-    uint32_t value;
-    if (!stream.read(reinterpret_cast<char*>(&value), sizeof(value)))
+    unsigned char bytes[4];
+    if (!stream.read(reinterpret_cast<char*>(bytes), sizeof(bytes)))
         throw(Exception(LOG_ERROR, __FUNCTION__, "Incomplete IFF chunk header"));
-    return be32toh(value);
+    return (static_cast<uint32_t>(bytes[0]) << 24) |
+           (static_cast<uint32_t>(bytes[1]) << 16) |
+           (static_cast<uint32_t>(bytes[2]) << 8) | bytes[3];
 }
 
 std::streambuf *getBuffer(std::istream &stream, size_t size)
