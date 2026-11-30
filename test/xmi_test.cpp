@@ -1,10 +1,12 @@
 #include <eastwood/IStream.h>
 #include <eastwood/XmiFile.h>
 
+#include <algorithm>
 #include <iostream>
 #include <sstream>
 #include <streambuf>
 #include <string>
+#include <string_view>
 
 namespace {
 
@@ -26,6 +28,46 @@ private:
         return count;
     }
 };
+
+class LimitedOutput : public std::streambuf {
+public:
+    explicit LimitedOutput(std::streamsize limit) : remaining_(limit) {}
+    std::string bytes;
+
+private:
+    std::streamsize xsputn(const char *data, std::streamsize count) override
+    {
+        const auto accepted = std::min(count, remaining_);
+        remaining_ -= accepted;
+        bytes.append(data, static_cast<std::size_t>(accepted));
+        return accepted;
+    }
+
+    std::streamsize remaining_;
+};
+
+bool failedWritesAreReported(eastwood::XmiFile &file, std::string_view midi)
+{
+    // Enough room for both headers and the first few event bytes.
+    constexpr std::streamsize limit = 25;
+    LimitedOutput limited(limit);
+    std::ostream output(&limited);
+    if (file.retrieve(0, output) != -1 || !output.bad() ||
+        limited.bytes != midi.substr(0, limit))
+        return false;
+    if (file.retrieve(0, output) != -1 || limited.bytes.size() != limit)
+        return false;
+
+    LimitedOutput blocked(0);
+    std::ostream throwing(&blocked);
+    throwing.exceptions(std::ios::badbit);
+    try {
+        file.retrieve(0, throwing);
+    } catch (const std::ios_base::failure &) {
+        return throwing.bad() && blocked.bytes.empty();
+    }
+    return false;
+}
 
 } // namespace
 
@@ -59,6 +101,10 @@ int main()
     pipe.exceptions(std::ios::failbit | std::ios::badbit);
     if (file.retrieve(0, pipe) != bytes || buffer.bytes != output.str()) {
         std::cerr << "MIDI bytes changed when writing to a non-seekable stream\n";
+        return 1;
+    }
+    if (!failedWritesAreReported(file, std::string_view(midi, sizeof(midi) - 1))) {
+        std::cerr << "MIDI export did not report a failed stream write\n";
         return 1;
     }
 }

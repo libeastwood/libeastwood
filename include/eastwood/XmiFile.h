@@ -64,7 +64,8 @@ class   XmiFile
 	    return info.tracks;
 	};
 
-	// Retrieve it to a data source
+	// Write one MIDI track. Returns the number of bytes, or -1 on stream
+	// failure. Stream exceptions propagate; flushing is the caller's job.
 	int32_t retrieve(uint32_t track, std::ostream &dest);
 
     protected:

@@ -91,6 +91,9 @@ int32_t XmiFile::retrieve(uint32_t track, std::ostream &dest)
     if (track >= info.tracks)
         throw(Exception(LOG_ERROR, __FUNCTION__, "Can't retrieve MIDI data, track out of range"));
 
+    if (!dest)
+        return -1;
+
     // Stage only the track payload so the caller's stream need not be seekable.
     std::ostringstream payload(std::ios::binary);
     payload.exceptions(std::ios::badbit | std::ios::failbit);
@@ -109,7 +112,7 @@ int32_t XmiFile::retrieve(uint32_t track, std::ostream &dest)
     dest.write("MTrk", 4);
     writeU32BE(dest, static_cast<uint32_t>(bytes.size()));
     dest.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-    return headerBytes + static_cast<int32_t>(bytes.size());
+    return dest ? headerBytes + static_cast<int32_t>(bytes.size()) : -1;
 }
 
 // Sets current to the new event and updates list
