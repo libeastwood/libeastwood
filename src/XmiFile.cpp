@@ -21,6 +21,7 @@
 
 #include "eastwood/XmiFile.h"
 
+#include <array>
 #include <limits>
 #include <sstream>
 
@@ -193,18 +194,17 @@ static uint32_t readXmiDelta(std::istream &chunk)
 
 void XmiFile::putVLQ(std::ostream &dest, uint32_t value)
 {
-    int32_t buffer;
-    int32_t i = 1;
-    buffer = value & 0x7F;
-    while (value >>= 7) {
-	buffer <<= 8;
-	buffer |= ((value & 0x7F) | 0x80);
-	i++;
-    }
-    for (int32_t j = 0; j < i; j++) {
-	dest.put(buffer & 0xFF);
-	buffer >>= 8;
-    }
+    // A MIDI VLQ is at most four 7-bit groups.
+    if (value > 0x0fffffff)
+        throw(Exception(LOG_ERROR, __FUNCTION__, "MIDI variable-length value is too large"));
+
+    std::array<unsigned char, 4> bytes;
+    auto *first = bytes.data() + bytes.size();
+    *--first = static_cast<unsigned char>(value & 0x7f);
+    while ((value >>= 7) != 0)
+        *--first = static_cast<unsigned char>((value & 0x7f) | 0x80);
+
+    dest.write(reinterpret_cast<const char*>(first), bytes.data() + bytes.size() - first);
 }
 
 // Converts Events

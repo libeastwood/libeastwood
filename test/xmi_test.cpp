@@ -107,6 +107,34 @@ bool exportsMultipleTracksIndependently()
            matches(1, {second, sizeof(second) - 1});
 }
 
+bool noteDurationAtVlqBoundary()
+{
+    // XMI time is scaled by three, so 42 and 43 XMI ticks export as
+    // 126 and 129 MIDI ticks, straddling the one-byte VLQ limit.
+    for (unsigned char ticks : {42, 43}) {
+        char xmi[] =
+            "FORM\x00\x00\x00\x14" "XMID"
+            "EVNT\x00\x00\x00\x08" "\x90\x3c\x64\x00\x2c\xff\x2f\x00";
+        xmi[23] = static_cast<char>(ticks);
+        std::stringbuf buffer(std::string(xmi, sizeof(xmi) - 1), std::ios::in | std::ios::binary);
+        eastwood::IStream input(&buffer);
+        eastwood::XmiFile file(input);
+        std::ostringstream output(std::ios::binary);
+        constexpr char oneByte[] =
+            "MThd\x00\x00\x00\x06\x00\x00\x00\x01\x00\x3c"
+            "MTrk\x00\x00\x00\x0b" "\x00\x90\x3c\x64\x7e\x3c\x00\x06\xff\x2f\x00";
+        constexpr char twoBytes[] =
+            "MThd\x00\x00\x00\x06\x00\x00\x00\x01\x00\x3c"
+            "MTrk\x00\x00\x00\x0c" "\x00\x90\x3c\x64\x81\x01\x3c\x00\x03\xff\x2f\x00";
+        const auto expected = ticks == 42 ? std::string_view(oneByte, sizeof(oneByte) - 1)
+                                          : std::string_view(twoBytes, sizeof(twoBytes) - 1);
+        if (file.retrieve(0, output) != static_cast<int32_t>(expected.size()) ||
+            output.view() != expected)
+            return false;
+    }
+    return true;
+}
+
 } // namespace
 
 int main()
@@ -147,6 +175,10 @@ int main()
     }
     if (!exportsMultipleTracksIndependently()) {
         std::cerr << "XMI directory did not export both tracks independently\n";
+        return 1;
+    }
+    if (!noteDurationAtVlqBoundary()) {
+        std::cerr << "MIDI note duration changed at the VLQ byte boundary\n";
         return 1;
     }
 }
