@@ -191,7 +191,7 @@ bool EmcFileDisassemble::scriptDisassemble() {
 		_outputStream << std::setw(20) << std::left << _opcodes[_opcodeCurrent].description;
 
 	    // Excute opcode
-	    (this->*_opcodes[_opcodeCurrent].function)();
+	    dispatchOpcode(_opcodes[_opcodeCurrent].function);
 
 	    //_outputStream  << setw(20) << " ";
 	    //_outputStream  << hex << uppercase << "S: 0x" << _stackCount << std::endl;
@@ -338,7 +338,7 @@ void EmcFileDisassemble::o_execute() {
     if(!_modePreProcess)
 	_outputStream << std::left << _opcodesExecute[ _scriptData ].description << " ";
 
-    (this->*_opcodesExecute[ _scriptData ].function)();
+    dispatchOpcode(_opcodesExecute[ _scriptData ].function);
 }
 
 void EmcFileDisassemble::o_ifnotgoto() {
@@ -381,7 +381,7 @@ void EmcFileDisassemble::o_evaluate() {
     if(!_modePreProcess)
 	_outputStream << _opcodesEvaluate[ _scriptData ].description;
 
-    (this->*_opcodesEvaluate[ _scriptData ].function)();
+    dispatchOpcode(_opcodesEvaluate[ _scriptData ].function);
 }
 
 void EmcFileDisassemble::o_return() {

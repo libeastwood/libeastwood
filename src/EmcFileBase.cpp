@@ -48,6 +48,12 @@ EmcFileBase::~EmcFileBase() {
 	delete [] _headerPointers;
 }
 
+// Invoke base-class virtual handlers through the matching base subobject.
+void EmcFileBase::dispatchOpcode(opcodefuncPtr handler)
+{
+    (this->*handler)();
+}
+
 // Search the opcode table for a string opcode name
 uint16_t EmcFileBase::scriptOpcodeFind(std::string opcodeStr, const _Opcode *opcodes) {
     const _Opcode *opcode;
@@ -72,9 +78,10 @@ void EmcFileBase::opcodesSetup(std::string currentLine) {
 	"Flee",
 	"Kamikaze",
 	"Guard",
-	"Unknown"
+	"Unknown",
+	nullptr
     };
-    static const auto houseSize = sizeof(nameTeams)/sizeof(*nameTeams);
+    static const auto houseSize = sizeof(nameTeams)/sizeof(*nameTeams) - 1;
 
     static const char *nameStructures[] = {
 	"Concrete",
@@ -95,9 +102,10 @@ void EmcFileBase::opcodesSetup(std::string currentLine) {
 	"Turret",
 	"R-Turret",
 	"SpiceSilo",
-	"Outpost"
+	"Outpost",
+	nullptr
     };
-    static const auto structureSize = sizeof(nameStructures)/sizeof(*nameStructures);
+    static const auto structureSize = sizeof(nameStructures)/sizeof(*nameStructures) - 1;
 
     static const char *nameUnits[] = {
 	"Carryall",
@@ -126,9 +134,10 @@ void EmcFileBase::opcodesSetup(std::string currentLine) {
 	"Bullet",
 	"SonicBlast",
 	"Sandworm",
-	"Frigate"
+	"Frigate",
+	nullptr
     };
-    static const auto unitSize = sizeof(nameUnits)/sizeof(*nameUnits);
+    static const auto unitSize = sizeof(nameUnits)/sizeof(*nameUnits) - 1;
 
 
 #define OPCODE(x) { #x, &EmcFileBase::o_##x }
@@ -152,6 +161,7 @@ void EmcFileBase::opcodesSetup(std::string currentLine) {
 	OPCODE(negate),
 	OPCODE(evaluate),
 	OPCODE(return),
+	{nullptr, nullptr},
     };
 #undef OPCODE
 
@@ -176,6 +186,7 @@ void EmcFileBase::opcodesSetup(std::string currentLine) {
 	OPCODE(Or),
 	OPCODE(DivideRemainder),
 	OPCODE(XOR),
+	{nullptr, nullptr},
     };
 
     _opcodes = scriptOpcodes;
@@ -240,6 +251,7 @@ void EmcFileBase::opcodesBuildingsSetup() {
 	OPCODE(Explode),
 	OPCODE(Destroy),
 	OPCODE(Null),
+	{nullptr, nullptr},
     };
 
     _opcodesExecute = scriptOpcodesExecuteBuildings;
@@ -314,6 +326,7 @@ void EmcFileBase::opcodesUnitsSetup() {
 	OPCODE(TurnToMapDest),						// 3D
 	OPCODE(ScriptObjectDistanceCalc),				// 3E
 	OPCODE(Null),							// 3F
+	{nullptr, nullptr},
     };
 
     _opcodesExecute = scriptOpcodesExecuteUnits;
@@ -339,6 +352,7 @@ void EmcFileBase::opcodesHousesSetup() {
 	OPCODE(Field6Get),
 	OPCODE(ScriptObjectTargetGet),
 	OPCODE(Null),
+	{nullptr, nullptr},
     };
 
     _opcodesExecute = scriptOpcodesExecuteHouses;

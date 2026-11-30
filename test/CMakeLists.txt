@@ -39,3 +39,8 @@ add_test(NAME cps-indexed COMMAND eastwood-cps-test)
 add_executable(eastwood-map-test map_test.cpp)
 target_link_libraries(eastwood-map-test PRIVATE eastwood)
 add_test(NAME map-tile-rows COMMAND eastwood-map-test)
+
+add_executable(eastwood-emc-test emc_test.cpp)
+target_link_libraries(eastwood-emc-test PRIVATE eastwood)
+add_test(NAME emc-roundtrip COMMAND eastwood-emc-test)
+set_tests_properties(emc-roundtrip PROPERTIES TIMEOUT 15)

@@ -568,6 +568,22 @@ class SmokeTest(unittest.TestCase):
         self.assertEqual(voc.getSound().getBuffer(), replacement_pcm)
         self.assertEqual(old_sound.getBuffer(), original_pcm)
 
+    def test_emc_cli_roundtrip(self):
+        source = self.directory / "example.txt"
+        source.write_bytes(b"[Team]\n[Normal]\npush 42\npopret (Return)\n")
+        encoded = self.directory / "example.emc"
+        listing = self.directory / "listing.txt"
+        reencoded = self.directory / "roundtrip.emc"
+        self.run_cli("--emc", source, "--assemble", "-o", encoded)
+        self.assertTrue(encoded.read_bytes().startswith(b"FORM"))
+        self.run_cli("--emc", encoded, "--disassemble", "-o", listing)
+        text = listing.read_text()
+        self.assertTrue(text.startswith("[Team]"))
+        self.assertRegex(text, r"push\s+42\b")
+        self.assertRegex(text, r"popret\s+\(Return\)")
+        self.run_cli("--emc", listing, "--assemble", "-o", reencoded)
+        self.assertEqual(reencoded.read_bytes(), encoded.read_bytes())
+
     def test_decoded_string_is_text(self):
         # One compressed string containing the game's escape for ü.
         strings = StringFile(b"\x04\x00\x06\x00\x1b\x02")
