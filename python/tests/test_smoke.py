@@ -247,6 +247,32 @@ class SmokeTest(unittest.TestCase):
             pal_file.__init__("not a bytes-like object")
         self.assertEqual(pal_file.getPalette().savePAL(), expected)
 
+    def test_map_lazy_sequence_preserves_indexing_and_snapshots(self):
+        raw = struct.pack("<6H", 3, 5, 5, 10, 20, 30)
+        table = MapFile(raw)
+        self.assertEqual(len(table), 3)
+        self.assertEqual(table[:], ((10, 20), (), (30,)))
+        first = table[0]
+        self.assertIs(first, table[0])
+        self.assertEqual(table[-1], (30,))
+        self.assertEqual(table[::-1], ((30,), (), (10, 20)))
+        with self.assertRaises(IndexError):
+            table[3]
+        with self.assertRaises(TypeError):
+            table["1"]
+
+        replacement = struct.pack("<2H", 1, 42)
+
+        class ReplacingIndex:
+            def __index__(self):
+                table.__init__(replacement)
+                return 0
+
+        self.assertIs(table[ReplacingIndex()], first)
+        self.assertEqual(len(table), 1)
+        self.assertEqual(table[0], (42,))
+        self.assertEqual(first, (10, 20))
+
     @staticmethod
     def make_icn():
         def chunk(tag, payload):
