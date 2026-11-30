@@ -235,11 +235,14 @@ class SmokeTest(unittest.TestCase):
         original = bytes(768)
         replacement = bytearray(b"\x01\x02\x03" * 256)
         expected = bytes(replacement)
+        original_references = sys.getrefcount(original)
         pal_file = PalFile(original)
+        self.assertEqual(sys.getrefcount(original), original_references)
         old_palette = pal_file.getPalette()
 
-        pal_file.__init__(replacement)
-        replacement.extend(b"\x00")  # The binding must release the exported buffer.
+        with memoryview(replacement).toreadonly() as view:
+            pal_file.__init__(view)
+        replacement.clear()  # The binding must release the exported buffer.
         self.assertEqual(pal_file.getPalette().savePAL(), expected)
         self.assertEqual(old_palette.savePAL(), original)
 
