@@ -254,6 +254,25 @@ Trace modulationTrace(bool applyModulation)
     return samples;
 }
 
+Trace compatibilityWaveformTrace(bool selectThenDisable)
+{
+    eastwood::CEmuopl chip(44100, true, false);
+    chip.settype(eastwood::Copl::TYPE_OPL2);
+    programVoice(chip, 0, 0, 0x98);
+    if (selectThenDisable) {
+        chip.write(0x01, 0x20);
+        chip.write(0xe0, 0x01);
+        chip.write(0xe3, 0x02);
+        chip.write(0x01, 0x00); // Reset both operators to sine.
+        chip.write(0xe0, 0x03); // Ignore waveform writes while disabled.
+        chip.write(0xe3, 0x03);
+    }
+    chip.write(0xb0, 0x31);
+    Trace samples{};
+    chip.update(samples.data(), samples.size());
+    return samples;
+}
+
 } // namespace
 
 int main()
@@ -261,6 +280,10 @@ int main()
     const auto modulated = modulationTrace(true);
     if (!audible(modulated) || modulated == modulationTrace(false)) {
         std::cerr << "OPL amplitude modulation and vibrato did not affect the output\n";
+        return 1;
+    }
+    if (compatibilityWaveformTrace(true) != compatibilityWaveformTrace(false)) {
+        std::cerr << "OPL compatibility mode did not restore the default waveform\n";
         return 1;
     }
     if (!sharedTablesSurviveChipLifecycle()) {
