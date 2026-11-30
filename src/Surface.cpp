@@ -2,6 +2,7 @@
 #include "eastwood/Surface.h"
 #include <array>
 #include <limits>
+#include <stdexcept>
 #include <vector>
 #include "eastwood/Exception.h"
 
@@ -101,6 +102,38 @@ void Surface::swap(Surface &surface)
 }
 
 Surface::~Surface() = default;
+
+std::span<uint8_t> Surface::pixels() & noexcept
+{
+    auto* data = _pixels ? static_cast<uint8_t*>(*_pixels) : nullptr;
+    return data ? std::span(data, static_cast<std::size_t>(size())) : std::span<uint8_t>{};
+}
+
+std::span<const uint8_t> Surface::pixels() const & noexcept
+{
+    const auto* data = _pixels ? static_cast<uint8_t*>(*_pixels) : nullptr;
+    return data ? std::span(data, static_cast<std::size_t>(size())) : std::span<const uint8_t>{};
+}
+
+namespace {
+template<class Byte>
+std::span<Byte> rowView(std::span<Byte> pixels, std::size_t pitch, std::size_t y)
+{
+    if (!pitch || y >= pixels.size() / pitch)
+        throw std::out_of_range("Surface row out of range");
+    return pixels.subspan(y * pitch, pitch);
+}
+}
+
+std::span<uint8_t> Surface::row(std::size_t y) &
+{
+    return rowView(pixels(), _pitch, y);
+}
+
+std::span<const uint8_t> Surface::row(std::size_t y) const &
+{
+    return rowView(pixels(), _pitch, y);
+}
 
 bool Surface::scalePrecondition(Scaler scaler)
 {

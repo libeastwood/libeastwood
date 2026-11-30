@@ -3,6 +3,7 @@
 
 #include <ostream>
 #include <memory>
+#include <span>
 
 #include "eastwood/Buffer.h"
 #include "eastwood/Palette.h"
@@ -51,6 +52,18 @@ class Surface {
 	auto Bpp() const noexcept { return _Bpp; }
 	Palette palette() const noexcept { return _palette; }
 	auto size() const noexcept { return _pitch * _height; }
+
+        // Borrow the packed bytes, or one top-down row of pitch() bytes.
+        // Views expire when this surface is moved, assigned or destroyed.
+        // row() throws std::out_of_range for an invalid row number.
+        [[nodiscard]] std::span<uint8_t> pixels() & noexcept;
+        [[nodiscard]] std::span<const uint8_t> pixels() const & noexcept;
+        std::span<uint8_t> pixels() && = delete;
+        std::span<const uint8_t> pixels() const && = delete;
+        [[nodiscard]] std::span<uint8_t> row(std::size_t y) &;
+        [[nodiscard]] std::span<const uint8_t> row(std::size_t y) const &;
+        std::span<uint8_t> row(std::size_t) && = delete;
+        std::span<const uint8_t> row(std::size_t) const && = delete;
 
 	// SuperXbr2X and Hq4X accept indexed 8-bit or packed RGB24 and return RGB24 (R, G, B).
 	bool scalePrecondition(Scaler scale);

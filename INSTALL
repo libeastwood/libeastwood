@@ -88,3 +88,8 @@ Resampling supports interleaved 8- and 16-bit PCM. Converting to or from
 mono duplicates or averages channels; it does not attempt to infer surround
 speaker layouts. No artificial silence is added and gain is not normalized,
 so output lengths and hashes differ from older builds.
+
+In C++, Surface::pixels() and Surface::row(y) return borrowed byte spans.
+A const Surface returns read-only spans. Rows are top-down and contain
+pitch() bytes; row(y) throws std::out_of_range for an invalid index. Views
+must not outlive the surface or be kept across assignment or moves.

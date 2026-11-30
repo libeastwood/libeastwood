@@ -109,7 +109,7 @@ int main()
 
     std::istringstream stream(pcx);
     eastwood::PcxFile image(stream);
-    auto surface = image.getSurface();
+    const auto surface = image.getSurface();
     if (!stream.good() || stream.tellg() != std::streampos(130) || stream.gcount() != 1) {
         std::cerr << "Unexpected caller stream state after PCX decoding\n";
         return 1;
@@ -118,8 +118,8 @@ int main()
         std::cerr << "Unexpected PCX surface dimensions or depth\n";
         return 1;
     }
-    const auto* pixels = static_cast<uint8_t*>(surface);
-    if (pixels[0] != 3 || pixels[1] != 7) {
+    const auto pixels = surface.row(0);
+    if (pixels.size() != 2 || pixels[0] != 3 || pixels[1] != 7) {
         std::cerr << "Unexpected PCX pixel indices\n";
         return 1;
     }
@@ -133,11 +133,11 @@ int main()
     pcx.replace(128, 2, encoded);
     std::istringstream compressed(pcx);
     eastwood::PcxFile compressedImage(compressed);
-    auto decoded = compressedImage.getSurface();
-    const auto* decodedPixels = static_cast<uint8_t*>(decoded);
+    const auto decoded = compressedImage.getSurface();
+    const auto decodedPixels = decoded.pixels();
     const uint8_t expected[] = {9, 9, 9, 12, 0xc0, 21, 21, 21};
     if (decoded.width() != 4 || decoded.height() != 2 ||
-        !std::equal(std::begin(expected), std::end(expected), decodedPixels)) {
+        !std::equal(std::begin(expected), std::end(expected), decodedPixels.begin(), decodedPixels.end())) {
         std::cerr << "Unexpected compressed PCX pixels\n";
         return 1;
     }
