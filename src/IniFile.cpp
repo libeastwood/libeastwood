@@ -6,7 +6,6 @@
 #include "eastwood/StdDef.h"
 
 #include "eastwood/IniFile.h"
-#include "eastwood/Exception.h"
 
 namespace eastwood {
 
@@ -14,33 +13,59 @@ namespace eastwood {
 
 /// Reads the INI contents from the stream's current position.
 IniFile::IniFile(std::istream &stream) :
-    _stream(stream)
+    _stream(stream), FirstLine(nullptr), SectionRoot(nullptr)
 {
-	FirstLine = nullptr;
-	SectionRoot = nullptr;
-	
-	readFile();
+    try {
+        readFile();
+    } catch (...) {
+        clearEntries();
+        throw;
+    }
 }
 
-
-///	Destructor.
-/**
-	This is the destructor. Changes to the INI-Files are not automaticly saved. Call IniFile::SaveChangesTo() for that purpose.
-*/
+// Changes are written only by SaveChangesTo().
 IniFile::~IniFile()
 {
-	CommentEntry *curEntry = FirstLine;
-	CommentEntry *tmp;
-	while(curEntry != nullptr) {
-		tmp = curEntry;
-		curEntry = curEntry->nextEntry;
-		delete tmp;
-	}
-
-	// now we have to delete the "" section
-	delete SectionRoot;
+    clearEntries();
 }
 
+void IniFile::clearEntries() noexcept
+{
+    // Unlink keys and section headers before deleting them through their
+    // concrete types. The remaining serialized lines are plain comments.
+    const auto unlink = [this](CommentEntry *line) {
+        if (line->prevEntry)
+            line->prevEntry->nextEntry = line->nextEntry;
+        else
+            FirstLine = line->nextEntry;
+        if (line->nextEntry)
+            line->nextEntry->prevEntry = line->prevEntry;
+    };
+
+    auto *section = std::exchange(SectionRoot, nullptr);
+    bool isRoot = true;
+    while (section) {
+        auto *nextSection = section->nextSection;
+        auto *key = section->KeyRoot;
+        while (key) {
+            auto *nextKey = key->nextKey;
+            unlink(key);
+            delete key;
+            key = nextKey;
+        }
+        // The synthetic unnamed section is not a serialized line.
+        if (!isRoot)
+            unlink(section);
+        isRoot = false;
+        delete section;
+        section = nextSection;
+    }
+    while (FirstLine) {
+        auto *line = FirstLine;
+        FirstLine = line->nextEntry;
+        delete line;
+    }
+}
 
 /// Reads the std::string that is adressed by the section/key pair.
 /**

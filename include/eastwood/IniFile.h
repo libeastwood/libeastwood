@@ -115,6 +115,7 @@ private:
 	SectionEntry *SectionRoot;
 	
 	void flush();
+	void clearEntries() noexcept;
 	void readFile();
 	
 	void insertLineAfter(CommentEntry *previous, CommentEntry *entry);
