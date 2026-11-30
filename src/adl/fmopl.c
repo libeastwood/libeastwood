@@ -460,48 +460,55 @@ INLINE void set_sl_rr(FM_OPL *OPL,int slot,int v)
 
 /* operator output calcrator */
 #define OP_OUT(slot,env,con)   slot->wavetable[((slot->Cnt+con)/(0x1000000/SIN_ENT))&(SIN_ENT-1)][env]
-/* ---------- calcrate one of channel ---------- */
-INLINE void OPL_CALC_CH( OPL_CH *CH )
+/* The first operator has its own two-sample feedback history. Its
+ * caller decides whether to route the result to output or to operator 2. */
+INLINE int render_modulator(OPL_CH *channel, INT32 *sample)
 {
-	UINT32 env_out;
-	OPL_SLOT *SLOT;
+    OPL_SLOT *slot = &channel->SLOT[SLOT1];
+    const UINT32 envelope = OPL_CALC_SLOT(slot);
+    if (envelope >= EG_ENT - 1) {
+        channel->op1_out[1] = channel->op1_out[0];
+        channel->op1_out[0] = 0;
+        *sample = 0;
+        return 0;
+    }
 
-	feedback2 = 0;
-	/* SLOT 1 */
-	SLOT = &CH->SLOT[SLOT1];
-	env_out=OPL_CALC_SLOT(SLOT);
-	if( env_out < EG_ENT-1 )
-	{
-		/* PG */
-		if(SLOT->vib) SLOT->Cnt += (SLOT->Incr*vib/VIB_RATE);
-		else          SLOT->Cnt += SLOT->Incr;
-		/* connectoion */
-		if(CH->FB)
-		{
-			int feedback1 = (CH->op1_out[0]+CH->op1_out[1])>>CH->FB;
-			CH->op1_out[1] = CH->op1_out[0];
-			*CH->connect1 += CH->op1_out[0] = OP_OUT(SLOT,env_out,feedback1);
-		}
-		else
-		{
-			*CH->connect1 += OP_OUT(SLOT,env_out,0);
-		}
-	}else
-	{
-		CH->op1_out[1] = CH->op1_out[0];
-		CH->op1_out[0] = 0;
-	}
-	/* SLOT 2 */
-	SLOT = &CH->SLOT[SLOT2];
-	env_out=OPL_CALC_SLOT(SLOT);
-	if( env_out < EG_ENT-1 )
-	{
-		/* PG */
-		if(SLOT->vib) SLOT->Cnt += (SLOT->Incr*vib/VIB_RATE);
-		else          SLOT->Cnt += SLOT->Incr;
-		/* connectoion */
-		outd[0] += OP_OUT(SLOT,env_out, feedback2);
-	}
+    if (slot->vib)
+        slot->Cnt += slot->Incr * vib / VIB_RATE;
+    else
+        slot->Cnt += slot->Incr;
+
+    if (channel->FB) {
+        const int feedback = (channel->op1_out[0] + channel->op1_out[1]) >> channel->FB;
+        channel->op1_out[1] = channel->op1_out[0];
+        *sample = channel->op1_out[0] = OP_OUT(slot, envelope, feedback);
+    } else {
+        *sample = OP_OUT(slot, envelope, 0);
+    }
+    return 1;
+}
+
+INLINE INT32 render_carrier(OPL_CH *channel, INT32 modulation)
+{
+    OPL_SLOT *slot = &channel->SLOT[SLOT2];
+    const UINT32 envelope = OPL_CALC_SLOT(slot);
+    if (envelope >= EG_ENT - 1)
+        return 0;
+
+    if (slot->vib)
+        slot->Cnt += slot->Incr * vib / VIB_RATE;
+    else
+        slot->Cnt += slot->Incr;
+    return OP_OUT(slot, envelope, modulation);
+}
+
+INLINE void OPL_CALC_CH(OPL_CH *channel)
+{
+    INT32 modulation;
+    feedback2 = 0;
+    if (render_modulator(channel, &modulation))
+        *channel->connect1 += modulation;
+    outd[0] += render_carrier(channel, feedback2);
 }
 
 /* ---------- calcrate rythm block ---------- */
@@ -512,51 +519,14 @@ INLINE void OPL_CALC_RH( OPL_CH *CH )
 	int whitenoise = (rand()&1)*(WHITE_NOISE_db/EG_STEP);
 	INT32 tone8;
 
-	OPL_SLOT *SLOT;
 	OPL_SLOT *hi_hat = &CH[7].SLOT[SLOT1];
 	OPL_SLOT *snare = &CH[7].SLOT[SLOT2];
 	OPL_SLOT *tom = &CH[8].SLOT[SLOT1];
 	OPL_SLOT *cymbal = &CH[8].SLOT[SLOT2];
-	int env_out;
 
-	/* BD : same as FM serial mode and output level is large */
-	feedback2 = 0;
-	/* SLOT 1 */
-	SLOT = &CH[6].SLOT[SLOT1];
-	env_out=OPL_CALC_SLOT(SLOT);
-	if( env_out < EG_ENT-1 )
-	{
-		/* PG */
-		if(SLOT->vib) SLOT->Cnt += (SLOT->Incr*vib/VIB_RATE);
-		else          SLOT->Cnt += SLOT->Incr;
-		/* connectoion */
-		if(CH[6].FB)
-		{
-			int feedback1 = (CH[6].op1_out[0]+CH[6].op1_out[1])>>CH[6].FB;
-			CH[6].op1_out[1] = CH[6].op1_out[0];
-			feedback2 = CH[6].op1_out[0] = OP_OUT(SLOT,env_out,feedback1);
-		}
-		else
-		{
-			feedback2 = OP_OUT(SLOT,env_out,0);
-		}
-	}else
-	{
-		feedback2 = 0;
-		CH[6].op1_out[1] = CH[6].op1_out[0];
-		CH[6].op1_out[0] = 0;
-	}
-	/* SLOT 2 */
-	SLOT = &CH[6].SLOT[SLOT2];
-	env_out=OPL_CALC_SLOT(SLOT);
-	if( env_out < EG_ENT-1 )
-	{
-		/* PG */
-		if(SLOT->vib) SLOT->Cnt += (SLOT->Incr*vib/VIB_RATE);
-		else          SLOT->Cnt += SLOT->Incr;
-		/* connectoion */
-		outd[0] += OP_OUT(SLOT,env_out, feedback2)*2;
-	}
+	/* Bass drum uses serial routing and doubles the carrier output. */
+	render_modulator(&CH[6], &feedback2);
+	outd[0] += render_carrier(&CH[6], feedback2) * 2;
 
 	/* SD  (17) = mul14[fnum7] + white noise
 	 TAM (15) = mul15[fnum8]

@@ -33,8 +33,12 @@ Trace melodicTrace(bool repeatKeyWrites)
     for (int block = 0; block < 6; ++block) {
         if (block == 0 || block == 5)
             opl.write(0xb0, 0x31);
-        if (block == 2)
+        if (block == 1)
+            opl.write(0xc0, 0x08);  // Serial routing with feedback.
+        if (block == 2) {
             opl.write(0xa0, 0xb4);  // Change pitch while the key is held.
+            opl.write(0xc0, 0x09);  // Additive routing, same feedback.
+        }
         if (block == 4)
             opl.write(0xb0, 0x11);  // Release before retriggering.
         if (repeatKeyWrites)
@@ -52,6 +56,7 @@ Trace rhythmTrace(bool repeatKeyWrites)
     programVoice(opl, 6, 16, 0xa3);
     programVoice(opl, 7, 17, 0x95);
     programVoice(opl, 8, 18, 0xc2);
+    opl.write(0xc6, 0x06);  // Give the bass drum modulator feedback.
     // Trigger bass, snare, tom, cymbal and hi-hat; finish with all keys off.
     constexpr std::array masks{0x10, 0x08, 0x04, 0x02, 0x01, 0x00};
     Trace samples{};
