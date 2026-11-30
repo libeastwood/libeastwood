@@ -20,6 +20,7 @@
 
 #include <iostream>
 #include <iomanip>
+#include <span>
 #include <string.h>
 
 #include "eastwood/StdDef.h"
@@ -30,6 +31,19 @@
 #include "eastwood/Exception.h"
 
 namespace eastwood {
+
+namespace {
+
+uint16_t takeInstructionWord(std::span<const uint8_t> &bytes)
+{
+    if (bytes.size() < 2)
+        throw FileException(LOG_ERROR, "EmcFileDisassemble", "Incomplete EMC instruction word");
+    const auto value = static_cast<uint16_t>((uint16_t{bytes[0]} << 8) | bytes[1]);
+    bytes = bytes.subspan(2);
+    return value;
+}
+
+} // namespace
 
 EmcFileDisassemble::EmcFileDisassemble(std::istream &input, std::ostream &output) :
     EmcFileBase(input, output), _scriptLastPush(0), _opcodeCurrent(0), _stackCount(0),
@@ -145,62 +159,49 @@ bool EmcFileDisassemble::execute() {
     return scriptDisassemble();
 }
 
-bool EmcFileDisassemble::scriptDisassemble() {
-    _stackCount		= 0xF,
-    _scriptPos		= 0,
-    _scriptPtr		= reinterpret_cast<uint16_t*>(_scriptStart),
-    _scriptPtrEnd	= reinterpret_cast<uint16_t*>(_scriptStart + _scriptSize);
+bool EmcFileDisassemble::scriptDisassemble()
+{
+    _stackCount = 0xF;
+    _scriptPos = 0;
+    _scriptPtr = reinterpret_cast<uint16_t *>(_scriptStart);
+    _scriptPtrEnd = reinterpret_cast<uint16_t *>(_scriptStart + _scriptSize);
+    std::span<const uint8_t> remaining(_scriptStart, _scriptSize);
 
-    while(_scriptPtr <  _scriptPtrEnd) {
+    constexpr uint16_t jumpFlag = 0x8000;
+    constexpr uint16_t byteOperandFlag = 0x4000;
+    constexpr uint16_t wordOperandFlag = 0x2000;
+    while (!remaining.empty()) {
+        if (!_modePreProcess) {
+            scriptNextStart();
+            if (scriptLabel(_scriptPos) != static_cast<size_t>(-1))
+                _outputStream << "l" << _scriptPos << ":" << std::endl;
+        }
 
-	if(!_modePreProcess) {
-	    scriptNextStart();
+        _scriptDataNext = 0;
+        _scriptData = takeInstructionWord(remaining);
+        ++_scriptPos;
+        _opcodeCurrent = (_scriptData >> 8) & 0x1F;
 
-	    // Check if label location, print label if so
-	    if(scriptLabel(_scriptPos) != static_cast<size_t>(-1))
-		_outputStream << "l" << _scriptPos << ":" << std::endl;
-	}
+        if (_scriptData & jumpFlag) {
+            _opcodeCurrent = 0;
+            _scriptData &= 0x7FFF;
+        } else if (_scriptData & byteOperandFlag) {
+            _scriptData &= 0xFF;
+        } else if (_scriptData & wordOperandFlag) {
+            _scriptDataNext = takeInstructionWord(remaining);
+            ++_scriptPos;
+        }
 
-	_scriptDataNext = 0,
-	_scriptData = htobe16(*_scriptPtr),
-	_scriptPtr++,
-	_scriptPos++;
-
-	// Keep the opcode
-	_opcodeCurrent = _scriptData >> 8;
-	_opcodeCurrent &= 0x1F;
-
-	if(_scriptData & 0x8000)
-	    // Opcode uses 13 bits
-	    _opcodeCurrent = 0,
-	    _scriptData &= 0x7FFF;
-	else
-	    // Opcode only requires 1 uint8_t
-	    if(_scriptData & 0x4000)
-		_scriptData &= 0xFF;
-	    else 	
-		// Opcode uses the next WORD, grab it
-		if(_scriptData & 0x2000)
-		    _scriptDataNext = htobe16(*_scriptPtr),
-		    _scriptPtr++,
-		    _scriptPos++;
-
-
-	    // Print opcode
-	    if(!_modePreProcess)
-		_outputStream << std::setw(20) << std::left << _opcodes[_opcodeCurrent].description;
-
-	    // Excute opcode
-	    dispatchOpcode(_opcodes[_opcodeCurrent].function);
-
-	    //_outputStream  << setw(20) << " ";
-	    //_outputStream  << hex << uppercase << "S: 0x" << _stackCount << std::endl;
-	    if(!_modePreProcess)
-		_outputStream << std::endl;
-
-	    _lineCount++;
+        // Keep the inherited cursor up to date for opcode handlers.
+        _scriptPtr = reinterpret_cast<uint16_t *>(_scriptStart + (_scriptSize - remaining.size()));
+        const auto &opcode = _opcodes[_opcodeCurrent];
+        if (!_modePreProcess)
+            _outputStream << std::setw(20) << std::left << opcode.description;
+        dispatchOpcode(opcode.function);
+        if (!_modePreProcess)
+            _outputStream << std::endl;
+        ++_lineCount;
     }
-
     return true;
 }
 
