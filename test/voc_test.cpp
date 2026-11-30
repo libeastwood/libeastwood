@@ -55,6 +55,7 @@ bool pausesKeepDuration()
 {
     std::string data("Creative Voice File\x1a", 20);
     data.append("\x1a\x00\x14\x01\x1f\x11", 6);
+    data.append("\x03\x03\x00\x00\x01\x00\xa5", 7); // Two leading cycles at 11025 Hz.
     data.append("\x01\x03\x00\x00\xd2\x00\x10", 7); // PCM at 22050 Hz.
     data.append("\x03\x03\x00\x00\x03\x00\xa5", 7); // Four cycles at 11025 Hz.
     data.append("\x01\x03\x00\x00\xd2\x00\x40", 7);
@@ -67,6 +68,7 @@ bool pausesKeepDuration()
     eastwood::VocFile file(input);
     const auto sound = file.getSound();
     const uint8_t expected[] = {
+        0x80, 0x80, 0x80, 0x80,
         0x10, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
         0x40, 0x80, 0x80, 0x80, 0xc0, 0x80, 0xf0,
     };
