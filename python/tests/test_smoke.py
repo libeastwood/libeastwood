@@ -355,8 +355,10 @@ class SmokeTest(unittest.TestCase):
         mutable = bytearray(data)
         writable_view = memoryview(mutable)
         readonly_view = writable_view.toreadonly()
+        original_references = sys.getrefcount(data)
         images = [IcnFile(buf, palette) for buf in
                   (data, mutable, writable_view, readonly_view)]
+        self.assertEqual(sys.getrefcount(data), original_references)
         readonly_view.release()
         writable_view.release()
         mutable[start:start + len(tile_bytes)] = bytes(len(tile_bytes))
