@@ -328,6 +328,28 @@ class SmokeTest(unittest.TestCase):
         self.run_cli("--icn", icn, "-p", palette, "-m", tilemap, "--tiles", "0", "-o", output)
         self.assertEqual(struct.unpack_from("<ii", output.read_bytes(), 18), (16, 8))
 
+    def test_icn_sheet_layout_keeps_frame_and_row_order(self):
+        data = self.make_icn()
+        start = data.index(b"SSET") + 16
+        data = data[:start] + b"\x11" * 32 + b"\x22" * 32 + data[start + 64:]
+        palette = PalFile(bytes(768)).getPalette()
+        cases = ((6, False, 1, 1), (5, True, 1, 1), (8, True, 2, 2),
+                 (12, True, 3, 2), (18, True, 3, 3), (24, True, 2, 2),
+                 (55, True, 11, 5))
+        for count, framed, columns, rows in cases:
+            with self.subTest(count=count, framed=framed):
+                tiles = tuple(int(i % 5 < 2) for i in range(count))
+                tilemap = MapFile(struct.pack(f"<{count + 1}H", 1, *tiles))
+                sheet = IcnFile(data, palette, tilemap).getTiles(0, framed)
+                frames = count // (columns * rows)
+                self.assertEqual((sheet.width, sheet.height), (8 * columns * frames, 8 * rows))
+                expected = b"".join(
+                    b"".join(bytes((tiles[f * columns * rows + y * columns + x] + 1,)) * 8
+                             for f in range(frames) for x in range(columns)) * 8
+                    for y in range(rows)
+                )
+                self.assertEqual(bytes(memoryview(sheet)), expected)
+
     def test_icn_binding_ownership(self):
         original = bytearray(self.make_icn())
         palette = PalFile(bytes(768)).getPalette()
