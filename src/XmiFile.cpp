@@ -352,26 +352,35 @@ int32_t XmiFile::convertFiletoList(const bool is_xmi)
 		break;
 
 
-	    case EV_SYSEX:
+	    case EV_SYSEX: {
+		bool firstTempo = false;
 		if (status == EV_META) {
-		    std::streampos	pos = chunk->tellg();
-		    uint32_t		data = chunk->get();
-
-		    if (data == META_EOT)
+		    const auto position = chunk->tellg();
+		    const auto type = chunk->get();
+		    if (type == META_EOT)
 			end = true;
-		    else if (data == META_TEMPO && !tempo_set) { // Tempo. Need it for PPQN
-			tempo = chunk->get() * ((chunk->get()<<16) | chunk->getU16BE());
-			tempo_set = 1;
-		    } else if (data == META_TEMPO && tempo_set && is_xmi) {// Skip any other tempo changes
-			getVLQ(data);
-			chunk->ignore(data);
-			break;
+		    if (type == META_TEMPO) {
+			if (tempo_set && is_xmi) {
+			    uint32_t length;
+			    getVLQ(length);
+			    chunk->ignore(length);
+			    break;
+			}
+			firstTempo = !tempo_set;
 		    }
-
-		    chunk->seekg(pos);
+		    chunk->seekg(position);
 		}
 		convertSystemMessage(time, status);
+		if (firstTempo && current->buffer.size() == 3) {
+		    const auto &bytes = current->buffer;
+		    const auto micros = (static_cast<int32_t>(bytes[0]) << 16) |
+		                        (static_cast<int32_t>(bytes[1]) << 8) | bytes[2];
+		    // XMI conversion expands event deltas by three.
+		    tempo = 3 * micros;
+		    tempo_set = 1;
+		}
 		break;
+	    }
 
 	    default:
 		break;
