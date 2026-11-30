@@ -12,7 +12,7 @@ constexpr uint16_t height = 200;
 constexpr uint16_t pixelCount = 64000;
 constexpr uint16_t paletteSize = 256 * 3;
 
-std::string makeCps(bool embedPalette)
+std::string makeCps(bool embedPalette, bool compressed = false)
 {
     std::string bytes;
     const auto word = [&](uint16_t value) {
@@ -21,8 +21,9 @@ std::string makeCps(bool embedPalette)
     };
 
     const uint16_t paletteBytes = embedPalette ? paletteSize : 0;
-    word(8 + paletteBytes + pixelCount); // Excludes the size field itself.
-    word(0); // Uncompressed indexed pixels.
+    constexpr uint16_t format80Bytes = 9; // Two four-byte runs and a terminator.
+    word(8 + paletteBytes + (compressed ? format80Bytes : pixelCount));
+    word(compressed ? eastwood::FORMAT_80 : eastwood::UNCOMPRESSED);
     word(pixelCount);
     word(0); // High word of the pixel count.
     word(paletteBytes);
@@ -33,12 +34,22 @@ std::string makeCps(bool embedPalette)
         bytes[start + 4] = 17;
         bytes[start + 5] = 63;
     }
-    for (unsigned i = 0; i < pixelCount; ++i)
-        bytes.push_back(static_cast<char>(i % 4));
+    if (compressed) {
+        for (char color : {char(1), char(2)}) {
+            bytes.push_back(static_cast<char>(0xfe)); // Format80 fill.
+            word(pixelCount / 2);
+            bytes.push_back(color);
+        }
+        bytes.push_back(static_cast<char>(0x80)); // Format80 terminator.
+    } else {
+        for (unsigned i = 0; i < pixelCount; ++i)
+            bytes.push_back(static_cast<char>(i % 4));
+    }
     return bytes;
 }
 
-bool verifyImage(const eastwood::Surface& surface, uint8_t red, uint8_t green, uint8_t blue)
+bool verifyImage(const eastwood::Surface& surface, uint8_t red, uint8_t green, uint8_t blue,
+                 bool compressed = false)
 {
     if (surface.width() != width || surface.height() != height ||
         surface.bpp() != 8 || surface.size() != pixelCount) {
@@ -49,7 +60,8 @@ bool verifyImage(const eastwood::Surface& surface, uint8_t red, uint8_t green, u
     if (!pixels)
         return false;
     for (unsigned i = 0; i < pixelCount; ++i) {
-        if (pixels[i] != i % 4) {
+        const auto expected = compressed ? (i < pixelCount / 2 ? 1U : 2U) : i % 4;
+        if (pixels[i] != expected) {
             std::cerr << "Unexpected CPS pixel at " << i << '\n';
             return false;
         }
@@ -79,5 +91,9 @@ int main()
     std::istringstream paletteLess(makeCps(false), std::ios::binary);
     eastwood::CpsFile externalImage(paletteLess, external);
     if (!verifyImage(externalImage.getSurface(), 20, 28, 36))
+        return 1;
+    std::istringstream compressed(makeCps(true, true), std::ios::binary);
+    eastwood::CpsFile compressedImage(compressed);
+    if (!verifyImage(compressedImage.getSurface(), 12, 68, 252, true))
         return 1;
 }
