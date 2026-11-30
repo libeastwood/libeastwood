@@ -20,12 +20,19 @@ bool readsSegments(bool reversedSignature, bool withRelocation)
     bytes[32] = 'S';
     bytes[50] = 'X';
     bytes[51] = 'Y';
+    bytes.replace(53, 3, "END");
     std::istringstream input(bytes, std::ios::binary);
     eastwood::ExeFile file(input);
+    std::vector<uint8_t> twoBytes{88, 89};
     return file.tellg() == (withRelocation ? 32 : 28) &&
            file.seekSegOff(0, 0).get() == 'S' &&
            file.seekSegOff(1, 2).get() == 'X' &&
-           file.seekSegOff(0x00010003).get() == 'Y';
+           file.seekSegOff(0x00010003).get() == 'Y' &&
+           file.findOff(1, std::string("END")) == 5 &&
+           file.findOff(1, std::string("NO")) == 0xffff &&
+           file.findOff(1, std::string()) == 0xffff &&
+           file.findOff(1, twoBytes) == 2 &&
+           file.seekSegOff(1, 2).get() == 'X';
 }
 
 int main()

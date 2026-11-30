@@ -1,4 +1,6 @@
 #include <array>
+#include <limits>
+#include <string_view>
 
 #include "eastwood/StdDef.h"
 #include "eastwood/ExeFile.h"
@@ -57,23 +59,39 @@ IStream& ExeFile::seekSegOff(uint16_t seg, uint16_t off)
     return *this;
 }
 
+namespace {
+
+uint16_t findSegmentBytes(ExeFile &file, uint16_t segment, std::string_view needle)
+{
+    constexpr auto noMatch = std::numeric_limits<uint16_t>::max();
+    if (needle.empty() || needle.size() > noMatch || !file.seekSegOff(segment, 0))
+        return noMatch;
+
+    // Keep 0xffff reserved as the not-found sentinel, as before.
+    std::array<char, noMatch> buffer;
+    file.read(buffer.data(), buffer.size());
+    const auto size = static_cast<std::size_t>(file.gcount());
+    if (file.bad() || (file.fail() && !file.eof()))
+        return noMatch;
+    if (file.eof())
+        file.clear(); // A short last segment is normal; allow the next seek.
+
+    const auto found = std::string_view(buffer.data(), size).find(needle);
+    return found == std::string_view::npos ? noMatch : static_cast<uint16_t>(found);
+}
+
+} // namespace
+
 uint16_t ExeFile::findOff(uint16_t seg, std::string str)
 {
-    std::vector<uint8_t> tmp(str.data(), str.data() + str.size());
-    return findOff(seg, tmp);
+    return findSegmentBytes(*this, seg, str);
 }
 
 uint16_t ExeFile::findOff(uint16_t seg, std::vector<uint8_t> &data)
 {
-    seekg(_codeSegment + (seg<<4));
-    char buf[0xffff];    
-    read(buf, sizeof(buf));
-
-    for(uint16_t off = 0, end = static_cast<uint16_t>(gcount()) - data.size(); off < end; ++off)
-	if(memcmp(&buf[off], &data.front(), data.size()) == 0)
-	    return off;
-
-    return -1;
+    if (data.empty())
+        return std::numeric_limits<uint16_t>::max();
+    return findSegmentBytes(*this, seg, {reinterpret_cast<const char*>(data.data()), data.size()});
 }
 
 }
