@@ -17,8 +17,10 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301, USA.
  *
  */
+#include <algorithm>
 #include <limits>
 #include <memory>
+#include <numeric>
 
 #include "eastwood/StdDef.h"
 
@@ -122,6 +124,7 @@ invalid:
 Sound VocFile::getSound()
 {
     std::unique_ptr<uint8_t[]> buffer;
+    uint32_t capacity = 0;
     uint8_t channels = 0;
     uint16_t vocLoops = 0;
     uint32_t len = 0,
@@ -141,11 +144,25 @@ Sound VocFile::getSound()
         if (count > std::numeric_limits<uint32_t>::max() - size)
             throw Exception(LOG_ERROR, "VocFile", "PCM data exceeds the supported size");
         const auto total = size + count;
-        auto next = std::make_unique_for_overwrite<uint8_t[]>(total);
-        if (size)
-            std::memcpy(next.get(), buffer.get(), size);
-        buffer = std::move(next);
-        return buffer.get() + size;
+        if (total > capacity) {
+            // Grow by roughly 50% so many small blocks do not copy the
+            // entire decoded prefix every time. The logical size stays exact.
+            const uint32_t extra = capacity / 2;
+#if defined(__cpp_lib_saturation_arithmetic) && __cpp_lib_saturation_arithmetic >= 202603L
+            const auto grown = std::saturating_add(capacity, extra);
+#elif defined(__cpp_lib_saturation_arithmetic) && __cpp_lib_saturation_arithmetic >= 202311L
+            const auto grown = std::add_sat(capacity, extra);
+#else
+            const auto grown = capacity + std::min(extra, std::numeric_limits<uint32_t>::max() - capacity);
+#endif
+            const auto nextCapacity = std::max(total, grown);
+            auto next = std::make_unique_for_overwrite<uint8_t[]>(nextCapacity);
+            if (size)
+                std::memcpy(next.get(), buffer.get(), size);
+            buffer = std::move(next);
+            capacity = nextCapacity;
+        }
+        return buffer ? buffer.get() + size : nullptr;
     };
 
     for (;;) {
@@ -198,7 +215,7 @@ Sound VocFile::getSound()
 		//debug(9, "VOC Data Block: %d, %d, %d", rate, packing, len);
 		if (packing == 0) {
 		    auto* output = appendSpace(len);
-		    if (!_stream.read(reinterpret_cast<char*>(output), len))
+		    if (len && !_stream.read(reinterpret_cast<char*>(output), len))
 		        throw Exception(LOG_ERROR, "VocFile", "Incomplete VOC PCM data");
 		    size += len;
 		    vocBeginLoop = size;
@@ -222,7 +239,8 @@ Sound VocFile::getSound()
 		    length = silenceLength; 
 		}
 
-		std::memset(appendSpace(length), 0x80, length);
+		if (length)
+		    std::memset(appendSpace(length), 0x80, length);
 
 		size += length;
 	    } break;
