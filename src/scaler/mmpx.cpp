@@ -62,19 +62,6 @@ static inline bool none_eq4(uint8_t B, uint8_t A0, uint8_t A1, uint8_t A2, uint8
     return B != A0 && B != A1 && B != A2 && B != A3;
 }
 
-struct Source {
-    const uint8_t* pixels;
-    int width;
-    int height;
-};
-
-static uint8_t src(const Source* source, int x, int y)
-{
-    x = std::clamp(x, 0, source->width - 1);
-    y = std::clamp(y, 0, source->height - 1);
-    return source->pixels[static_cast<std::size_t>(y) * source->width + x];
-}
-
 void mmpxScale2x(const uint8_t* source, uint8_t* destination, int width, int height,
                  const eastwood::Palette& palette)
 {
@@ -85,27 +72,38 @@ void mmpxScale2x(const uint8_t* source, uint8_t* destination, int width, int hei
         luminance[i] = unsigned(color.r) + color.g + color.b;
     }
     const auto luma = [&](uint8_t index) { return luminance[index]; };
-    const Source meta{source, width, height};
+    const auto stride = static_cast<std::size_t>(width) * 2;
 
     for (int srcY = 0; srcY < height; ++srcY)
     {
+        // Every rule uses one of seven adjacent rows. Resolve their addresses
+        // once rather than clamping y and multiplying by the width per sample.
+        std::array<const uint8_t*, 7> rows;
+        for (int delta = -3; delta <= 3; ++delta)
+            rows[delta + 3] = source + static_cast<std::size_t>(
+                std::clamp(srcY + delta, 0, height - 1)) * width;
+        const auto pixel = [&](int x, int delta) {
+            return rows[delta + 3][std::clamp(x, 0, width - 1)];
+        };
+        auto* top = destination + static_cast<std::size_t>(srcY) * 2 * stride;
+        auto* bottom = top + stride;
         int srcX = 0;
 
         // Inputs carried along rows
-        uint8_t A = src(&meta, srcX - 1, srcY - 1);
-        uint8_t B = src(&meta, srcX, srcY - 1);
-        uint8_t C = src(&meta, srcX + 1, srcY - 1);
+        uint8_t A = pixel(srcX - 1, -1);
+        uint8_t B = pixel(srcX, -1);
+        uint8_t C = pixel(srcX + 1, -1);
 
-        uint8_t D = src(&meta, srcX - 1, srcY);
-        uint8_t E = src(&meta, srcX, srcY);
-        uint8_t F = src(&meta, srcX + 1, srcY);
+        uint8_t D = pixel(srcX - 1, 0);
+        uint8_t E = pixel(srcX, 0);
+        uint8_t F = pixel(srcX + 1, 0);
 
-        uint8_t G = src(&meta, srcX - 1, srcY + 1);
-        uint8_t H = src(&meta, srcX, srcY + 1);
-        uint8_t I = src(&meta, srcX + 1, srcY + 1);
+        uint8_t G = pixel(srcX - 1, 1);
+        uint8_t H = pixel(srcX, 1);
+        uint8_t I = pixel(srcX + 1, 1);
 
-        uint8_t Q = src(&meta, srcX - 2, srcY);
-        uint8_t R = src(&meta, srcX + 2, srcY);
+        uint8_t Q = pixel(srcX - 2, 0);
+        uint8_t R = pixel(srcX + 2, 0);
 
         for (srcX = 0; srcX < width; ++srcX)
         {
@@ -114,7 +112,7 @@ void mmpxScale2x(const uint8_t* source, uint8_t* destination, int width, int hei
 
             if (((A ^ E) | (B ^ E) | (C ^ E) | (D ^ E) | (F ^ E) | (G ^ E) | (H ^ E) | (I ^ E)) != 0)
             {
-                const uint8_t P = src(&meta, srcX, srcY - 2), S = src(&meta, srcX, srcY + 2);
+                const uint8_t P = pixel(srcX, -2), S = pixel(srcX, 2);
                 const unsigned Bl = luma(B), Dl = luma(D), El = luma(E), Fl = luma(F), Hl = luma(H);
 
                 // 1:1 slope rules
@@ -127,10 +125,10 @@ void mmpxScale2x(const uint8_t* source, uint8_t* destination, int width, int hei
 
                 // Intersection rules
                 {
-                    if ((E != F && all_eq4(E, C, I, D, Q) && all_eq2(F, B, H)) && (F != src(&meta, srcX + 3, srcY))) K = M = F;
-                    if ((E != D && all_eq4(E, A, G, F, R) && all_eq2(D, B, H)) && (D != src(&meta, srcX - 3, srcY))) J = L = D;
-                    if ((E != H && all_eq4(E, G, I, B, P) && all_eq2(H, D, F)) && (H != src(&meta, srcX, srcY + 3))) L = M = H;
-                    if ((E != B && all_eq4(E, A, C, H, S) && all_eq2(B, D, F)) && (B != src(&meta, srcX, srcY - 3))) J = K = B;
+                    if ((E != F && all_eq4(E, C, I, D, Q) && all_eq2(F, B, H)) && (F != pixel(srcX + 3, 0))) K = M = F;
+                    if ((E != D && all_eq4(E, A, G, F, R) && all_eq2(D, B, H)) && (D != pixel(srcX - 3, 0))) J = L = D;
+                    if ((E != H && all_eq4(E, G, I, B, P) && all_eq2(H, D, F)) && (H != pixel(srcX, 3))) L = M = H;
+                    if ((E != B && all_eq4(E, A, C, H, S) && all_eq2(B, D, F)) && (B != pixel(srcX, -3))) J = K = B;
                     if (Bl < El && all_eq4(E, G, H, I, S) && none_eq4(E, A, D, C, F)) J = K = B;
                     if (Hl < El && all_eq4(E, A, B, C, P) && none_eq4(E, D, G, I, F)) L = M = H;
                     if (Fl < El && all_eq4(E, A, D, G, Q) && none_eq4(E, B, C, I, H)) K = M = F;
@@ -143,14 +141,14 @@ void mmpxScale2x(const uint8_t* source, uint8_t* destination, int width, int hei
                     {
                         if (H != A && H != E && H != C)
                         {
-                            if (all_eq3(H, G, F, R) && none_eq2(H, D, src(&meta, srcX + 2, srcY - 1))) L = M;
-                            if (all_eq3(H, I, D, Q) && none_eq2(H, F, src(&meta, srcX - 2, srcY - 1))) M = L;
+                            if (all_eq3(H, G, F, R) && none_eq2(H, D, pixel(srcX + 2, -1))) L = M;
+                            if (all_eq3(H, I, D, Q) && none_eq2(H, F, pixel(srcX - 2, -1))) M = L;
                         }
 
                         if (B != I && B != G && B != E)
                         {
-                            if (all_eq3(B, A, F, R) && none_eq2(B, D, src(&meta, srcX + 2, srcY + 1))) J = K;
-                            if (all_eq3(B, C, D, Q) && none_eq2(B, F, src(&meta, srcX - 2, srcY + 1))) K = J;
+                            if (all_eq3(B, A, F, R) && none_eq2(B, D, pixel(srcX + 2, 1))) J = K;
+                            if (all_eq3(B, C, D, Q) && none_eq2(B, F, pixel(srcX - 2, 1))) K = J;
                         }
                     } // H !== B
 
@@ -158,30 +156,29 @@ void mmpxScale2x(const uint8_t* source, uint8_t* destination, int width, int hei
                     {
                         if (D != I && D != E && D != C)
                         {
-                            if (all_eq3(D, A, H, S) && none_eq2(D, B, src(&meta, srcX + 1, srcY + 2))) J = L;
-                            if (all_eq3(D, G, B, P) && none_eq2(D, H, src(&meta, srcX + 1, srcY - 2))) L = J;
+                            if (all_eq3(D, A, H, S) && none_eq2(D, B, pixel(srcX + 1, 2))) J = L;
+                            if (all_eq3(D, G, B, P) && none_eq2(D, H, pixel(srcX + 1, -2))) L = J;
                         }
 
                         if (F != E && F != A && F != G)
                         {
-                            if (all_eq3(F, C, H, S) && none_eq2(F, B, src(&meta, srcX - 1, srcY + 2))) K = M;
-                            if (all_eq3(F, I, B, P) && none_eq2(F, H, src(&meta, srcX - 1, srcY - 2))) M = K;
+                            if (all_eq3(F, C, H, S) && none_eq2(F, B, pixel(srcX - 1, 2))) K = M;
+                            if (all_eq3(F, I, B, P) && none_eq2(F, H, pixel(srcX - 1, -2))) M = K;
                         }
                     } // F !== D
                 } // 2:1 slope
             }
 
-            const auto stride = static_cast<std::size_t>(width) * 2;
-            auto* top = destination + static_cast<std::size_t>(srcY) * 2 * stride + srcX * 2;
-            auto* bottom = top + stride;
             top[0] = J;
             top[1] = K;
             bottom[0] = L;
             bottom[1] = M;
+            top += 2;
+            bottom += 2;
 
-            A = B; B = C; C = src(&meta, srcX + 2, srcY - 1);
-            Q = D; D = E; E = F; F = R; R = src(&meta, srcX + 3, srcY);
-            G = H; H = I; I = src(&meta, srcX + 2, srcY + 1);
+            A = B; B = C; C = pixel(srcX + 2, -1);
+            Q = D; D = E; E = F; F = R; R = pixel(srcX + 3, 0);
+            G = H; H = I; I = pixel(srcX + 2, 1);
         } // X
     } // Y
 }

@@ -31,6 +31,26 @@ int main()
         scaledPalette[1].b != 255 || !std::equal(input.begin(), input.end(), static_cast<uint8_t*>(source)))
         return 1;
 
+    // This grid crosses scanline boundaries and exercises both repeating
+    // pixels and sloped edges. The checksum comes from the original scaler.
+    constexpr int gridWidth = 320, gridHeight = 200;
+    eastwood::Palette gridPalette(16);
+    for (uint16_t i = 0; i < gridPalette.size(); ++i)
+        gridPalette[i] = {uint8_t(i * 37), uint8_t(i * 89), uint8_t(i * 51), 0};
+    eastwood::Surface grid(gridWidth, gridHeight, 8, gridPalette);
+    auto pixels = grid.pixels();
+    for (int y = 0; y < gridHeight; ++y)
+        for (int x = 0; x < gridWidth; ++x)
+            pixels[y * gridWidth + x] = static_cast<uint8_t>((x / 4 ^ y / 4) % 16);
+    const auto enlarged = grid.getScaled(eastwood::Mmpx2X);
+    uint64_t checksum = 14695981039346656037ULL;
+    for (const auto value : enlarged.pixels())
+        checksum = (checksum ^ value) * 1099511628211ULL;
+    if (checksum != 7226724787151417325ULL) {
+        std::cerr << "MMPX changed the indexed grid or its edge handling\n";
+        return 1;
+    }
+
     eastwood::Surface single(1, 1, 8, palette);
     static_cast<uint8_t*>(single)[0] = 1;
     const auto edge = single.getScaled(eastwood::Mmpx2X);
