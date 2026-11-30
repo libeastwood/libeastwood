@@ -65,7 +65,7 @@ class   XmiFile
 	};
 
 	// Retrieve it to a data source
-	int32_t retrieve(uint32_t track, std::ostream &dest);	
+	int32_t retrieve(uint32_t track, std::ostream &dest);
 
     protected:
 	struct  midi_descriptor
@@ -86,13 +86,13 @@ class   XmiFile
 	// Variable length quantity
 	int32_t getVLQ(uint32_t &quant);
 	int32_t getVLQ2(uint32_t &quant);
-	int32_t putVLQ(OStream &dest, uint32_t value);	
+	int32_t putVLQ(std::ostream &dest, uint32_t value);
 
 	int32_t convertEvent(const int32_t time, const EventType status, const int32_t size);
 	int32_t convertSystemMessage(const int32_t time, const EventType status);
 
 	int32_t convertFiletoList(bool is_xmi);
-	uint32_t convertListToMTrk(OStream &dest, midi_event *mlist);	
+	uint32_t convertListToMTrk(std::ostream &dest, midi_event *mlist);
 
 	int32_t extractTracks();
 

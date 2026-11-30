@@ -36,6 +36,22 @@
 
 namespace eastwood {
 
+namespace {
+
+void writeU16BE(std::ostream &stream, uint16_t value)
+{
+    const uint16_t bytes = htobe16(value);
+    stream.write(reinterpret_cast<const char*>(&bytes), sizeof(bytes));
+}
+
+void writeU32BE(std::ostream &stream, uint32_t value)
+{
+    const uint32_t bytes = htobe32(value);
+    stream.write(reinterpret_cast<const char*>(&bytes), sizeof(bytes));
+}
+
+} // namespace
+
 struct midi_event
 {
     int32_t			time;
@@ -64,9 +80,8 @@ XmiFile::~XmiFile()
 {
 }
 
-int32_t XmiFile::retrieve (uint32_t track, std::ostream &Dest)
+int32_t XmiFile::retrieve(uint32_t track, std::ostream &dest)
 {
-    OStream &dest = reinterpret_cast<OStream&>(Dest);
     int32_t len = 0;
 
     if (_events.empty())
@@ -80,11 +95,11 @@ int32_t XmiFile::retrieve (uint32_t track, std::ostream &Dest)
     dest.put('h');
     dest.put('d');
 
-    dest.putU32BE(6);
+    writeU32BE(dest, 6);
 
-    dest.putU16BE(0);
-    dest.putU16BE(1);
-    dest.putU16BE(static_cast<uint16_t>(timing[track]));
+    writeU16BE(dest, 0);
+    writeU16BE(dest, 1);
+    writeU16BE(dest, static_cast<uint16_t>(timing[track]));
 
     len = convertListToMTrk(dest, _events[track]);
 
@@ -172,7 +187,7 @@ int32_t XmiFile::getVLQ2(uint32_t &quant)
     return i;
 }
 
-int32_t XmiFile::putVLQ(OStream &dest, uint32_t value)
+int32_t XmiFile::putVLQ(std::ostream &dest, uint32_t value)
 {
     int32_t buffer;
     int32_t i = 1;
@@ -359,7 +374,7 @@ int32_t XmiFile::convertFiletoList(const bool is_xmi)
     return (tempo*3)/25000;
 }
 
-uint32_t XmiFile::convertListToMTrk (OStream &dest, midi_event *mlist)
+uint32_t XmiFile::convertListToMTrk(std::ostream &dest, midi_event *mlist)
 {
     int32_t	time = 0;
     midi_event	*event;
@@ -374,7 +389,7 @@ uint32_t XmiFile::convertListToMTrk (OStream &dest, midi_event *mlist)
     dest.put('k');
 
     std::streampos size_pos = dest.tellp();
-    dest.putU32LE(0);
+    writeU32BE(dest, 0);
 
     int32_t x = 0;
     for (event = mlist; event && !end; event=event->next, x++) {
@@ -439,7 +454,7 @@ uint32_t XmiFile::convertListToMTrk (OStream &dest, midi_event *mlist)
 
     std::streampos cur_pos = dest.tellp();
     dest.seekp(size_pos);
-    dest.putU32BE(i-8);
+    writeU32BE(dest, i-8);
     dest.seekp(cur_pos);
     return i;
 }

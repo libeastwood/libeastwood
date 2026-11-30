@@ -30,6 +30,10 @@ add_executable(eastwood-ini-test ini_test.cpp)
 target_link_libraries(eastwood-ini-test PRIVATE eastwood)
 add_test(NAME ini-stream-roundtrip COMMAND eastwood-ini-test)
 
+add_executable(eastwood-xmi-test xmi_test.cpp)
+target_link_libraries(eastwood-xmi-test PRIVATE eastwood)
+add_test(NAME xmi-midi-conversion COMMAND eastwood-xmi-test)
+
 # Use stand-in C entry points to exercise wrapper allocation failure paths.
 add_executable(eastwood-opl-ownership-test opl_ownership_test.cpp
     ${LIBEASTWOOD_SOURCE_DIR}/src/adl/emuopl.cpp)
