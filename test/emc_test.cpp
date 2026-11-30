@@ -4,6 +4,39 @@
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <utility>
+
+bool otherScriptTypes()
+{
+    for (const auto &[type, section] : {std::pair{"Build", "Concrete"}, std::pair{"Unit", "Carryall"}}) {
+        const std::string prefix = std::string("[") + type + "]\n";
+        std::istringstream source(prefix + "[" + section + "]\npush 42\npopret (Return)\n");
+        std::ostringstream encoded;
+        eastwood::EmcFileAssemble assembler(source, encoded);
+        if (!assembler.execute())
+            return false;
+        const auto original = encoded.str();
+
+        // Use an ordinary IFF FORM size on the input, excluding its tag and length.
+        auto standardForm = original;
+        if (standardForm.size() < 8 || standardForm.size() >= 256)
+            return false;
+        standardForm[7] = static_cast<char>(standardForm.size() - 8);
+        std::istringstream input(standardForm);
+        std::ostringstream listing;
+        eastwood::EmcFileDisassemble disassembler(input, listing);
+        if (!disassembler.execute() || !listing.str().starts_with(prefix) ||
+            listing.str().find("push                42\n") == std::string::npos)
+            return false;
+
+        std::istringstream replay(listing.str());
+        std::ostringstream reencoded;
+        eastwood::EmcFileAssemble reassembler(replay, reencoded);
+        if (!reassembler.execute() || reencoded.str() != original)
+            return false;
+    }
+    return true;
+}
 
 int main()
 {
@@ -32,6 +65,10 @@ int main()
     eastwood::EmcFileAssemble reassembler(replay, reencoded);
     if (!reassembler.execute() || reencoded.str() != encoded.str()) {
         std::cerr << "EMC round trip changed the assembled script\n";
+        return 1;
+    }
+    if (!otherScriptTypes()) {
+        std::cerr << "Build or Unit EMC round trip failed\n";
         return 1;
     }
 }

@@ -995,6 +995,21 @@ class SmokeTest(unittest.TestCase):
         self.run_cli("--emc", listing, "--assemble", "-o", reencoded)
         self.assertEqual(reencoded.read_bytes(), encoded.read_bytes())
 
+    def test_emc_build_and_unit_cli_roundtrip(self):
+        for kind, section in (("Build", "Concrete"), ("Unit", "Carryall")):
+            with self.subTest(kind=kind):
+                source = self.directory / f"{kind}.txt"
+                source.write_bytes(f"[{kind}]\n[{section}]\npush 42\npopret (Return)\n".encode("ascii"))
+                encoded = self.directory / f"{kind}.emc"
+                listing = self.directory / f"{kind}.out"
+                reencoded = self.directory / f"{kind}-roundtrip.emc"
+                self.run_cli("--emc", source, "--assemble", "-o", encoded)
+                self.run_cli("--emc", encoded, "--disassemble", "-o", listing)
+                self.assertTrue(listing.read_text().startswith(f"[{kind}]\n"))
+                self.assertIn(f"[{section}]\n", listing.read_text())
+                self.run_cli("--emc", listing, "--assemble", "-o", reencoded)
+                self.assertEqual(reencoded.read_bytes(), encoded.read_bytes())
+
     def test_emc_reinitialization(self):
         source = bytearray(b"[Team]\n[Normal]\npush 42\npopret (Return)\n")
         script = EmcFile(source, "a")
