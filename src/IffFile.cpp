@@ -99,30 +99,32 @@ IffFile::~IffFile() = default;
 
 IffChunk IffFile::next()
 {
-    while (!_formChunk.empty() && _formChunk.back()->tellg() == _formChunk.back()->sizeg()) {
-        _formChunk.pop_back();
+    for (;;) {
+        while (!_formChunk.empty() && remainingBytes(*_formChunk.back()) == 0)
+            _formChunk.pop_back();
+
         if (_formChunk.empty() && remainingBytes(_stream) == 0) {
             _chunk.reset();
+            return {};
+        }
+
+        std::istream &stream = _formChunk.empty() ? _stream : *_formChunk.back();
+        const auto id = readIffWord(stream);
+        switch (id) {
+        case ID_FORM:
+        case ID_CAT:
+        case ID_LIST:
+        case ID_PROP:
+            _formChunk.push_back(std::make_shared<IFFGroupChunk>(id, stream));
+            break;
+        default:
+            if (_formChunk.empty())
+                throw(Exception(LOG_ERROR, __FUNCTION__, "Invalid EA IFF 85 group identifier"));
+            const auto size = readIffWord(stream);
+            _chunk = std::make_shared<IFFChunk>(id, size, stream);
             return _chunk;
         }
     }
-    std::istream &stream = _formChunk.empty() ? _stream : *_formChunk.back();
-    const auto id = readIffWord(stream);
-    switch (id) {
-    case ID_FORM:
-    case ID_CAT:
-    case ID_LIST:
-    case ID_PROP:
-        _formChunk.push_back(std::make_shared<IFFGroupChunk>(id, stream));
-        next();
-        break;
-    default:
-        if (_formChunk.empty())
-            throw(Exception(LOG_ERROR, __FUNCTION__, "Invalid EA IFF 85 group identifier"));
-        const auto size = readIffWord(stream);
-        _chunk = std::make_shared<IFFChunk>(id, size, stream);
-    }
-    return _chunk;
 }
 
 }
