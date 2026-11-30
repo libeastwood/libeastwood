@@ -1,7 +1,6 @@
 #include <eastwood/VocFile.h>
 
 #include <algorithm>
-#include <array>
 #include <initializer_list>
 #include <iostream>
 #include <sstream>
@@ -20,22 +19,32 @@ int main()
         for (auto sample : samples)
             data.push_back(static_cast<char>(sample));
     };
+    addPcm({}); // A zero-sample block must not require a buffer.
     addPcm({0x00, 0x40});
     addPcm({0x80});
     addPcm({0xc0, 0xff});
+    std::string allSamples("\x00\x40\x80\xc0\xff", 5);
+    // Decode enough ordinary blocks to exercise repeated buffer growth.
+    for (unsigned block = 0; block < 430; ++block) {
+        const auto first = static_cast<unsigned char>(block);
+        const auto second = static_cast<unsigned char>(block >> 1);
+        addPcm({first, second, 0x80});
+        allSamples.push_back(static_cast<char>(first));
+        allSamples.push_back(static_cast<char>(second));
+        allSamples.push_back(static_cast<char>(0x80));
+    }
     data.push_back(0); // Terminator.
 
     std::istringstream input(data, std::ios::binary);
     eastwood::VocFile file(input);
     const auto sound = file.getSound();
-    constexpr std::array<uint8_t, 5> expected{0x00, 0x40, 0x80, 0xc0, 0xff};
-    if (sound.size() != expected.size() || sound.channels() != 1 ||
+    if (sound.size() != allSamples.size() || sound.channels() != 1 ||
         sound.frequency() != 11025 || sound.format() != eastwood::FMT_U8) {
         std::cerr << "Unexpected decoded VOC PCM metadata\n";
         return 1;
     }
     const auto* samples = static_cast<uint8_t*>(sound);
-    if (!samples || !std::equal(expected.begin(), expected.end(), samples)) {
+    if (!samples || !std::equal(allSamples.begin(), allSamples.end(), reinterpret_cast<const char*>(samples))) {
         std::cerr << "Unexpected PCM samples from consecutive VOC blocks\n";
         return 1;
     }
