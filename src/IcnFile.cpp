@@ -91,6 +91,22 @@ void IcnFile::createImage(uint16_t index, uint8_t *dest, uint16_t pitch)
 	&palette = _RPAL.at(_RTBL.at(index)),
 	&file = _SSET.at(index);
 
+    if (_bpp == 4 && _width % 2 == 0) {
+        // Each packed byte contributes two pixels through the tile's remap.
+        // Start each output row at its own pitch, including in a tile sheet.
+        const auto* packed = file.data();
+        const auto* colors = palette.data();
+        for (unsigned y = 0; y < _height; ++y) {
+            auto* row = dest + static_cast<std::size_t>(y) * pitch;
+            for (unsigned x = 0; x < _width; x += 2) {
+                const auto pair = *packed++;
+                row[x] = colors[pair >> 4];
+                row[x + 1] = colors[pair & 0x0f];
+            }
+        }
+        return;
+    }
+
     for(auto y = 0, i = 0; y < _height; y++, dest += pitch)
 	for(auto x = 0; x < _width; x++) {
 	    dest[x++] = palette[file[i] >> _bpp];
