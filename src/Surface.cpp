@@ -111,7 +111,9 @@ bool Surface::scalePrecondition(Scaler scaler)
         return _Bpp == 1 && _palette.size() != 0 && _width > 0 && _height > 0 &&
                _width <= std::numeric_limits<uint16_t>::max() / 2 &&
                _height <= std::numeric_limits<int32_t>::max() / (4 * _width);
-    return scale_precondition(scaler, _Bpp, _width, _height);
+    return _width <= std::numeric_limits<uint16_t>::max() &&
+           _height <= std::numeric_limits<uint16_t>::max() &&
+           scale_precondition(scaler, _Bpp, _width, _height);
 }
 
 Surface Surface::getScaled(Scaler scaler)

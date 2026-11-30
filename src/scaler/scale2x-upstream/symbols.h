@@ -1,0 +1,50 @@
+#ifndef EASTWOOD_SCALE2X_UPSTREAM_SYMBOLS_H
+#define EASTWOOD_SCALE2X_UPSTREAM_SYMBOLS_H
+
+/* Keep vendored C symbols out of the generic Scale2x namespace. */
+#define scale2x_8_def eastwood_v41_scale2x_8_def
+#define scale2x_16_def eastwood_v41_scale2x_16_def
+#define scale2x_32_def eastwood_v41_scale2x_32_def
+#define scale2x3_8_def eastwood_v41_scale2x3_8_def
+#define scale2x3_16_def eastwood_v41_scale2x3_16_def
+#define scale2x3_32_def eastwood_v41_scale2x3_32_def
+#define scale2x4_8_def eastwood_v41_scale2x4_8_def
+#define scale2x4_16_def eastwood_v41_scale2x4_16_def
+#define scale2x4_32_def eastwood_v41_scale2x4_32_def
+#define scale2x_8_mem eastwood_v41_scale2x_8_mem
+#define scale2x_16_mem eastwood_v41_scale2x_16_mem
+#define scale2x_32_mem eastwood_v41_scale2x_32_mem
+#define scale2x3_8_mem eastwood_v41_scale2x3_8_mem
+#define scale2x3_16_mem eastwood_v41_scale2x3_16_mem
+#define scale2x3_32_mem eastwood_v41_scale2x3_32_mem
+#define scale2x4_8_mem eastwood_v41_scale2x4_8_mem
+#define scale2x4_16_mem eastwood_v41_scale2x4_16_mem
+#define scale2x4_32_mem eastwood_v41_scale2x4_32_mem
+#define scale2x_8_sse2 eastwood_v41_scale2x_8_sse2
+#define scale2x_16_sse2 eastwood_v41_scale2x_16_sse2
+#define scale2x_32_sse2 eastwood_v41_scale2x_32_sse2
+#define scale2x3_8_sse2 eastwood_v41_scale2x3_8_sse2
+#define scale2x3_16_sse2 eastwood_v41_scale2x3_16_sse2
+#define scale2x3_32_sse2 eastwood_v41_scale2x3_32_sse2
+#define scale2x4_8_sse2 eastwood_v41_scale2x4_8_sse2
+#define scale2x4_16_sse2 eastwood_v41_scale2x4_16_sse2
+#define scale2x4_32_sse2 eastwood_v41_scale2x4_32_sse2
+#define scale2x_8_neon eastwood_v41_scale2x_8_neon
+#define scale2x_16_neon eastwood_v41_scale2x_16_neon
+#define scale2x_32_neon eastwood_v41_scale2x_32_neon
+#define scale2x3_8_neon eastwood_v41_scale2x3_8_neon
+#define scale2x3_16_neon eastwood_v41_scale2x3_16_neon
+#define scale2x3_32_neon eastwood_v41_scale2x3_32_neon
+#define scale2x4_8_neon eastwood_v41_scale2x4_8_neon
+#define scale2x4_16_neon eastwood_v41_scale2x4_16_neon
+#define scale2x4_32_neon eastwood_v41_scale2x4_32_neon
+#define scale3x_8_def eastwood_v41_scale3x_8_def
+#define scale3x_16_def eastwood_v41_scale3x_16_def
+#define scale3x_32_def eastwood_v41_scale3x_32_def
+#define scale3x_8_mem eastwood_v41_scale3x_8_mem
+#define scale3x_16_mem eastwood_v41_scale3x_16_mem
+#define scale3x_32_mem eastwood_v41_scale3x_32_mem
+#define scale_precondition eastwood_v41_scale_precondition
+#define scale eastwood_v41_scale
+
+#endif

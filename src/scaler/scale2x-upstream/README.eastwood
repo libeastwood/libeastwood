@@ -1,0 +1,13 @@
+Scale2x 4.1 development source from Andrea Mazzoleni's upstream repository:
+https://github.com/amadvance/scale2x/tree/ab5310cf4709dc3afd94bb5d5e2770ce4196d586
+
+At this revision configure.ac identifies the source as 4.1. Upstream's newest
+release tag is v4.0; this snapshot includes the 4.1 SSE2/NEON dispatch.
+Only the scaling library is included, not the PNG tools or the separate xBR
+implementation. Retain the original GPL-2.0-or-later notices and COPYING.
+
+Local changes: headers include symbols.h to prefix the vendored C names; the
+Scale3x header guard is namespaced to coexist with the former row header.
+The bitmap dispatcher propagates Scale4x scratch allocation failure instead of
+silently returning. The libeastwood adapter retains the existing API and falls
+back to scalar code when a caller's bitmap does not meet the SIMD alignment.
