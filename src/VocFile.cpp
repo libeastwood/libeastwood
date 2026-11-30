@@ -151,13 +151,9 @@ Sound VocFile::getSound()
     std::unique_ptr<uint8_t[]> buffer;
     uint32_t capacity = 0;
     uint8_t channels = 0;
-    uint16_t vocLoops = 0;
     uint32_t len = 0,
 	     size = 0,
 	     frequency = 0;
-    GNUC_ATTRIBUTE(unused) // although not really..?
-    uint32_t vocBeginLoop = 0,
-	     vocEndLoop = 0;
     AudioFormat format = FMT_INVALID;
     bool canContinuePcm = false;
     VocCode code = VOC_CODE_INVALID;
@@ -203,8 +199,6 @@ Sound VocFile::getSound()
         if (count && !_stream.read(reinterpret_cast<char*>(output), count))
             throw Exception(LOG_ERROR, "VocFile", "Incomplete VOC PCM data");
         size += count;
-        vocBeginLoop = size;
-        vocEndLoop = size;
     };
 
     for (;;) {
@@ -282,13 +276,23 @@ Sound VocFile::getSound()
 		size += length;
 	    } break;
 
-	    case VOC_CODE_MARKER:
-	    case VOC_CODE_TEXT:
-	    case VOC_CODE_LOOPBEGIN:
-		if(len != sizeof(vocLoops))
-		    throw(Exception(LOG_ERROR, __FUNCTION__, "Size of vocLoops doesn't match expected size"));
-		vocLoops = readVocWord(_stream);
-	    break;
+            case VOC_CODE_MARKER:
+                if (len != 2)
+                    throw Exception(LOG_ERROR, "VocFile", "Unexpected VOC marker size");
+                [[fallthrough]];
+            case VOC_CODE_TEXT:
+                // Metadata does not change the PCM format or continuation state.
+                _stream.ignore(len);
+                if (_stream.gcount() != len || _stream.bad())
+                    throw Exception(LOG_ERROR, "VocFile", "Incomplete VOC metadata");
+                break;
+
+            case VOC_CODE_LOOPBEGIN:
+                if (len != 2)
+                    throw Exception(LOG_ERROR, "VocFile", "Unexpected VOC repeat count size");
+                // Consume the repeat count without expanding the loop.
+                (void)readVocWord(_stream);
+                break;
 
 	    case VOC_CODE_LOOPEND:
 		if(len != 0)
