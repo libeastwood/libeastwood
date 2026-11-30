@@ -1,5 +1,4 @@
 #include <memory>
-#include <sstream>
 #include <stdexcept>
 #include "pyeastwood.h"
 #include <structmember.h>
@@ -10,6 +9,7 @@
 #include "eastwood/Palette.h"
 
 #include "pyicnfile.h"
+#include "pyinputstream.h"
 #include "pymapfile.h"
 #include "pypalette.h"
 #include "pysurface.h"
@@ -51,18 +51,17 @@ IcnFile_init(Py_IcnFile *self, PyObject *args)
 
     try {
         // IcnFile consumes the stream and copies the palette and map.
-        std::istringstream stream(std::string(static_cast<const char*>(data.view.buf),
-                                              static_cast<std::size_t>(data.view.len)));
+        auto stream = pyEastwood::openInputStream(data.view);
         std::unique_ptr<IcnFile> replacement;
         if (mapObject)
-            replacement = std::make_unique<IcnFile>(stream,
+            replacement = std::make_unique<IcnFile>(*stream,
                 *reinterpret_cast<Py_Palette*>(palObject)->palette,
                 (*map)->map);
         else if (palObject)
-            replacement = std::make_unique<IcnFile>(stream,
+            replacement = std::make_unique<IcnFile>(*stream,
                 *reinterpret_cast<Py_Palette*>(palObject)->palette);
         else
-            replacement = std::make_unique<IcnFile>(stream);
+            replacement = std::make_unique<IcnFile>(*stream);
 
         delete self->icnFile;
         self->icnFile = replacement.release();
