@@ -162,7 +162,14 @@ Sound VocFile::getSound()
     VocCode code = VOC_CODE_INVALID;
 
 
-    _stream.seekg(sizeof(VocFileHeader), std::ios::beg);
+    // A successful previous decode may have stopped at a natural EOF.
+    if (_stream.eof() && !_stream.bad())
+        _stream.clear();
+    if (!_stream.seekg(0, std::ios::beg))
+        throw Exception(LOG_ERROR, "VocFile", "Could not rewind VOC stream");
+    // The parsed header leaves the stream at the data in both plain and
+    // VTLK-prefixed files. The stored offset is relative to the VOC header.
+    readHeader();
 
 
     const auto appendSpace = [&](uint32_t count) {
