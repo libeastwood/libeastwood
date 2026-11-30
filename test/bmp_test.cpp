@@ -95,9 +95,37 @@ int main()
         copy = surface;
         static_cast<uint8_t*>(copy)[0] = 1;
         require(static_cast<uint8_t*>(surface)[0] == 0, "Surface assignment shares mutable pixels");
+        const auto* copiedPixels = copy.pixels().data();
         eastwood::Surface moved(std::move(copy));
-        require(!copy && copy.pixels().empty() && static_cast<uint8_t*>(copy) == nullptr &&
-                static_cast<uint8_t*>(moved)[0] == 1, "Surface move leaves the wrong owner");
+        require(!copy && copy.pixels().empty() && copy.palette().size() == 0 &&
+                moved.pixels().data() == copiedPixels && moved.pixels()[0] == 1,
+                "Surface move leaves the wrong owner");
+        auto movedColors = moved.palette();
+        require(movedColors.size() == 2 && movedColors[0].r == 0x12 &&
+                movedColors[1].b == 0xef, "Surface move lost its palette");
+
+        eastwood::Surface destination(1, 1, 24, eastwood::Palette(0));
+        destination = std::move(moved);
+        require(!moved && moved.pixels().empty() && moved.palette().size() == 0 &&
+                destination.pixels().data() == copiedPixels && destination.width() == 3 &&
+                destination.height() == 2 && destination.bpp() == 8,
+                "Surface move assignment did not replace the destination");
+        movedColors = destination.palette();
+        require(movedColors.size() == 2 && movedColors[0].g == 0x34 &&
+                movedColors[1].r == 0xab, "Surface move assignment lost its palette");
+
+        auto &alias = destination;
+        destination = std::move(alias);
+        require(destination.pixels().data() == copiedPixels && destination.palette().size() == 2,
+                "Surface self-move changed its storage");
+
+        auto adoptedPixels = std::make_unique<uint8_t[]>(1);
+        adoptedPixels[0] = 1;
+        const auto* adoptedAddress = adoptedPixels.get();
+        eastwood::Surface adopted(adoptedPixels.release(), 1, 1, 8, colors);
+        require(adopted.pixels().data() == adoptedAddress && adopted.pixels()[0] == 1 &&
+                adopted.palette().size() == 2 && colors.size() == 2,
+                "Adopted surface did not preserve its pixel and palette ownership");
 
         const auto rejects = [&](int width, int height, uint8_t bpp) {
             try {

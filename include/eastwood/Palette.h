@@ -31,6 +31,13 @@ public:
 
     bool savePAL(std::ostream &output, bool fullpal = false);
 
+private:
+    friend class Surface;
+
+    // Surface owns its Palette by value. Transfer colors without copying
+    // or changing Palette's public copy semantics.
+    void swapColors(Palette& other) noexcept { _palette.swap(other._palette); }
+
 protected:
     std::vector<Color> _palette;
 };

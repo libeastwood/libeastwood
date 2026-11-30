@@ -38,18 +38,20 @@ Surface::Surface(int32_t width, int32_t height, uint8_t bpp, Palette palette) :
     _bpp(bpp), _Bpp(bpp % 8 == 0 ? bpp / 8 : 0), _width(width), _height(height),
     _pitch(checkedPitch(width, height, _Bpp)),
     _pixels(ownPixels(std::make_unique<uint8_t[]>(size()))),
-    _palette(std::move(palette))
+    _palette(0)
 {
+    _palette.swapColors(palette);
 }
 
 Surface::Surface(uint8_t *buffer, int32_t width, int32_t height, uint8_t bpp, Palette palette) :
     // Adopt the array before validation, including when construction fails.
     _bpp(bpp), _Bpp(bpp % 8 == 0 ? bpp / 8 : 0), _width(width), _height(height), _pitch(0),
-    _pixels(ownPixels(std::unique_ptr<uint8_t[]>(buffer))), _palette(std::move(palette))
+    _pixels(ownPixels(std::unique_ptr<uint8_t[]>(buffer))), _palette(0)
 {
     _pitch = checkedPitch(width, height, _Bpp);
     if (!buffer)
         throw Exception(LOG_ERROR, "Surface", "Missing pixel buffer");
+    _palette.swapColors(palette);
 }
 
 Surface::Surface(const Surface &surface) :
@@ -92,7 +94,7 @@ Surface &Surface::operator=(Surface &&surface)
 void Surface::swap(Surface &surface)
 {
     using std::swap;
-    swap(_palette, surface._palette);
+    _palette.swapColors(surface._palette);
     swap(_bpp, surface._bpp);
     swap(_Bpp, surface._Bpp);
     swap(_width, surface._width);
