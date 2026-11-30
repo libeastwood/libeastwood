@@ -18,7 +18,7 @@ bool renderLastGlyph(unsigned count)
     const auto widths = static_cast<uint16_t>(offsets + 2 * count);
     const auto metrics = static_cast<uint16_t>(widths + count);
     const auto bitmap = static_cast<uint16_t>(metrics + 2 * count);
-    std::string data(bitmap + 2, '\0');
+    std::string data(bitmap + 4, '\0');
     writeWord(data, 0, static_cast<uint16_t>(data.size()));
     writeWord(data, 2, 0x0500);
     writeWord(data, 4, 0x000e);
@@ -34,9 +34,11 @@ bool renderLastGlyph(unsigned count)
     writeWord(data, offsets + 2 * last, bitmap);
     data[widths + last] = 3;
     data[metrics + 2 * last] = 1;
-    data[metrics + 2 * last + 1] = 1;
+    data[metrics + 2 * last + 1] = 2;
     data[bitmap] = 0x21;
     data[bitmap + 1] = 0x03;
+    data[bitmap + 2] = 0x54;
+    data[bitmap + 3] = 0x76;
 
     std::istringstream input(data, std::ios::binary);
     eastwood::FntFile font(input);
@@ -52,9 +54,16 @@ bool renderLastGlyph(unsigned count)
     eastwood::Surface surface(8, 5, 8, eastwood::Palette(0));
     font.render(text, surface, 1, 1, 8);
     const auto row = surface.row(2);
-    return width == 5 && height == 5 &&
-           row[0] == 0 && row[1] == 9 && row[2] == 10 && row[3] == 11 &&
-           row[4] == 0 && surface.row(1)[1] == 0;
+    if (!(width == 5 && height == 5 &&
+          row[0] == 0 && row[1] == 9 && row[2] == 10 && row[3] == 11 &&
+          row[4] == 0 && surface.row(1)[1] == 0 && surface.row(3)[4] == 15))
+        return false;
+
+    eastwood::Surface clipped(3, 3, 8, eastwood::Palette(0));
+    font.render(text, clipped, 2, 1, 8);
+    const auto lastRow = clipped.row(2);
+    return lastRow[0] == 0 && lastRow[1] == 0 && lastRow[2] == 9 &&
+           clipped.row(1)[2] == 0;
 }
 
 bool emptyFontIgnoresText()

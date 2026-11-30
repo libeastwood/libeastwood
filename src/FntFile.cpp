@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <span>
 
@@ -79,31 +80,40 @@ void FntFile::extents(std::string text, uint16_t& w, uint16_t& h) const
 
 void FntFile::render(std::string text, Surface &surface, uint16_t offx, uint16_t offy, uint8_t paloff) const
 {
-    uint8_t* pixels = surface;
+    if (surface.bpp() != 8 || surface.width() <= 0 || surface.height() <= 0)
+        return;
+    const auto width = static_cast<std::size_t>(surface.width());
+    const auto height = static_cast<std::size_t>(surface.height());
+    if (offy >= height)
+        return;
 
+    std::size_t x = offx;
     for (char character : text) {
+        if (x >= width)
+            break;
         const auto index = static_cast<uint8_t>(character);
         if (index >= _characters.size())
             continue;
-        const auto &ch = _characters[index];
-	const std::vector<uint8_t> &bitmap = ch.bitmap;
+        const auto &glyph = _characters[index];
+        const auto top = std::size_t{offy} + glyph.y_offset;
+        const auto columns = std::min(width - x, std::size_t{2} * glyph.width);
+        const auto rows = top < height ? std::min(height - top, std::size_t{glyph.height}) : 0;
 
-	for (std::size_t y = 0; y < ch.height; ++y) {
-	    for (std::size_t pair = 0; pair < ch.width; ++pair) {
-		const auto x = 2 * pair;
-		uint8_t byte = bitmap[pair + y * ch.width];
-		uint8_t lobyte = byte >> 4,
-			hibyte = byte & 0x0F;
-
-		if (hibyte!=0)
-		    pixels[(offx + x) + ((ch.y_offset + y + offy) * surface.width())] = paloff + hibyte;
-
-		if (lobyte!=0) //(2 < ch.width) lobyte!=0)
-		    pixels[(offx + x + 1) + ((ch.y_offset + y + offy) * surface.width())] = paloff + lobyte;
-	    };
-	};
-	offx += (2*ch.width) + 1;
-    };
+        for (std::size_t y = 0; y < rows; ++y) {
+            auto row = surface.row(top + y).subspan(x, columns);
+            const auto start = y * glyph.width;
+            for (std::size_t col = 0; col < columns; col += 2) {
+                const auto packed = glyph.bitmap[start + col / 2];
+                const auto left = packed & 0x0f;
+                const auto right = packed >> 4;
+                if (left != 0)
+                    row[col] = static_cast<uint8_t>(paloff + left);
+                if (right != 0 && col + 1 < columns)
+                    row[col + 1] = static_cast<uint8_t>(paloff + right);
+            }
+        }
+        x += std::size_t{2} * glyph.width + 1;
+    }
 }
 
 }
