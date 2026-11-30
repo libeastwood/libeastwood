@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <vector>
 #include <stdexcept>
 #include <iostream>
@@ -117,12 +118,24 @@ Surface WsaFile::getSurface(uint16_t frameNumber) const
     if (_nextFrame <= frameNumber) {
         // WSA stores deltas. Decode the necessary prefix and retain one frame
         // for subsequent forward requests, rewinding for older frames.
-        std::vector<uint8_t> delta(_decodedFrame.size());
-        try {
+        const auto decodeFrames = [&](std::span<uint8_t> delta) {
             while (_nextFrame <= frameNumber) {
-                const auto unpacked = decode80Size(_frames, std::span(delta));
-                decode40(std::span(delta).first(unpacked), _decodedFrame.pixels());
+                const auto unpacked = decode80Size(_frames, delta);
+                decode40(delta.first(unpacked), _decodedFrame.pixels());
                 ++_nextFrame;
+            }
+        };
+
+        const auto size = _decodedFrame.pixels().size();
+        try {
+            constexpr std::size_t smallCapacity = 1024;
+            if (size <= smallCapacity) {
+                std::array<uint8_t, smallCapacity> small;
+                std::fill_n(small.data(), size, uint8_t{0});
+                decodeFrames(std::span(small).first(size));
+            } else {
+                std::vector<uint8_t> delta(size);
+                decodeFrames(delta);
             }
         } catch (...) {
             _nextFrame = 0;

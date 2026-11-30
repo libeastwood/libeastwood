@@ -9,10 +9,11 @@
 
 namespace {
 
-std::string makeWsa(uint8_t first, uint8_t second, uint16_t frames = 2)
+std::string makeWsa(uint8_t first, uint8_t second, uint16_t frames = 2,
+                    uint16_t width = 4, uint16_t height = 4)
 {
     std::string bytes;
-    const std::array<uint16_t, 6> header{frames, 4, 4, 1024, 24, 0};
+    const std::array<uint16_t, 6> header{frames, width, height, 1024, 24, 0};
     for (auto word : header) {
         bytes.push_back(static_cast<char>(word & 0xff));
         bytes.push_back(static_cast<char>(word >> 8));
@@ -28,13 +29,13 @@ std::string makeWsa(uint8_t first, uint8_t second, uint16_t frames = 2)
     return bytes;
 }
 
-bool matchesFrame(const eastwood::Surface& surface, uint8_t first)
+bool matchesFrame(const eastwood::Surface& surface, uint8_t first, int width = 4, int height = 4)
 {
-    if (surface.width() != 4 || surface.height() != 4 || surface.size() != 16)
+    if (surface.width() != width || surface.height() != height || surface.size() != width * height)
         return false;
     const auto* pixels = static_cast<uint8_t*>(surface);
     return pixels && pixels[0] == first &&
-           std::all_of(pixels + 1, pixels + 16, [](auto pixel) { return pixel == 0; });
+           std::all_of(pixels + 1, pixels + surface.size(), [](auto pixel) { return pixel == 0; });
 }
 
 bool matchesEmbeddedPalette()
@@ -127,6 +128,14 @@ int main()
         !matchesFrame(continuation.getSurface(1), 0xff) ||
         !matchesFrame(finalFrame, 0x33)) {
         std::cerr << "Unexpected WSA continuation frame or modified seed frame\n";
+        return 1;
+    }
+    std::istringstream wideInput(makeWsa(0x11, 0x22, 2, 48, 32), std::ios::binary);
+    const eastwood::WsaFile wide(wideInput, palette);
+    if (!matchesFrame(wide.getSurface(0), 0x11, 48, 32) ||
+        !matchesFrame(wide.getSurface(1), 0x33, 48, 32) ||
+        !matchesFrame(wide.getSurface(0), 0x11, 48, 32)) {
+        std::cerr << "Large WSA workspace changed frame output\n";
         return 1;
     }
     constexpr uint16_t manyFrames = 6001; // Compressed payload crosses two 16 KiB boundaries.
