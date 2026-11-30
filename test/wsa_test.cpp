@@ -61,9 +61,10 @@ bool matchesEmbeddedPalette()
            matchesFrame(frame, 0x33) && color.r == 76 && color.g == 8 && color.b == 12;
 }
 
-class Format80Probe : public eastwood::Decode {
+class DecodeProbe : public eastwood::Decode {
 public:
     using eastwood::Decode::decode80;
+    using eastwood::Decode::decode40;
 };
 
 bool matchesFormat80Commands()
@@ -73,14 +74,33 @@ bool matchesFormat80Commands()
         "\xfe\x03\x00" "C" "\xff\x03\x00\x01\x00\x80", 18);
     std::istringstream input(encoded, std::ios::binary);
     std::array<uint8_t, 14> decoded{};
-    Format80Probe::decode80(input, std::span(decoded));
+    DecodeProbe::decode80(input, std::span(decoded));
     return std::string(reinterpret_cast<const char *>(decoded.data()), decoded.size()) == "ABABAABACCCBAB";
+}
+
+bool matchesFormat40Commands()
+{
+    // Short fill, copy and skip, then long skip, copy and fill.
+    constexpr std::array<uint8_t, 21> encoded{
+        0x00, 2, 3, 0x01, 4, 0x81, 0x80, 2, 0x00,
+        0x80, 2, 0x80, 0x05, 0x06, 0x80, 2, 0xc0, 0x07, 0x80, 0, 0,
+    };
+    std::array<uint8_t, 10> output;
+    output.fill(0x10);
+    constexpr std::array<uint8_t, 10> expected{
+        0x13, 0x13, 0x14, 0x10, 0x10, 0x10, 0x15, 0x16, 0x17, 0x17,
+    };
+    return DecodeProbe::decode40(encoded, output) == output.size() && output == expected;
 }
 
 } // namespace
 
 int main()
 {
+    if (!matchesFormat40Commands()) {
+        std::cerr << "Unexpected copy, fill, or skip output from Format40\n";
+        return 1;
+    }
     if (!matchesFormat80Commands()) {
         std::cerr << "Unexpected literal, copy, or fill output from Format80\n";
         return 1;

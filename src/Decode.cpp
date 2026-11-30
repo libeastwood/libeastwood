@@ -193,94 +193,83 @@ int Decode::decode80From(std::istream &input, uint8_t *image_out, uint32_t check
 
 void Decode::decode80(std::istream &input, std::span<uint8_t> output)
 {
-    (void)decode80Bytes(input, output.data(), output.size());
+    (void)decode80Size(input, output);
 }
+
+std::size_t Decode::decode80Size(std::istream &input, std::span<uint8_t> output)
+{
+    return decode80Bytes(input, output.data(), output.size());
+}
+
+namespace {
+
+std::size_t decode40Bytes(const uint8_t *input, std::size_t inputSize,
+                          uint8_t *output, std::size_t outputSize)
+{
+    std::size_t consumed = 0;
+    std::size_t written = 0;
+    const auto checkInput = [&](std::size_t count) {
+        if (count > inputSize - consumed)
+            throw Exception(LOG_ERROR, "decode40", "Incomplete Format40 data");
+    };
+    const auto checkOutput = [&](std::size_t count) {
+        if (count > outputSize - written)
+            throw Exception(LOG_ERROR, "decode40", "Format40 command exceeds its output buffer");
+    };
+    const auto takeByte = [&] {
+        checkInput(1);
+        return input[consumed++];
+    };
+    const auto fill = [&](std::size_t count) {
+        const auto value = takeByte();
+        checkOutput(count);
+        for (std::size_t i = 0; i < count; ++i)
+            output[written++] ^= value;
+    };
+    const auto copy = [&](std::size_t count) {
+        checkInput(count);
+        checkOutput(count);
+        for (std::size_t i = 0; i < count; ++i)
+            output[written++] ^= input[consumed++];
+    };
+    const auto skip = [&](std::size_t count) {
+        checkOutput(count);
+        written += count;
+    };
+    for (;;) {
+        const auto command = takeByte();
+        if (command == 0) {
+            fill(takeByte());
+        } else if (command < 0x80) {
+            copy(command);
+        } else if (command > 0x80) {
+            skip(command & 0x7f);
+        } else {
+            const uint16_t low = takeByte();
+            const auto word = static_cast<uint16_t>(low | (uint16_t{takeByte()} << 8));
+            if (word == 0)
+                return written;
+            if (!(word & 0x8000))
+                skip(word);
+            else if (word & 0x4000)
+                fill(word & 0x3fff);
+            else
+                copy(word & 0x3fff);
+        }
+    }
+}
+
+} // namespace
 
 int Decode::decode40(const uint8_t *image_in, uint8_t *image_out)
 {
-    /*
-       0 fill 00000000 c v
-       1 copy 0ccccccc
-       2 skip 10000000 c 0ccccccc
-       3 copy 10000000 c 10cccccc
-       4 fill 10000000 c 11cccccc v
-       5 skip 1ccccccc	
-       */
+    constexpr auto unknownSize = std::numeric_limits<std::size_t>::max();
+    return static_cast<int>(decode40Bytes(image_in, unknownSize, image_out, unknownSize));
+}
 
-    const uint8_t* readp = image_in;
-    uint8_t* writep = image_out;
-    uint16_t code;
-    uint16_t count;
-    while (1)
-    {
-	code = *readp++;
-	if (~code & 0x80)
-	{
-	    //bit 7 = 0
-	    if (!code)
-	    {
-		//command 0 (00000000 c v): fill
-		count = *readp++;
-		code = *readp++;
-		while (count--)
-		    *writep++ ^= code;
-	    }
-	    else
-	    {
-		//command 1 (0ccccccc): copy
-		count = code;
-		while (count--)
-		    *writep++ ^= *readp++;
-	    }
-
-	}
-	else
-	{
-	    //bit 7 = 1
-	    if (!(count = code & 0x7f))
-	    {
-		// Format40 words can begin at any byte offset.
-		count = static_cast<uint16_t>(readp[0] | (static_cast<uint16_t>(readp[1]) << 8));
-		readp += 2;
-		code = count >> 8;
-		if (~code & 0x80)
-		{
-		    //bit 7 = 0
-		    //command 2 (10000000 c 0ccccccc): skip
-		    if (!count)
-			// end of image
-			break;
-		    writep += count;
-		}					
-		else
-		{
-		    //bit 7 = 1
-		    count &= 0x3fff;
-		    if (~code & 0x40)
-		    {
-			//bit 6 = 0
-			//command 3 (10000000 c 10cccccc): copy
-			while (count--)
-			    *writep++ ^= *readp++;
-		    }
-		    else
-		    {
-			//bit 6 = 1
-			//command 4 (10000000 c 11cccccc v): fill
-			code = *readp++;
-			while (count--)
-			    *writep++ ^= code;
-		    }
-		}
-	    }
-	    else
-	    {
-		//command 5 (1ccccccc): skip
-		writep += count;
-	    }
-	}
-    }
-    return (writep - image_out);
+std::size_t Decode::decode40(std::span<const uint8_t> input, std::span<uint8_t> output)
+{
+    return decode40Bytes(input.data(), input.size(), output.data(), output.size());
 }
 
 void Decode::decode2(std::istream &stream, uint8_t *out, int size)
