@@ -66,10 +66,27 @@ Surface_getPixels(Py_Surface *self)
                                      static_cast<Py_ssize_t>(pixels.size()));
 }
 
+namespace {
+
+class DetachedThreadState {
+public:
+    DetachedThreadState() : state_(PyEval_SaveThread()) {}
+    ~DetachedThreadState() { PyEval_RestoreThread(state_); }
+
+    DetachedThreadState(const DetachedThreadState&) = delete;
+    DetachedThreadState& operator=(const DetachedThreadState&) = delete;
+
+private:
+    PyThreadState* state_;
+};
+
+} // namespace
+
 PyDoc_STRVAR(Surface_getScaled__doc__,
 "getScaled(scaler) -> Surface object\n\
 \n\
 Returns a scaled Surface object using scaler.\n\
+Larger inputs can be scaled concurrently from separate Python threads.\n\
 Use a Scale* constant, Mmpx2X (indexed), SuperXbr2X or Hq4X (both RGB24 output).\n\
 ");
 
@@ -81,7 +98,19 @@ Surface_getScaled(Py_Surface *self, PyObject *args)
         return nullptr;
 
     try {
-        return Surface_wrap(new Surface(self->surface->getScaled(static_cast<Scaler>(scaler))));
+        auto& source = *self->surface;
+        const auto method = static_cast<Scaler>(scaler);
+        // Python only exposes read-only pixels and has no source mutators.
+        // Stay attached for tiny sprites, where releasing the lock costs more.
+        if (static_cast<uint64_t>(source.width()) * source.height() < 4096)
+            return Surface_wrap(new Surface(source.getScaled(method)));
+
+        std::unique_ptr<Surface> scaled;
+        {
+            const DetachedThreadState detached;
+            scaled = std::make_unique<Surface>(source.getScaled(method));
+        }
+        return Surface_wrap(scaled.release());
     } catch (const Exception &error) {
         PyErr_SetString(PyExc_ValueError, error.getMessage().c_str());
     } catch (const std::bad_alloc &) {
