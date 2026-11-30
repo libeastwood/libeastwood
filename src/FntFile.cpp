@@ -68,8 +68,11 @@ void FntFile::extents(std::string text, uint16_t& w, uint16_t& h) const
     w = 0;
     h = _height;
 
-    for (size_t c=0; c!=text.length(); c++) {
-	const FNTCharacter &ch = _characters[static_cast<uint8_t>(text[c])];
+    for (char character : text) {
+        const auto index = static_cast<uint8_t>(character);
+        if (index >= _characters.size())
+            continue;
+        const auto &ch = _characters[index];
 	w += (2 * ch.width) + 1;
     };
 }
@@ -78,8 +81,11 @@ void FntFile::render(std::string text, Surface &surface, uint16_t offx, uint16_t
 {
     uint8_t* pixels = surface;
 
-    for (size_t c=0; c!=text.length(); c++) {
-	const FNTCharacter &ch = _characters[static_cast<uint8_t>(text[c])];
+    for (char character : text) {
+        const auto index = static_cast<uint8_t>(character);
+        if (index >= _characters.size())
+            continue;
+        const auto &ch = _characters[index];
 	const std::vector<uint8_t> &bitmap = ch.bitmap;
 
 	for (std::size_t y = 0; y < ch.height; ++y) {
