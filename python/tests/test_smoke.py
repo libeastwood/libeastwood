@@ -500,10 +500,10 @@ class SmokeTest(unittest.TestCase):
         path = self.directory / "blocks.pak"
         first = ("FIRST.BIN", b"before")
         middle = ("MID.BIN", b"old")
-        last = ("LAST.BIN", bytes(range(256)) * 163 + PAYLOAD)
+        last = ("LAST.BIN", bytes(range(256)) * 603 + PAYLOAD)
         path.write_bytes(archive_bytes([first, middle, last]))
 
-        larger = PAYLOAD * 3500 + b"tail"
+        larger = PAYLOAD * 9500 + b"tail"
         pak = PakFile(str(path))
         self.assertTrue(pak.open(middle[0], "w"))
         pak.write(larger)

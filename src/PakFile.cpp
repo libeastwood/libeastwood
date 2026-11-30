@@ -16,6 +16,9 @@ namespace eastwood {
 
 namespace {
 
+// Keep file-to-file moves bounded and independent of the platform stdio buffer.
+constexpr uint32_t transferBlockSize = 64 * 1024;
+
 std::streamoff streamSize(std::istream &stream)
 {
     const auto pos = stream.tellg();
@@ -120,10 +123,10 @@ void PakFile::finishWrite()
     }
 
     _stream.seekp(entry.first, std::ios::beg);
-    char buffer[BUFSIZ];
+    std::array<char, transferBlockSize> buffer;
     for (auto remaining = size; remaining > 0;) {
-        const auto count = std::min<std::streamoff>(remaining, sizeof(buffer));
-        if (!read(buffer, count) || !_stream.write(buffer, count))
+        const auto count = std::min<std::streamoff>(remaining, transferBlockSize);
+        if (!read(buffer.data(), count) || !_stream.write(buffer.data(), count))
             throw Exception(LOG_ERROR, "PakFile::close", "Could not write PAK member");
         remaining -= count;
     }
@@ -250,7 +253,7 @@ int32_t PakFile::sizediff()
 
 void PakFile::insertPadding(uint32_t offset, uint32_t n, const char padbyte)
 {
-    char buf[BUFSIZ];
+    std::array<char, transferBlockSize> buf;
     _stream.seekp(0, std::ios::end);
     const std::streamoff end = _stream.tellp();
     if (end < offset || static_cast<uint64_t>(end) + n > std::numeric_limits<uint32_t>::max())
@@ -260,10 +263,10 @@ void PakFile::insertPadding(uint32_t offset, uint32_t n, const char padbyte)
     writePadding(_stream, n, padbyte);
     uint32_t roffset = static_cast<uint32_t>(end);
     while(left > 0) {
-	uint32_t nb = (left < BUFSIZ) ? left : BUFSIZ;
+	const auto nb = std::min(left, transferBlockSize);
         roffset -= nb;
-        if (!_stream.seekg(roffset, std::ios::beg) || !_stream.read(buf, nb) ||
-            !_stream.seekp(roffset + n, std::ios::beg) || !_stream.write(buf, nb))
+        if (!_stream.seekg(roffset, std::ios::beg) || !_stream.read(buf.data(), nb) ||
+            !_stream.seekp(roffset + n, std::ios::beg) || !_stream.write(buf.data(), nb))
             throw Exception(LOG_ERROR, "PakFile", "Could not move PAK data");
         left -= nb;
     }
@@ -274,7 +277,7 @@ void PakFile::insertPadding(uint32_t offset, uint32_t n, const char padbyte)
 
 void PakFile::removeBytes(uint32_t offset, uint32_t n)
 {
-    char buf[BUFSIZ];
+    std::array<char, transferBlockSize> buf;
     _stream.seekp(0, std::ios::end);
     const std::streamoff end = _stream.tellp();
     if (end < 0 || static_cast<uint64_t>(end) < static_cast<uint64_t>(offset) + n)
@@ -282,11 +285,11 @@ void PakFile::removeBytes(uint32_t offset, uint32_t n)
     uint32_t left = static_cast<uint32_t>(end) - (offset + n);
 
     while(left) {
-        uint32_t nb = (left < BUFSIZ) ? left : BUFSIZ;
+        const auto nb = std::min(left, transferBlockSize);
 
         _stream.seekg((offset + n), std::ios::beg);
-        if (!_stream.read(buf, nb) || !_stream.seekp(offset, std::ios::beg) ||
-            !_stream.write(buf, nb))
+        if (!_stream.read(buf.data(), nb) || !_stream.seekp(offset, std::ios::beg) ||
+            !_stream.write(buf.data(), nb))
             throw Exception(LOG_ERROR, "PakFile", "Could not move PAK data");
         left -= nb;
         offset += nb;
