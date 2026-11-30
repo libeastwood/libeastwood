@@ -81,11 +81,12 @@ void testSameRateFormatConversion()
     };
     for (const auto& sourceFormat : formats) {
         const auto midpoint = sourceFormat.bytes == 1 ? 128 : 32768;
-        const auto count = static_cast<unsigned>(2 * midpoint);
+        const auto patterns = static_cast<unsigned>(2 * midpoint);
+        const auto count = patterns + 6; // Three stereo frames also exercise vector tails.
         const auto size = count * sourceFormat.bytes;
         auto input = std::make_unique<uint8_t[]>(size);
         for (unsigned value = 0; value < count; ++value)
-            encode(input.get() + value * sourceFormat.bytes, value, sourceFormat);
+            encode(input.get() + value * sourceFormat.bytes, value % patterns, sourceFormat);
         Sound sound(size, input.get(), 2, 11025, sourceFormat.format);
         input.release();
         for (const auto& destFormat : formats) {
@@ -96,7 +97,7 @@ void testSameRateFormatConversion()
             const auto* actual = static_cast<uint8_t*>(output);
             const int dstMidpoint = destFormat.bytes == 1 ? 128 : 32768;
             for (unsigned value = 0; value < count; ++value) {
-                int centered = static_cast<int>(value);
+                int centered = static_cast<int>(value % patterns);
                 if (!sourceFormat.signedPcm)
                     centered -= midpoint;
                 else if (centered >= midpoint)
