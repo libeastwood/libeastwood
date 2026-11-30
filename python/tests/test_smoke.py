@@ -86,6 +86,25 @@ class SmokeTest(unittest.TestCase):
         self.run_cli("--cps", source, "--scale", "hq4x", "-o", output)
         self.assertEqual(output.read_bytes(), bmp)
 
+    def test_surface_memoryview_lifetime_and_layout(self):
+        data = (FIXTURES / "palette.cps").read_bytes()
+        for scaler in (None, SuperXbr2X):
+            surface = CpsFile(data).getSurface()
+            if scaler is not None:
+                surface = surface.getScaled(scaler)
+            expected = surface.getPixels()
+            view = memoryview(surface)
+            self.assertIs(view.obj, surface)
+            self.assertTrue(view.readonly)
+            self.assertEqual(view.format, "B")
+            self.assertEqual(view.shape, (len(expected),))
+            self.assertEqual(view.nbytes, surface.width * surface.height * (surface.bpp // 8))
+            with self.assertRaises(TypeError):
+                view[0] = 0
+            del surface
+            self.assertEqual(view.tobytes(), expected)
+            view.release()
+
     def test_cps_interrupted_copy(self):
         shortened = (FIXTURES / "palette.cps").read_bytes()[:-1]
         with self.assertRaisesRegex(ValueError, "Invalid file size"):
