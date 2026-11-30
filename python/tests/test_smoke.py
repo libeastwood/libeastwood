@@ -310,6 +310,27 @@ class SmokeTest(unittest.TestCase):
         self.assertEqual(image.getSurface(0).width, 8)
         self.assertEqual(sys.getrefcount(tilemap), references)
 
+    def test_icn_buffer_kinds_preserve_tile_pixels(self):
+        data = self.make_icn()
+        start = data.index(b"SSET") + 16  # chunk header and SSET header
+        tile_bytes = bytes((0x12, 0x34, 0x56, 0x78)) * 8
+        data = data[:start] + tile_bytes + data[start + len(tile_bytes):]
+        palette = PalFile(bytes(768)).getPalette()
+        mutable = bytearray(data)
+        writable_view = memoryview(mutable)
+        readonly_view = writable_view.toreadonly()
+        images = [IcnFile(buf, palette) for buf in
+                  (data, mutable, writable_view, readonly_view)]
+        readonly_view.release()
+        writable_view.release()
+        mutable[start:start + len(tile_bytes)] = bytes(len(tile_bytes))
+        mutable.extend(b"extra")  # decoder must not retain a buffer export
+        expected = bytes(range(1, 9)) * 8
+        for image in images:
+            self.assertEqual(image.size, 2)
+            self.assertEqual(bytes(memoryview(image.getSurface(0))), expected)
+            self.assertEqual(bytes(memoryview(image.getSurface(1))), bytes(64))
+
     @staticmethod
     def make_wsa(first, second):
         header = struct.pack("<6H3I", 2, 4, 4, 1024, 24, 0, 0, 0, 0)

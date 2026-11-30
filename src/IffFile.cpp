@@ -1,5 +1,6 @@
 #include "eastwood/IffFile.h"
 #include <iostream>
+#include <utility>
 
 namespace eastwood {
 static inline std::streambuf *getBuffer(IStream &stream, size_t size)
@@ -7,9 +8,10 @@ static inline std::streambuf *getBuffer(IStream &stream, size_t size)
     if(static_cast<size_t>(stream.sizeg() - stream.tellg()) < size)
 	throw(Exception(LOG_ERROR, __FUNCTION__, "Size is greater than remaining file length"));
     std::string buffer(size, 0);
-    stream.read(const_cast<char*>(buffer.data()), static_cast<std::streamsize>(size));
+    stream.read(buffer.data(), static_cast<std::streamsize>(size));
 
-    return new std::stringbuf(buffer);
+    // The streambuf owns the bytes; transfer the buffer rather than copying.
+    return new std::stringbuf(std::move(buffer));
 }
 
 std::string ID2string(IFF_ID id) {
