@@ -178,10 +178,41 @@ bool mixingMatchesSampleConversion()
     return true;
 }
 
+bool interleavedChipsMatchSoloPlayback()
+{
+    eastwood::CEmuopl left(44100, true, false), right(22050, true, false);
+    const auto setup = [](eastwood::CEmuopl &chip, int pitch) {
+        chip.settype(eastwood::Copl::TYPE_OPL2);
+        programVoice(chip, 0, 0, pitch);
+        chip.write(0xb0, 0x31);
+    };
+    setup(left, 0x98);
+    setup(right, 0xbe);
+
+    Trace leftSamples{}, rightSamples{}, soloLeft{}, soloRight{};
+    for (int block = 0; block < 6; ++block) {
+        left.update(leftSamples.data() + block * blockSize, blockSize);
+        right.update(rightSamples.data() + block * blockSize, blockSize);
+    }
+    left.init();
+    right.init();
+    setup(left, 0x98);
+    setup(right, 0xbe);
+    left.update(soloLeft.data(), soloLeft.size());
+    right.update(soloRight.data(), soloRight.size());
+
+    return audible(leftSamples) && audible(rightSamples) &&
+           leftSamples != rightSamples && leftSamples == soloLeft && rightSamples == soloRight;
+}
+
 } // namespace
 
 int main()
 {
+    if (!interleavedChipsMatchSoloPlayback()) {
+        std::cerr << "OPL interleaved playback changed a chip's output\n";
+        return 1;
+    }
     if (!mixingMatchesSampleConversion()) {
         std::cerr << "OPL 8-bit output does not match 16-bit conversion\n";
         return 1;

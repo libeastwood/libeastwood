@@ -215,12 +215,9 @@ static INT32 RATE_0[16]=
 /* lock level of common table */
 static int num_lock = 0;
 
-/* work table */
-static void *cur_chip = NULL;	/* current chip point */
-/* currenct chip state */
-/* static OPLSAMPLE  *bufL,*bufR; */
-static OPL_CH *S_CH;
-static OPL_CH *E_CH;
+/* Legacy render cache. Keep these externally linked slot symbols for ABI
+ * compatibility, but do not use them as rendering inputs. */
+static FM_OPL *cur_chip = NULL;
 OPL_SLOT *SLOT7_1,*SLOT7_2,*SLOT8_1,*SLOT8_2;
 
 static INT32 outd[1];
@@ -516,6 +513,10 @@ INLINE void OPL_CALC_RH( OPL_CH *CH )
 	INT32 tone8;
 
 	OPL_SLOT *SLOT;
+	OPL_SLOT *hi_hat = &CH[7].SLOT[SLOT1];
+	OPL_SLOT *snare = &CH[7].SLOT[SLOT2];
+	OPL_SLOT *tom = &CH[8].SLOT[SLOT1];
+	OPL_SLOT *cymbal = &CH[8].SLOT[SLOT2];
 	int env_out;
 
 	/* BD : same as FM serial mode and output level is large */
@@ -561,35 +562,35 @@ INLINE void OPL_CALC_RH( OPL_CH *CH )
 	 TAM (15) = mul15[fnum8]
 	 TOP (18) = fnum6(mul18[fnum8]+whitenoise)
 	 HH  (14) = fnum7(mul18[fnum8]+whitenoise) + white noise */
-	env_sd =OPL_CALC_SLOT(SLOT7_2) + whitenoise;
-	env_tam=OPL_CALC_SLOT(SLOT8_1);
-	env_top=OPL_CALC_SLOT(SLOT8_2);
-	env_hh =OPL_CALC_SLOT(SLOT7_1) + whitenoise;
+	env_sd =OPL_CALC_SLOT(snare) + whitenoise;
+	env_tam=OPL_CALC_SLOT(tom);
+	env_top=OPL_CALC_SLOT(cymbal);
+	env_hh =OPL_CALC_SLOT(hi_hat) + whitenoise;
 
 	/* PG */
-	if(SLOT7_1->vib) SLOT7_1->Cnt += (2*SLOT7_1->Incr*vib/VIB_RATE);
-	else             SLOT7_1->Cnt += 2*SLOT7_1->Incr;
-	if(SLOT7_2->vib) SLOT7_2->Cnt += ((CH[7].fc*8)*vib/VIB_RATE);
-	else             SLOT7_2->Cnt += (CH[7].fc*8);
-	if(SLOT8_1->vib) SLOT8_1->Cnt += (SLOT8_1->Incr*vib/VIB_RATE);
-	else             SLOT8_1->Cnt += SLOT8_1->Incr;
-	if(SLOT8_2->vib) SLOT8_2->Cnt += ((CH[8].fc*48)*vib/VIB_RATE);
-	else             SLOT8_2->Cnt += (CH[8].fc*48);
+	if(hi_hat->vib) hi_hat->Cnt += (2*hi_hat->Incr*vib/VIB_RATE);
+	else             hi_hat->Cnt += 2*hi_hat->Incr;
+	if(snare->vib) snare->Cnt += ((CH[7].fc*8)*vib/VIB_RATE);
+	else             snare->Cnt += (CH[7].fc*8);
+	if(tom->vib) tom->Cnt += (tom->Incr*vib/VIB_RATE);
+	else             tom->Cnt += tom->Incr;
+	if(cymbal->vib) cymbal->Cnt += ((CH[8].fc*48)*vib/VIB_RATE);
+	else             cymbal->Cnt += (CH[8].fc*48);
 
-	tone8 = OP_OUT(SLOT8_2,whitenoise,0 );
+	tone8 = OP_OUT(cymbal,whitenoise,0 );
 
 	/* SD */
 	if( env_sd < EG_ENT-1 )
-		outd[0] += OP_OUT(SLOT7_1,env_sd, 0)*8;
+		outd[0] += OP_OUT(hi_hat,env_sd, 0)*8;
 	/* TAM */
 	if( env_tam < EG_ENT-1 )
-		outd[0] += OP_OUT(SLOT8_1,env_tam, 0)*2;
+		outd[0] += OP_OUT(tom,env_tam, 0)*2;
 	/* TOP-CY */
 	if( env_top < EG_ENT-1 )
-		outd[0] += OP_OUT(SLOT7_2,env_top,tone8)*2;
+		outd[0] += OP_OUT(snare,env_top,tone8)*2;
 	/* HH */
 	if( env_hh  < EG_ENT-1 )
-		outd[0] += OP_OUT(SLOT7_2,env_hh,tone8)*2;
+		outd[0] += OP_OUT(snare,env_hh,tone8)*2;
 }
 
 /* ----------- initialize time tabls ----------- */
@@ -1042,6 +1043,33 @@ static void OPL_UnLockTable(void)
 	OPLCloseTable();
 }
 
+#if BUILD_YM3812 || BUILD_YM3526 || BUILD_Y8950
+static void select_legacy_render_cache(FM_OPL *opl)
+{
+    if (opl == cur_chip)
+        return;
+
+    cur_chip = opl;
+    SLOT7_1 = &opl->P_CH[7].SLOT[SLOT1];
+    SLOT7_2 = &opl->P_CH[7].SLOT[SLOT2];
+    SLOT8_1 = &opl->P_CH[8].SLOT[SLOT1];
+    SLOT8_2 = &opl->P_CH[8].SLOT[SLOT2];
+    amsIncr = opl->amsIncr;
+    vibIncr = opl->vibIncr;
+    ams_table = opl->ams_table;
+    vib_table = opl->vib_table;
+}
+
+INLINE void render_fm_channels(OPL_CH *channels, int rhythm)
+{
+    OPL_CH *end = channels + (rhythm ? 6 : 9);
+    for (OPL_CH *channel = channels; channel < end; ++channel)
+        OPL_CALC_CH(channel);
+    if (rhythm)
+        OPL_CALC_RH(channels);
+}
+#endif
+
 #if (BUILD_YM3812 || BUILD_YM3526)
 /*******************************************************************************/
 /*		YM3812 local section                                                   */
@@ -1056,25 +1084,9 @@ void YM3812UpdateOne(FM_OPL *OPL, INT16 *buffer, int length)
 	UINT32 amsCnt  = OPL->amsCnt;
 	UINT32 vibCnt  = OPL->vibCnt;
 	UINT8 rythm = OPL->rythm&0x20;
-	OPL_CH *CH,*R_CH;
+	OPL_CH *channels = OPL->P_CH;
 
-	if( (void *)OPL != cur_chip ){
-		cur_chip = (void *)OPL;
-		/* channel pointers */
-		S_CH = OPL->P_CH;
-		E_CH = &S_CH[9];
-		/* rythm slot */
-		SLOT7_1 = &S_CH[7].SLOT[SLOT1];
-		SLOT7_2 = &S_CH[7].SLOT[SLOT2];
-		SLOT8_1 = &S_CH[8].SLOT[SLOT1];
-		SLOT8_2 = &S_CH[8].SLOT[SLOT2];
-		/* LFO state */
-		amsIncr = OPL->amsIncr;
-		vibIncr = OPL->vibIncr;
-		ams_table = OPL->ams_table;
-		vib_table = OPL->vib_table;
-	}
-	R_CH = rythm ? &S_CH[6] : E_CH;
+	select_legacy_render_cache(OPL);
     for( i=0; i < length ; i++ )
 	{
 		/*            channel A         channel B         channel C      */
@@ -1082,12 +1094,7 @@ void YM3812UpdateOne(FM_OPL *OPL, INT16 *buffer, int length)
 		ams = ams_table[(amsCnt+=amsIncr)>>AMS_SHIFT];
 		vib = vib_table[(vibCnt+=vibIncr)>>VIB_SHIFT];
 		outd[0] = 0;
-		/* FM part */
-		for(CH=S_CH ; CH < R_CH ; CH++)
-			OPL_CALC_CH(CH);
-		/* Rythn part */
-		if(rythm)
-			OPL_CALC_RH(S_CH);
+		render_fm_channels(channels, rythm);
 		/* limit check */
 		data = Limit( outd[0] , OPL_MAXOUT, OPL_MINOUT );
 		/* store to sound buffer */
@@ -1117,29 +1124,13 @@ void Y8950UpdateOne(FM_OPL *OPL, INT16 *buffer, int length)
 	UINT32 amsCnt  = OPL->amsCnt;
 	UINT32 vibCnt  = OPL->vibCnt;
 	UINT8 rythm = OPL->rythm&0x20;
-	OPL_CH *CH,*R_CH;
+	OPL_CH *channels = OPL->P_CH;
 	YM_DELTAT *DELTAT = OPL->deltat;
 
 	/* setup DELTA-T unit */
 	YM_DELTAT_DECODE_PRESET(DELTAT);
 
-	if( (void *)OPL != cur_chip ){
-		cur_chip = (void *)OPL;
-		/* channel pointers */
-		S_CH = OPL->P_CH;
-		E_CH = &S_CH[9];
-		/* rythm slot */
-		SLOT7_1 = &S_CH[7].SLOT[SLOT1];
-		SLOT7_2 = &S_CH[7].SLOT[SLOT2];
-		SLOT8_1 = &S_CH[8].SLOT[SLOT1];
-		SLOT8_2 = &S_CH[8].SLOT[SLOT2];
-		/* LFO state */
-		amsIncr = OPL->amsIncr;
-		vibIncr = OPL->vibIncr;
-		ams_table = OPL->ams_table;
-		vib_table = OPL->vib_table;
-	}
-	R_CH = rythm ? &S_CH[6] : E_CH;
+	select_legacy_render_cache(OPL);
     for( i=0; i < length ; i++ )
 	{
 		/*            channel A         channel B         channel C      */
@@ -1150,12 +1141,7 @@ void Y8950UpdateOne(FM_OPL *OPL, INT16 *buffer, int length)
 		/* deltaT ADPCM */
 		if( DELTAT->portstate )
 			YM_DELTAT_ADPCM_CALC(DELTAT);
-		/* FM part */
-		for(CH=S_CH ; CH < R_CH ; CH++)
-			OPL_CALC_CH(CH);
-		/* Rythn part */
-		if(rythm)
-			OPL_CALC_RH(S_CH);
+		render_fm_channels(channels, rythm);
 		/* limit check */
 		data = Limit( outd[0] , OPL_MAXOUT, OPL_MINOUT );
 		/* store to sound buffer */
