@@ -58,6 +58,18 @@ bool serializesLegacyHeader()
     return !failedAssembler.execute();
 }
 
+bool resolvesJumpLabels()
+{
+    std::istringstream source(
+        "[Team]\n[Normal]\nstart:\npush 42\nifnotgoto finish\ngoto start\nfinish:\npopret (Return)\n");
+    std::ostringstream encoded;
+    eastwood::EmcFileAssemble assembler(source, encoded);
+    if (!assembler.execute())
+        return false;
+    const std::string bytecode("\x44\x2a\x2f\x00\x80\x04\x80\x00\x48\x01", 10);
+    return encoded.str().ends_with(bytecode);
+}
+
 int main()
 {
     std::istringstream source("[Team]\n[Normal]\npush 42\npushWord 4660\ngoto done\npush 7\ndone:\npopret (Return)\n");
@@ -93,6 +105,10 @@ int main()
     }
     if (!serializesLegacyHeader()) {
         std::cerr << "EMC header bytes or output error reporting changed unexpectedly\n";
+        return 1;
+    }
+    if (!resolvesJumpLabels()) {
+        std::cerr << "EMC forward or backward jump encoding changed unexpectedly\n";
         return 1;
     }
 }
