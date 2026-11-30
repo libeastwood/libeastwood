@@ -18,6 +18,7 @@ class FntFile
 
         // Bytes without a glyph are skipped without adding horizontal advance.
         void extents(std::string text, uint16_t& w, uint16_t& h) const;
+        // Draw into an indexed 8-bit surface, clipped to its edges.
         void render(std::string text, Surface &surface, uint16_t x, uint16_t y, uint8_t paloff) const;
 
 
