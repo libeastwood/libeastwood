@@ -1010,6 +1010,18 @@ class SmokeTest(unittest.TestCase):
                 self.run_cli("--emc", listing, "--assemble", "-o", reencoded)
                 self.assertEqual(reencoded.read_bytes(), encoded.read_bytes())
 
+    def test_emc_binary_is_independent_of_source_line_endings(self):
+        source = self.directory / "line-endings.txt"
+        output = self.directory / "line-endings.emc"
+        script = b"[Unit]\n[Carryall]\npush 42\npopret (Return)\n"
+        results = []
+        for ending in (b"\n", b"\r\n"):
+            source.write_bytes(script.replace(b"\n", ending))
+            self.run_cli("--emc", source, "--assemble", "-o", output)
+            results.append(output.read_bytes())
+        self.assertTrue(results[0].startswith(b"FORM"))
+        self.assertEqual(results[0], results[1])
+
     def test_emc_reinitialization(self):
         source = bytearray(b"[Team]\n[Normal]\npush 42\npopret (Return)\n")
         script = EmcFile(source, "a")
