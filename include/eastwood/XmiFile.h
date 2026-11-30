@@ -85,13 +85,12 @@ class   XmiFile
 	void createNewEvent(int32_t time);
 
 	// Variable length quantity
-	int32_t getVLQ(uint32_t &quant);
 	void putVLQ(std::ostream &dest, uint32_t value);
 
-	int32_t convertEvent(const int32_t time, const EventType status, const int32_t size);
-	int32_t convertSystemMessage(const int32_t time, const EventType status);
+	void convertEvent(std::istream &chunk, int32_t time, EventType status, int32_t size);
+	void convertSystemMessage(std::istream &chunk, int32_t time, EventType status);
 
-	int32_t decodeXmiEvents();
+	int32_t decodeXmiEvents(std::istream &chunk);
 	void writeTrackEvents(std::ostream &dest, const midi_event *first);
 
 	int32_t extractTracks();
