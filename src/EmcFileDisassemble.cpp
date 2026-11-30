@@ -21,9 +21,10 @@
 #include <iostream>
 #include <iomanip>
 #include <span>
-#include <string.h>
-
-#include "eastwood/StdDef.h"
+#include <cstring>
+#include <limits>
+#include <memory>
+#include <utility>
 
 #include "eastwood/EmcFileBase.h"
 #include "eastwood/EmcFileDisassemble.h"
@@ -33,6 +34,12 @@
 namespace eastwood {
 
 namespace {
+
+uint32_t emcChunkSize(std::span<const uint8_t, 4> bytes)
+{
+    return (uint32_t{bytes[0]} << 24) | (uint32_t{bytes[1]} << 16) |
+           (uint32_t{bytes[2]} << 8) | bytes[3];
+}
 
 uint16_t takeInstructionWord(std::span<const uint8_t> &bytes)
 {
@@ -54,52 +61,69 @@ EmcFileDisassemble::EmcFileDisassemble(std::istream &input, std::ostream &output
 EmcFileDisassemble::~EmcFileDisassemble() {
 }
 
-bool EmcFileDisassemble::scriptLoad() {
-    size_t scriptSize;
+bool EmcFileDisassemble::scriptLoad()
+{
+    const auto end = inputSize();
+    const auto start = _inputStream.tellg() - std::streampos(0);
+    const auto available = end - start;
+    if (available < static_cast<std::streamoff>(sizeof(emcHeader)))
+        throw FileException(LOG_ERROR, __FUNCTION__, "File is too small!");
 
-    // Read File Size
-    scriptSize = inputSize();
-    if(scriptSize < sizeof(emcHeader))
-	throw(FileException(LOG_ERROR, __FUNCTION__, "File is too small!"));
+    char header[sizeof(emcHeader)];
+    if (!_inputStream.read(header, sizeof(header)) ||
+        std::memcmp(header, "FORM", 4) != 0 ||
+        std::memcmp(header + 8, "EMC2ORDR", 8) != 0)
+        throw FileException(LOG_ERROR, __FUNCTION__, "Invalid header!");
 
-    // Verify header
-    char fileHeader[sizeof(emcHeader)];
-    _inputStream.get(fileHeader, sizeof(fileHeader));
-    if(memcmp(emcHeader, fileHeader, 4) || memcmp(emcHeader+8, fileHeader+8, sizeof(emcHeader)-9))
-	throw(FileException(LOG_ERROR, __FUNCTION__, "Invalid header!"));
+    // The assembler writes the whole file size in FORM; other IFF writers
+    // may exclude the eight-byte FORM prefix. Use the actual stream extent.
+    const auto remaining = available - static_cast<std::streamoff>(sizeof(header));
+    if (!std::in_range<std::size_t>(remaining) || !std::in_range<std::streamsize>(remaining))
+        throw FileException(LOG_ERROR, __FUNCTION__, "EMC file is too large");
+    const auto size = static_cast<std::size_t>(remaining);
+    auto buffer = std::make_unique_for_overwrite<uint8_t[]>(size);
+    if (!_inputStream.read(reinterpret_cast<char *>(buffer.get()), static_cast<std::streamsize>(size)))
+        return false;
 
-    _inputStream.seekg(3, std::ios::cur);
-    scriptSize -= _inputStream.tellg();
-    // Load file into _scriptBuffer
-    _scriptBuffer = new uint8_t[scriptSize];
-    if(!_inputStream.read(reinterpret_cast<char*>(_scriptBuffer), scriptSize))
-	return false;
-
+    delete[] _scriptBuffer;
+    _scriptBuffer = buffer.release();
+    _scriptSize = size; // Available bytes until headerRead finds the DATA extent.
     return true;
 }
 
-bool EmcFileDisassemble::headerRead() {
-    uint16_t *buffer = reinterpret_cast<uint16_t*>(_scriptBuffer);
+bool EmcFileDisassemble::headerRead()
+{
+    std::span<const uint8_t> bytes(_scriptBuffer, _scriptSize);
+    constexpr std::size_t sizeField = 4;
+    constexpr std::size_t dataHeader = 8;
+    if (bytes.size() < sizeField + dataHeader)
+        throw FileException(LOG_ERROR, __FUNCTION__, "Incomplete EMC chunk header");
 
-    // Number of script functions
-    _pointerCount = htobe16(*buffer++) / 2;
+    const auto ordrSize = emcChunkSize(bytes.first<4>());
+    bytes = bytes.subspan(sizeField);
+    if (ordrSize % 2 != 0 || ordrSize > bytes.size() - dataHeader ||
+        ordrSize / 2 > std::numeric_limits<uint16_t>::max())
+        throw FileException(LOG_ERROR, __FUNCTION__, "Invalid EMC ORDR size");
 
-    _headerPointers = new uint16_t[_pointerCount];
+    auto pointerBytes = bytes.first(ordrSize);
+    bytes = bytes.subspan(ordrSize);
+    if (std::memcmp(bytes.data(), "DATA", sizeField) != 0)
+        throw FileException(LOG_ERROR, __FUNCTION__, "Missing EMC DATA chunk");
+    const auto dataSize = emcChunkSize(bytes.subspan<4, 4>());
+    bytes = bytes.subspan(dataHeader);
+    if (dataSize % 2 != 0 || dataSize > bytes.size() ||
+        dataSize > std::numeric_limits<uint16_t>::max())
+        throw FileException(LOG_ERROR, __FUNCTION__, "Invalid EMC DATA size");
 
-    for(size_t ptrCount = 0; ptrCount < _pointerCount; ptrCount++)
-	_headerPointers[ptrCount] = htobe16(*buffer++);
+    _pointerCount = static_cast<uint16_t>(ordrSize / 2);
+    auto pointers = std::make_unique_for_overwrite<uint16_t[]>(_pointerCount);
+    for (std::size_t i = 0; i < _pointerCount; ++i)
+        pointers[i] = takeInstructionWord(pointerBytes);
 
-    // Skip 'DATA' tag
-    buffer += 2;	// 2 Words
-
-    // Not sure if this uint16_t is actually part of a DWORD, or 2 useless uint8_ts?
-    buffer++;
-
-    // Size of the upcoming script data
-    _scriptSize = htobe16(*buffer++);
-
-    // Start of script data
-    _scriptStart = reinterpret_cast<uint8_t*>(buffer);
+    delete[] _headerPointers;
+    _headerPointers = pointers.release();
+    _scriptStart = _scriptBuffer + (_scriptSize - bytes.size());
+    _scriptSize = dataSize;
 
     opcodesSetup();
 
@@ -143,8 +167,8 @@ bool EmcFileDisassemble::scriptNextStart() {
 bool EmcFileDisassemble::execute() {
 
     // Load the script into a _scriptBuffer, then read the header information
-    scriptLoad();
-    headerRead();
+    if (!scriptLoad() || !headerRead())
+        return false;
 
     // Map out all labels
     _modePreProcess = true;
