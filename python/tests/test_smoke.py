@@ -841,6 +841,27 @@ class SmokeTest(unittest.TestCase):
                              (11025, 1, 1))
             self.assertEqual(parsed.readframes(100), expected)
 
+    def test_voc_leading_silence_duration_in_wav(self):
+        def pause(cycles, time_constant):
+            return b"\x03\x03\x00\x00" + struct.pack("<HB", cycles - 1, time_constant)
+
+        voc = self.make_voc(b"\x10\xf0")
+        # Five cycles at double the PCM rate round to three; two at the
+        # PCM rate remain two. A text block does not end the leading pause.
+        metadata = b"\x05\x05\x00\x00take\x00"
+        voc = voc[:26] + pause(5, 0xd2) + metadata + pause(2, 0xa5) + voc[26:]
+        expected = b"\x80" * 5 + b"\x10\xf0"
+        self.assertEqual(VocFile(voc).getSound().getBuffer(), expected)
+
+        source = self.directory / "leading-pause.voc"
+        source.write_bytes(voc)
+        output = self.directory / "leading-pause.wav"
+        self.run_cli("--voc", source, "-o", output)
+        with wave.open(str(output), "rb") as parsed:
+            self.assertEqual((parsed.getframerate(), parsed.getnchannels(), parsed.getsampwidth()),
+                             (11025, 1, 1))
+            self.assertEqual(parsed.readframes(100), expected)
+
     def test_voc_interrupted_copy(self):
         complete = self.make_voc(b"\x00\x40\x80\xc0\xff")
         shortened = complete[:-3]  # The copy stopped in the final PCM block.

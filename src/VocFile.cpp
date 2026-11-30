@@ -21,6 +21,7 @@
 #include <limits>
 #include <memory>
 #include <numeric>
+#include <vector>
 
 #include "eastwood/StdDef.h"
 
@@ -156,6 +157,11 @@ Sound VocFile::getSound()
 	     frequency = 0;
     AudioFormat format = FMT_INVALID;
     bool canContinuePcm = false;
+    struct Pause {
+        uint32_t cycles;
+        uint32_t rate;
+    };
+    std::vector<Pause> leadingPauses;
     VocCode code = VOC_CODE_INVALID;
 
 
@@ -192,6 +198,24 @@ Sound VocFile::getSound()
             capacity = nextCapacity;
         }
         return buffer ? buffer.get() + size : nullptr;
+    };
+
+    const auto appendPause = [&](Pause pause) {
+        // Convert duration to the output rate, rounded to the nearest sample.
+        const uint64_t samples = frequency == 0 ? pause.cycles :
+            (uint64_t{pause.cycles} * frequency + pause.rate / 2) / pause.rate;
+        if (samples > std::numeric_limits<uint32_t>::max())
+            throw Exception(LOG_ERROR, "VocFile", "VOC silence exceeds the supported size");
+        const auto count = static_cast<uint32_t>(samples);
+        if (count)
+            std::memset(appendSpace(count), 0x80, count);
+        size += count;
+    };
+
+    const auto appendLeadingPauses = [&] {
+        for (const auto pause : leadingPauses)
+            appendPause(pause);
+        leadingPauses.clear();
     };
 
     const auto appendPcm = [&](uint32_t count) {
@@ -246,8 +270,10 @@ Sound VocFile::getSound()
                     len -= sizeof(pcmHeader);
 		}
 		canContinuePcm = packing == 0;
-		if (canContinuePcm)
-		    appendPcm(len);
+                if (canContinuePcm) {
+                    appendLeadingPauses();
+                    appendPcm(len);
+                }
 	    } break;
 
             case VOC_CODE_CONT:
@@ -263,21 +289,14 @@ Sound VocFile::getSound()
                     throw Exception(LOG_ERROR, "VocFile", "Incomplete or invalid VOC silence block");
 
                 // The field stores the number of sampling cycles minus one.
-                const uint32_t cycles = uint32_t{vocWord(pause)} + 1;
-                uint64_t outputSamples = cycles;
-                if (frequency != 0) {
-                    const auto pauseRate = getSampleRateFromVOCRate(pause[2]);
-                    // Convert duration to the output rate, rounded to the nearest sample.
-                    outputSamples = (uint64_t{cycles} * frequency + pauseRate / 2) / pauseRate;
+                const Pause duration{uint32_t{vocWord(pause)} + 1,
+                                     getSampleRateFromVOCRate(pause[2])};
+                if (frequency == 0 && !canContinuePcm) {
+                    leadingPauses.push_back(duration);
                 } else {
-                    LOG_ERROR("%s", "Leading VOC silence cannot be adjusted until the PCM rate is known");
+                    appendLeadingPauses();
+                    appendPause(duration);
                 }
-                if (outputSamples > std::numeric_limits<uint32_t>::max())
-                    throw Exception(LOG_ERROR, "VocFile", "VOC silence exceeds the supported size");
-                const auto count = static_cast<uint32_t>(outputSamples);
-                if (count)
-                    std::memset(appendSpace(count), 0x80, count);
-                size += count;
                 break;
             }
 
@@ -313,6 +332,8 @@ Sound VocFile::getSound()
 	}
     }
 
+    // With no PCM rate, preserve the unscaled cycle-count fallback.
+    appendLeadingPauses();
     Sound sound(size, buffer.get(), channels, frequency, format);
     buffer.release(); // Sound now owns the PCM bytes.
     return sound;
