@@ -34,6 +34,7 @@ class ExeFile : public IStream
 	
 	IStream& seekSegOff(uint32_t segoff);
 	IStream& seekSegOff(uint16_t seg, uint16_t off);
+	// Return a segment-relative offset, or 0xffff if the pattern is empty or absent.
 	uint16_t findOff(uint16_t seg, std::string str);
 	uint16_t findOff(uint16_t seg, std::vector<uint8_t> &data);
 
