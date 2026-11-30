@@ -1,6 +1,7 @@
 #include "eastwood/StdDef.h"
 #include "eastwood/Surface.h"
 #include <limits>
+#include <vector>
 #include "eastwood/Exception.h"
 
 #include "eastwood/scaler/scalebit.h"
@@ -8,6 +9,7 @@
 namespace eastwood {
 
 void mmpxScale2x(const uint8_t*, uint8_t*, int, int, const Palette&);
+void superXbrScale2x(const uint8_t*, uint8_t*, int, int, bool, Palette&);
 
 namespace {
 
@@ -100,6 +102,11 @@ Surface::~Surface() = default;
 
 bool Surface::scalePrecondition(Scaler scaler)
 {
+    if (scaler == SuperXbr2X)
+        return (_bpp == 24 || (_bpp == 8 && _palette.size() != 0)) &&
+               _width > 0 && _height > 0 &&
+               _width <= std::numeric_limits<uint16_t>::max() / 6 &&
+               _height <= std::numeric_limits<int32_t>::max() / (12 * _width);
     if (scaler == Mmpx2X)
         return _Bpp == 1 && _palette.size() != 0 && _width > 0 && _height > 0 &&
                _width <= std::numeric_limits<uint16_t>::max() / 2 &&
@@ -111,6 +118,13 @@ Surface Surface::getScaled(Scaler scaler)
 {
     if (!scalePrecondition(scaler))
         throw Exception(LOG_ERROR, __FUNCTION__, "Unsupported scaler or input dimensions");
+
+    if (scaler == SuperXbr2X) {
+        Surface scaled(_width * 2, _height * 2, 24, Palette(0));
+        superXbrScale2x(static_cast<uint8_t*>(*this), static_cast<uint8_t*>(scaled),
+                        _width, _height, _bpp == 8, _palette);
+        return scaled;
+    }
 
     if (scaler == Mmpx2X) {
         Surface scaled(_width * 2, _height * 2, _bpp, _palette);
@@ -131,19 +145,23 @@ Surface Surface::getScaled(Scaler scaler)
 
 bool Surface::saveBMP(std::ostream &output)
 {
-    if (_bpp != 8 || !_palette.size() || _palette.size() > 256)
+    const bool rgb = _bpp == 24;
+    const uint16_t colors = rgb ? 0 : _palette.size();
+    if (!rgb && (_bpp != 8 || !colors || colors > 256))
         throw Exception(LOG_ERROR, __FUNCTION__, "Format not supported");
 
-    if (_width <= 0 || _height <= 0 || _width != _pitch)
+    if (_width <= 0 || _height <= 0 || static_cast<int64_t>(_width) * _Bpp != _pitch)
         throw Exception(LOG_ERROR, __FUNCTION__, "Invalid BMP dimensions");
 
     constexpr uint32_t fileHeaderSize = 14;
     constexpr uint32_t infoHeaderSize = 40;
-    const uint32_t pixelOffset = fileHeaderSize + infoHeaderSize + 4u * _palette.size();
+    const uint32_t pixelOffset = fileHeaderSize + infoHeaderSize + 4u * colors;
     const uint32_t padding = (4u - _pitch % 4u) % 4u;
     const uint64_t imageSize = static_cast<uint64_t>(_height) * (_pitch + padding);
     if (imageSize > std::numeric_limits<uint32_t>::max() - pixelOffset)
         throw Exception(LOG_ERROR, __FUNCTION__, "BMP file is too large");
+
+    std::vector<char> bgr(rgb ? _pitch : 0);
 
     // All sizes are known from the surface. Write once, even to a stream
     // that doesn't support seeks, and don't depend on native struct padding.
@@ -164,10 +182,10 @@ bool Surface::saveBMP(std::ostream &output)
     putLE(static_cast<uint32_t>(imageSize), 4);
     putLE(0, 4); // horizontal resolution
     putLE(0, 4); // vertical resolution
-    putLE(_palette.size(), 4);
+    putLE(colors, 4);
     putLE(0, 4); // all colors are important
 
-    for (uint16_t i = 0; i < _palette.size(); ++i) {
+    for (uint16_t i = 0; i < colors; ++i) {
         const auto &color = _palette[i];
         output.put(static_cast<char>(color.b));
         output.put(static_cast<char>(color.g));
@@ -179,7 +197,17 @@ bool Surface::saveBMP(std::ostream &output)
     constexpr char zeros[3] = {};
     for (int32_t row = _height; row > 0 && output; --row) {
         const auto offset = static_cast<uint64_t>(row - 1) * _pitch;
-        output.write(reinterpret_cast<const char*>(pixels + offset), _pitch);
+        const auto* scanline = pixels + offset;
+        if (rgb) {
+            for (unsigned i = 0; i < _pitch; i += 3) {
+                bgr[i] = static_cast<char>(scanline[i + 2]);
+                bgr[i + 1] = static_cast<char>(scanline[i + 1]);
+                bgr[i + 2] = static_cast<char>(scanline[i]);
+            }
+            output.write(bgr.data(), _pitch);
+        } else {
+            output.write(reinterpret_cast<const char*>(scanline), _pitch);
+        }
         if (padding)
             output.write(zeros, padding);
     }

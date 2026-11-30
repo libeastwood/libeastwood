@@ -92,11 +92,23 @@ class SoundOptionParser(SubOptionParser):
             out.close()
 
 class SurfaceOptionParser(SubOptionParser):
+    scalers = {"2x": Scale2X, "2x3": Scale2X3, "2x4": Scale2X4,
+               "3x": Scale3X, "4x": Scale4X, "mmpx": Mmpx2X,
+               "super-xbr": SuperXbr2X}
+
+    def selected_scaler(self):
+        name = self.options.scale
+        if not name:
+            return None
+        if name not in self.scalers:
+            self.error("Invalid scaler: %s" % name)
+        return self.scalers[name]
+
     def __init__(self, *args, **kwargs):
         SubOptionParser.__init__(self, *args, **kwargs)
         self.add_option("-p", "--pal", help="PAL", dest="palfile")
-        self.add_option("--scale", dest="scale", help="Scale graphics using " \
-                "either '2x', '2x3', '2x4', '3x', '4x' or 'mmpx'")
+        self.add_option("--scale", dest="scale",
+                        help="Scale graphics using: " + ", ".join(self.scalers))
         self.palette = None
         self.surface = None
 
@@ -115,22 +127,8 @@ class SurfaceOptionParser(SubOptionParser):
     def postProcess(self):
         SubOptionParser.postProcess(self)
         if self.surface and self.options.output:
-            if self.options.scale:
-                scaler = None
-                if self.options.scale == "2x":
-                    scaler = Scale2X
-                elif self.options.scale == "2x3":
-                    scaler = Scale2X3
-                elif self.options.scale == "2x4":
-                    scaler = Scale2X4
-                elif self.options.scale == "3x":
-                    scaler = Scale3X
-                elif self.options.scale == "4x":
-                    scaler = Scale4X
-                elif self.options.scale == "mmpx":
-                    scaler = Mmpx2X
-                else:
-                    self.error("Invalid scaler: %s" % self.options.scale)
+            scaler = self.selected_scaler()
+            if scaler is not None:
                 self.surface = self.surface.getScaled(scaler)
             out = open(self.options.output, "wb")
             out.write(self.surface.saveBMP())
@@ -377,13 +375,7 @@ class WsaOptionParser(SurfaceOptionParser):
             if index < 0:
                 self.error("WSA frame index out of range")
 
-        scaler = None
-        if index is None and self.options.scale:
-            scalers = {"2x": Scale2X, "2x3": Scale2X3, "2x4": Scale2X4,
-                       "3x": Scale3X, "4x": Scale4X, "mmpx": Mmpx2X}
-            scaler = scalers.get(self.options.scale)
-            if scaler is None:
-                self.error("Invalid scaler: %s" % self.options.scale)
+        scaler = self.selected_scaler() if index is None else None
 
         first_frame = None
         frame_number = 0

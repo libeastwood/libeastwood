@@ -56,3 +56,7 @@ add_test(NAME icn-map-tiles COMMAND eastwood-icn-test)
 add_executable(eastwood-mmpx-test mmpx_test.cpp)
 target_link_libraries(eastwood-mmpx-test PRIVATE eastwood)
 add_test(NAME mmpx-indexed COMMAND eastwood-mmpx-test)
+
+add_executable(eastwood-superxbr-test superxbr_test.cpp)
+target_link_libraries(eastwood-superxbr-test PRIVATE eastwood)
+add_test(NAME superxbr-rgb COMMAND eastwood-superxbr-test)

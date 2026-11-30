@@ -41,6 +41,7 @@ SET( LIBEASTWOOD_SRCS
   scaler/scale2x.cpp
   scaler/scale3x.cpp
   scaler/mmpx.cpp
+  scaler/superxbr.cpp
   scaler/scalebit.cpp
 )
 
