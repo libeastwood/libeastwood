@@ -1,0 +1,62 @@
+#include <eastwood/FntFile.h>
+#include <cstdint>
+#include <iostream>
+#include <sstream>
+#include <string>
+
+namespace {
+
+void writeWord(std::string &data, std::size_t at, uint16_t value)
+{
+    data[at] = static_cast<char>(value & 0xff);
+    data[at + 1] = static_cast<char>(value >> 8);
+}
+
+bool renderLastGlyph(unsigned count)
+{
+    constexpr uint16_t offsets = 20;
+    const auto widths = static_cast<uint16_t>(offsets + 2 * count);
+    const auto metrics = static_cast<uint16_t>(widths + count);
+    const auto bitmap = static_cast<uint16_t>(metrics + 2 * count);
+    std::string data(bitmap + 2, '\0');
+    writeWord(data, 0, static_cast<uint16_t>(data.size()));
+    writeWord(data, 2, 0x0500);
+    writeWord(data, 4, 0x000e);
+    writeWord(data, 6, offsets);
+    writeWord(data, 8, widths);
+    writeWord(data, 10, bitmap);
+    writeWord(data, 12, metrics);
+    writeWord(data, 14, 0x1012);
+    data[17] = static_cast<char>(count - 1);
+    data[18] = 5;
+    data[19] = 3;
+    const auto last = count - 1;
+    writeWord(data, offsets + 2 * last, bitmap);
+    data[widths + last] = 3;
+    data[metrics + 2 * last] = 1;
+    data[metrics + 2 * last + 1] = 1;
+    data[bitmap] = 0x21;
+    data[bitmap + 1] = 0x03;
+
+    std::istringstream input(data, std::ios::binary);
+    eastwood::FntFile font(input);
+    const std::string text(1, static_cast<char>(last));
+    uint16_t width, height;
+    font.extents(text, width, height);
+    eastwood::Surface surface(8, 5, 8, eastwood::Palette(0));
+    font.render(text, surface, 1, 1, 8);
+    const auto row = surface.row(2);
+    return width == 5 && height == 5 &&
+           row[0] == 0 && row[1] == 9 && row[2] == 10 && row[3] == 11 &&
+           row[4] == 0 && surface.row(1)[1] == 0;
+}
+
+} // namespace
+
+int main()
+{
+    if (!renderLastGlyph(1) || !renderLastGlyph(256)) {
+        std::cerr << "FNT dimensions or rendered glyph pixels changed\n";
+        return 1;
+    }
+}
