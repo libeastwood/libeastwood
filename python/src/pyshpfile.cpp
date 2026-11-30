@@ -1,7 +1,7 @@
 #include <memory>
-#include <sstream>
 #include <stdexcept>
 #include "pyeastwood.h"
+#include "pyinputstream.h"
 #include <structmember.h>
 
 #include "eastwood/StdDef.h"
@@ -43,9 +43,7 @@ ShpFile_init(Py_ShpFile *self, PyObject *args)
 
     try {
         // SHP retains the stream for later frame reads.
-        auto stream = std::make_unique<std::istringstream>(
-            std::string(static_cast<const char*>(data.view.buf),
-                        static_cast<std::size_t>(data.view.len)), std::ios::binary);
+        auto stream = pyEastwood::openInputStream(data.view);
         auto decoder = std::make_unique<ShpFile>(*stream, *palette);
         const auto size = decoder->size();
         delete self->shpFile;
