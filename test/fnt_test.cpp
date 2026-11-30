@@ -66,6 +66,41 @@ bool renderLastGlyph(unsigned count)
            clipped.row(1)[2] == 0;
 }
 
+bool rendersLargeGlyph()
+{
+    constexpr unsigned rowBytes = 16;
+    constexpr unsigned glyphRows = 17;
+    constexpr unsigned bitmap = 25;
+    std::string data(bitmap + rowBytes * glyphRows, '\0');
+    writeWord(data, 0, static_cast<uint16_t>(data.size()));
+    writeWord(data, 2, 0x0500);
+    writeWord(data, 4, 0x000e);
+    writeWord(data, 6, 20);
+    writeWord(data, 8, 22);
+    writeWord(data, 10, bitmap);
+    writeWord(data, 12, 23);
+    writeWord(data, 14, 0x1012);
+    data[18] = glyphRows;
+    data[19] = 2 * rowBytes;
+    writeWord(data, 20, bitmap);
+    data[22] = 2 * rowBytes;
+    data[24] = glyphRows;
+    data[bitmap] = 0x21;
+    data[bitmap + 256] = 0x43;
+    data.back() = 0x65;
+
+    std::istringstream input(data, std::ios::binary);
+    eastwood::FntFile font(input);
+    const std::string text(1, '\0');
+    eastwood::Surface surface(32, 17, 8, eastwood::Palette(0));
+    font.render(text, surface, 0, 0, 0);
+    const auto top = surface.row(0);
+    const auto bottom = surface.row(16);
+    return top[0] == 1 && top[1] == 2 && top[30] == 0 && top[31] == 0 &&
+           bottom[0] == 3 && bottom[1] == 4 && bottom[2] == 0 &&
+           bottom[30] == 5 && bottom[31] == 6;
+}
+
 bool emptyFontIgnoresText()
 {
     const eastwood::FntFile font;
@@ -83,7 +118,8 @@ bool emptyFontIgnoresText()
 
 int main()
 {
-    if (!renderLastGlyph(1) || !renderLastGlyph(256) || !emptyFontIgnoresText()) {
+    if (!renderLastGlyph(1) || !renderLastGlyph(256) || !emptyFontIgnoresText() ||
+        !rendersLargeGlyph()) {
         std::cerr << "FNT dimensions or rendered glyph pixels changed\n";
         return 1;
     }
