@@ -467,6 +467,18 @@ class SmokeTest(unittest.TestCase):
             pak.seekp(0)
         self.assertEqual(pak.read(), b"abcXZf")
 
+    def test_pak_large_member_extract(self):
+        archive = self.directory / "large.pak"
+        payload = (bytes(range(256)) + b"eastwood") * 12289
+        pak = PakFile(str(archive), create=True)
+        pak.open("large.bin", "w")
+        pak.write(payload)
+        pak.close()
+
+        output = self.directory / "large.bin"
+        self.run_cli("--pak", archive, "--extract", "large.bin", "-o", output)
+        self.assertEqual(output.read_bytes(), payload)
+
     def test_pak_io_preserves_source_files(self):
         source = self.directory / "DATA.BIN"
         source.write_bytes(PAYLOAD)
