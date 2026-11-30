@@ -4,7 +4,7 @@
 #include <sstream>
 #include <string>
 
-int main()
+int traversal()
 {
     // Two adjacent top-level groups. The first has a nested populated
     // group, an empty group and then a sibling leaf.
@@ -35,6 +35,38 @@ int main()
         file.next() || file.next() || file.getChunk() || file.getLevels() != 0 ||
         first->getU16LE() != 2) {
         std::cerr << "IFF traversal or retained chunk data changed\n";
+        return 1;
+    }
+    return 0;
+}
+
+bool oddLeafTraversal(bool padded)
+{
+    constexpr char paddedForm[] =
+        "FORM\x00\x00\x00\x18" "SNAP"
+        "TEXT\x00\x00\x00\x01\x42\x00"
+        "ANNO\x00\x00\x00\x01\x47\x00";
+    constexpr char unpaddedForm[] =
+        "FORM\x00\x00\x00\x16" "SNAP"
+        "TEXT\x00\x00\x00\x01\x42"
+        "ANNO\x00\x00\x00\x01\x47";
+    const auto input = padded ? std::string(paddedForm, sizeof(paddedForm) - 1)
+                              : std::string(unpaddedForm, sizeof(unpaddedForm) - 1);
+    std::istringstream source(input, std::ios::binary);
+    eastwood::IffFile file(source);
+    const auto first = file.getChunk();
+    const auto second = file.next();
+    const auto eof = std::istream::traits_type::eof();
+    return first && first->id == eastwood::ID_TEXT && first->size == 1 &&
+           second && second->id == eastwood::ID_ANNO && second->size == 1 &&
+           second->get() == 0x47 && second->get() == eof &&
+           !file.next() && first->get() == 0x42 && first->get() == eof;
+}
+
+int main()
+{
+    if (traversal() != 0 || !oddLeafTraversal(false) || !oddLeafTraversal(true)) {
+        std::cerr << "Odd IFF payload, padding, or sibling traversal changed\n";
         return 1;
     }
 }
