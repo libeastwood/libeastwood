@@ -74,6 +74,10 @@ class Surface {
 	bool saveBMP(std::ostream &output);
 
     private:
+        friend class ShpFile;
+        struct AdoptPixels {};
+        Surface(AdoptPixels, std::unique_ptr<uint8_t[]> buffer, int32_t width,
+                int32_t height, uint8_t bpp, const Palette &palette);
         void swap(Surface &surface);
 
     protected:
