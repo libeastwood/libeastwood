@@ -387,19 +387,28 @@ void IniFile::KeyList_Close(KeyListHandle *handle) {
 /// Saves the changes made in the INI-File to an output stream.
 /**
 	Saves the changes made in the INI-File to an output stream specified by output.
-	If something goes wrong false is returned otherwise true.
+	Returns false if the stream reports failure. If the stream is configured to
+	throw, the exception propagates. The caller is responsible for flushing or closing it.
 	\param	output	ostream that is used for writing. (Cannot be readonly)
 	\return	true on success otherwise false.
 */
-bool IniFile::SaveChangesTo(std::ostream &output) {
-	CommentEntry *curEntry = FirstLine;
-	
-	while(curEntry != nullptr) {
-	    output.write((curEntry->CompleteLine + "\r\n").c_str(), curEntry->CompleteLine.size() + 2);
-	    curEntry = curEntry->nextEntry;
-	}
-	
-	return true;
+bool IniFile::SaveChangesTo(std::ostream &output)
+{
+    if (!output)
+        return false;
+
+    std::string record;
+    for (const auto *line = FirstLine; line; line = line->nextEntry) {
+        record = line->CompleteLine;
+        record += "\r\n";
+        if (!std::in_range<std::streamsize>(record.size())) {
+            output.setstate(std::ios::failbit);
+            return false;
+        }
+        if (!output.write(record.data(), static_cast<std::streamsize>(record.size())))
+            return false;
+    }
+    return true;
 }
 
 // private methods
