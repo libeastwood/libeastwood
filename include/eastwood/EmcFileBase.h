@@ -74,6 +74,7 @@ class EmcFileBase {
 	virtual bool	 execute()		= 0;
 
     protected:
+	void dispatchOpcode(opcodefuncPtr handler);
 	// Opcode Prepare
 	virtual void	 opcodesSetup(std::string currentLine = "");
 	virtual void	 opcodesBuildingsSetup();

@@ -78,13 +78,14 @@ bool EmcFileAssemble::scriptSave() {
 
 int EmcFileAssemble::scriptSectionCheck() {
     int count = 0;
-    size_t posStart = _currentLine.find("[") + 1,
+    size_t posStart = _currentLine.find("["),
        	   posEnd;
 
     // Not a section header
     if(posStart == std::string::npos)
 	return -2;
 
+    ++posStart;
     posEnd = _currentLine.find("]", posStart);
 
     // Read the section name
@@ -164,7 +165,7 @@ bool EmcFileAssemble::scriptAssemble() {
 	    objectID = scriptSectionCheck();
 
 	    // object script pointer location found
-	    if(objectID != -1)
+	    if(objectID >= 0)
 		_headerPointers[objectID] = _scriptPos;		
 
 	    // Find the opcode
@@ -205,7 +206,7 @@ bool EmcFileAssemble::scriptAssemble() {
 	*_scriptPtr = _opcode;
 
 	// Execute opcode call
-	(this->*_opcodes[_opcode].function)();
+	dispatchOpcode(_opcodes[_opcode].function);
 
 	// Debugging Use
 	//if(((uint8_t*) _scriptPtr) - _scriptBuffer > 0x89B)
@@ -324,7 +325,7 @@ void EmcFileAssemble::o_execute() {
     opcode = scriptOpcodeFind(_currentLine, _opcodesExecute);
     *(_scriptPtr) |= htobe16(opcode);
 
-    (this->*_opcodesExecute[opcode].function)();
+    dispatchOpcode(_opcodesExecute[opcode].function);
 }
 
 void EmcFileAssemble::o_ifnotgoto() {
