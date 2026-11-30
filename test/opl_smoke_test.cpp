@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <memory>
 
 namespace {
 
@@ -67,10 +69,79 @@ bool audible(const Trace &trace)
     return std::any_of(trace.begin(), trace.end(), [](short sample) { return sample != 0; });
 }
 
+struct TimerEvent {
+    int channel;
+    double interval;
+};
+
+std::array<TimerEvent, 16> timerEvents{};
+std::size_t timerEventCount = 0;
+
+void addTimerEvent(int channel, double interval)
+{
+    if (timerEventCount < timerEvents.size())
+        timerEvents[timerEventCount] = {channel, interval};
+    ++timerEventCount;
+}
+
+void addIrqEvent(int param, int active)
+{
+    addTimerEvent(param, active);
+}
+
+bool timerTraceMatches()
+{
+    constexpr int clock = 3579545;
+    const double tick = 1.0 / (clock / 72.0);
+    std::unique_ptr<FM_OPL, decltype(&OPLDestroy)> chip(OPLCreate(OPL_TYPE_YM3812, clock, 44100),
+                                                     OPLDestroy);
+    if (!chip)
+        return false;
+    timerEventCount = 0;
+    OPLSetTimerHandler(chip.get(), addTimerEvent, 10);
+    OPLSetIRQHandler(chip.get(), addIrqEvent, 20);
+    const auto write = [&](int reg, int value) {
+        OPLWrite(chip.get(), 0, reg);
+        OPLWrite(chip.get(), 1, value);
+    };
+
+    write(0x02, 255);
+    write(0x03, 254);
+    write(0x04, 0x03);
+    write(0x04, 0x03); // Repeated enables must not notify again.
+    if (!OPLTimerOver(chip.get(), 0) || !OPLTimerOver(chip.get(), 1))
+        return false;
+    write(0x04, 0x80);
+    write(0x04, 0x43); // Mask timer A without stopping it.
+    if (OPLTimerOver(chip.get(), 0))
+        return false;
+    write(0x04, 0x03); // Unmask the overflow that is still pending.
+    write(0x04, 0x80);
+    write(0x04, 0x00);
+
+    const std::array expected{
+        TimerEvent{11, 32 * tick}, TimerEvent{10, 4 * tick},
+        TimerEvent{20, 1}, TimerEvent{10, 4 * tick}, TimerEvent{11, 32 * tick},
+        TimerEvent{20, 0}, TimerEvent{10, 4 * tick}, TimerEvent{20, 1},
+        TimerEvent{20, 0}, TimerEvent{11, 0}, TimerEvent{10, 0},
+    };
+    if (timerEventCount != expected.size())
+        return false;
+    for (std::size_t i = 0; i < expected.size(); ++i)
+        if (timerEvents[i].channel != expected[i].channel ||
+            std::abs(timerEvents[i].interval - expected[i].interval) > 1e-12)
+            return false;
+    return true;
+}
+
 } // namespace
 
 int main()
 {
+    if (!timerTraceMatches()) {
+        std::cerr << "Unexpected OPL timer or IRQ callback sequence\n";
+        return 1;
+    }
     const auto melody = melodicTrace(false);
     const auto percussion = rhythmTrace(false);
     if (!audible(melody) || !audible(percussion) ||

@@ -845,6 +845,38 @@ static void write_frequency_register(FM_OPL *opl, int reg, int value)
     }
 }
 
+static void notify_timer(FM_OPL *opl, int timer, int running)
+{
+    if (opl->TimerHandler) {
+        const double interval = running ? (double)opl->T[timer] * opl->TimerBase : 0.0;
+        opl->TimerHandler(opl->TimerParam + timer, interval);
+    }
+}
+
+static void set_timer_enabled(FM_OPL *opl, int timer, UINT8 enabled)
+{
+    if (opl->st[timer] == enabled)
+        return;
+    opl->st[timer] = enabled;
+    notify_timer(opl, timer, enabled);
+}
+
+static void write_timer_control(FM_OPL *opl, int value)
+{
+    if (value & 0x80) {
+        /* Reset IRQ flags without changing timer enables or the mask. */
+        OPL_STATUS_RESET(opl, 0x7f);
+        return;
+    }
+
+    OPL_STATUS_RESET(opl, value & 0x78);
+    OPL_STATUSMASK_SET(opl, ((~value) & 0x78) | 0x01);
+
+    /* Preserve callback order: timer 2 transitions before timer 1. */
+    set_timer_enabled(opl, 1, (value >> 1) & 1);
+    set_timer_enabled(opl, 0, value & 1);
+}
+
 /* Write an OPL register. */
 static void OPLWriteReg(FM_OPL *OPL, int r, int v)
 {
@@ -879,33 +911,8 @@ static void OPLWriteReg(FM_OPL *OPL, int r, int v)
 		case 0x03:	/* Timer 2 */
 			OPL->T[1] = (256-v)*16;
 			return;
-		case 0x04:	/* IRQ clear / mask and Timer enable */
-			if(v&0x80)
-			{	/* IRQ flag clear */
-				OPL_STATUS_RESET(OPL,0x7f);
-			}
-			else
-			{	/* set IRQ mask ,timer enable*/
-				UINT8 st1 = v&1;
-				UINT8 st2 = (v>>1)&1;
-				/* IRQRST,T1MSK,t2MSK,EOSMSK,BRMSK,x,ST2,ST1 */
-				OPL_STATUS_RESET(OPL,v&0x78);
-				OPL_STATUSMASK_SET(OPL,((~v)&0x78)|0x01);
-				/* timer 2 */
-				if(OPL->st[1] != st2)
-				{
-					double interval = st2 ? (double)OPL->T[1]*OPL->TimerBase : 0.0;
-					OPL->st[1] = st2;
-					if (OPL->TimerHandler) (OPL->TimerHandler)(OPL->TimerParam+1,interval);
-				}
-				/* timer 1 */
-				if(OPL->st[0] != st1)
-				{
-					double interval = st1 ? (double)OPL->T[0]*OPL->TimerBase : 0.0;
-					OPL->st[0] = st1;
-					if (OPL->TimerHandler) (OPL->TimerHandler)(OPL->TimerParam+0,interval);
-				}
-			}
+		case 0x04: /* IRQ clear/mask and timer enables */
+			write_timer_control(OPL, v);
 			return;
 #if BUILD_Y8950
 		case 0x06:		/* Key Board OUT */
@@ -1389,6 +1396,6 @@ int OPLTimerOver(FM_OPL *OPL,int c)
 		}
 	}
 	/* reload timer */
-	if (OPL->TimerHandler) (OPL->TimerHandler)(OPL->TimerParam+c,(double)OPL->T[c]*OPL->TimerBase);
+	notify_timer(OPL, c, 1);
 	return OPL->status>>7;
 }
