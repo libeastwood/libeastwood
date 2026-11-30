@@ -1,0 +1,6 @@
+#ifndef EASTWOOD_VERSION_H
+#define EASTWOOD_VERSION_H
+
+#define EASTWOOD_VERSION "@PROJECT_VERSION@"
+
+#endif

@@ -68,6 +68,11 @@ ENDIF()
 CONFIGURE_FILE(${LIBEASTWOOD_SOURCE_DIR}/libeastwood.pc.in ${LIBEASTWOOD_BINARY_DIR}/libeastwood.pc @ONLY)
 INSTALL( FILES ${LIBEASTWOOD_BINARY_DIR}/libeastwood.pc DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig )
 
+configure_file(include/eastwood/Version.h.in
+    "${LIBEASTWOOD_BINARY_DIR}/include/eastwood/Version.h" @ONLY)
+install(FILES "${LIBEASTWOOD_BINARY_DIR}/include/eastwood/Version.h"
+    DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/eastwood")
+
 INSTALL( FILES ${LIBEASTWOOD_SOURCE_DIR}/cmake/modules/FindLibEastwood.cmake DESTINATION ${CMAKE_INSTALL_DATADIR}/cmake/Modules )
 
 ADD_SUBDIRECTORY( src )
