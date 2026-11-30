@@ -67,11 +67,23 @@ void StringFile::readHeader(std::istream& stream)
 
 std::string StringFile::decodeString(std::istream& stream, uint16_t offset)
 {
-    std::string out = "";
-    uint8_t databyte;
+    std::string out;
+    const auto start = stream.tellg();
+    if (start == std::streampos(-1))
+        throw Exception(LOG_ERROR, "StringFile", "Cannot determine string offset");
 
-    while(static_cast<uint32_t>(stream.tellg()) < offset) {
-        databyte = stream.get();
+    // Offsets are byte positions. Advance a local cursor through the
+    // encoded bytes rather than querying the stream for every character.
+    auto position = static_cast<std::streamoff>(start);
+    const auto readByte = [&] {
+        const auto byte = stream.get();
+        if (byte == std::char_traits<char>::eof())
+            throw Exception(LOG_ERROR, "StringFile", "Incomplete compressed string");
+        ++position;
+        return static_cast<uint8_t>(byte);
+    };
+    while (position < offset) {
+        const auto databyte = readByte();
 
         switch(databyte) {
             case 0x00: break;
@@ -218,10 +230,10 @@ std::string StringFile::decodeString(std::istream& stream, uint16_t offset)
 
             case 0x1B: {
                            // special character
-                           if(static_cast<uint32_t>(stream.tellg()) == offset)
+                           if (position == offset)
                                throw (Exception(LOG_ERROR, "StringFile", "decodeString: Special character escape sequence at end of string!"));
 
-                           uint8_t special = stream.get();
+                           const auto special = readByte();
                            switch(special) {
                                // e.g. german "umlaute"
                                case 0x02: out += static_cast<uint8_t>(252) /*"ue"*/; break;
