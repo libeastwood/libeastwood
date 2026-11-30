@@ -1,3 +1,4 @@
+#include <limits>
 #include <memory>
 
 #include "eastwood/StdDef.h"
@@ -8,6 +9,33 @@
 #include "eastwood/Log.h"
 
 namespace eastwood {
+
+namespace {
+
+struct TileLayout {
+    std::size_t columns;
+    std::size_t rows;
+    std::size_t frames;
+};
+
+TileLayout tileLayout(std::size_t count, bool frameByFrame)
+{
+    if (!frameByFrame)
+        return {1, 1, count};
+    if (count == 24) // Radar station and light factory.
+        return {2, 2, 6};
+    if (count % 9 == 0)
+        return {3, 3, count / 9};
+    if (count % 6 == 0)
+        return {3, 2, count / 6};
+    if (count % 4 == 0)
+        return {2, 2, count / 4};
+    if (count >= 40 && count % 5 == 0)
+        return {count / 5, 5, 1};
+    return {1, 1, count};
+}
+
+} // namespace
 
 IcnFile::IcnFile(std::istream &stream, const Palette &palette, const MapFile &map) :
     _palette(palette), _map(map), _SSET(), _RPAL(), _RTBL(), _bpp(0), _tileSize(0), _width(0), _height(0)
@@ -130,48 +158,33 @@ Surface IcnFile::getSurface(uint16_t index)
 
 Surface IcnFile::getTiles(uint16_t index, bool frameByFrame)
 {
-    if(!_map)
-	throw(Exception(LOG_ERROR, __FUNCTION__,"Object initialized without required MapFile"));
-    const std::vector<uint16_t> &row = _map[index];
+    if (!_map)
+        throw Exception(LOG_ERROR, __FUNCTION__, "Object initialized without required MapFile");
+    const auto &tiles = _map[index];
+    const auto layout = tileLayout(tiles.size(), frameByFrame);
 
-    int tilesX = 1,
-	tilesY = 1,
-	tilesN = row.size();
+    // Surface uses a 16-bit pitch. Check before multiplying tile counts.
+    constexpr auto maxPitch = std::numeric_limits<uint16_t>::max();
+    if (!_width || layout.columns > static_cast<std::size_t>(maxPitch / _width) ||
+        layout.frames > static_cast<std::size_t>(maxPitch / _width) / layout.columns)
+        throw Exception(LOG_ERROR, "Surface", "Unsupported surface dimensions");
 
-    if(frameByFrame) {
-	// guess what is best
-	if(tilesN == 24) {
-	    // special case (radar station and light factory)
-	    tilesX = 2;
-	    tilesY = 2;
-	    tilesN = 6;
-	} else if((tilesN % 9) == 0) {
-	    tilesX = 3;
-	    tilesY = 3;
-	    tilesN /= 9;
-	} else if((tilesN % 6) == 0) {
-	    tilesX = 3;
-	    tilesY = 2;
-	    tilesN /= 6;
-	} else if((tilesN % 4) == 0) {
-	    tilesX = 2;
-	    tilesY = 2;
-	    tilesN /= 4;
-	} else if((tilesN>=40) && ((tilesN % 5) == 0)) {
-	    tilesX = tilesN/5;
-	    tilesY = 5;
-	    tilesN = 1;
-	}
+    const auto frameWidth = layout.columns * _width;
+    Surface picture(static_cast<int32_t>(frameWidth * layout.frames),
+                    static_cast<int32_t>(layout.rows * _height), 8, _palette);
+    const auto pitch = picture.pitch();
+    const auto tileRowStep = static_cast<std::size_t>(pitch) * _height;
+    auto *pixels = static_cast<uint8_t *>(picture);
+
+    auto tile = tiles.begin();
+    for (std::size_t frame = 0; frame < layout.frames; ++frame) {
+        for (std::size_t y = 0; y < layout.rows; ++y) {
+            auto *row = pixels + y * tileRowStep + frame * frameWidth;
+            for (std::size_t x = 0; x < layout.columns; ++x)
+                createImage(*tile++, row + x * _width, pitch);
+        }
     }
-    Surface pic(_width*tilesX*tilesN,_height*tilesY, 8, _palette);
-
-    std::vector<uint16_t>::const_iterator idx = row.begin();
-    for(auto n = 0; n < tilesN; n++)
-	for(auto y = 0; y < tilesY; y++)
-	    for(auto x = 0; x < tilesX; x++, idx++)
-		createImage(*idx, static_cast<uint8_t*>(pic) + (pic.pitch())*y*_height + (x+n*tilesX) * _width, pic.pitch());
-
-    return pic;
+    return picture;
 }
 
 }
