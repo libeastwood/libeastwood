@@ -1,3 +1,7 @@
+#include <algorithm>
+#include <bit>
+#include <span>
+
 #include "eastwood/Exception.h"
 #include "eastwood/MapFile.h"
 
@@ -11,6 +15,28 @@ uint16_t readWord(std::istream &stream)
     if (!stream.read(reinterpret_cast<char *>(bytes), sizeof(bytes)))
         throw Exception(LOG_ERROR, "MapFile", "incomplete MAP word");
     return static_cast<uint16_t>(bytes[0] | (static_cast<uint16_t>(bytes[1]) << 8));
+}
+
+void readWords(std::istream &stream, std::span<uint16_t> words)
+{
+    if constexpr (std::endian::native == std::endian::little ||
+                  std::endian::native == std::endian::big) {
+        while (!words.empty()) {
+            constexpr std::size_t blockWords = 4096;
+            auto block = words.first(std::min(words.size(), blockWords));
+            auto bytes = std::as_writable_bytes(block);
+            if (!stream.read(reinterpret_cast<char *>(bytes.data()),
+                             static_cast<std::streamsize>(bytes.size())))
+                throw Exception(LOG_ERROR, "MapFile", "incomplete MAP word");
+            if constexpr (std::endian::native == std::endian::big)
+                for (auto &word : block)
+                    word = std::byteswap(word);
+            words = words.subspan(block.size());
+        }
+    } else {
+        for (auto &word : words)
+            word = readWord(stream);
+    }
 }
 
 }
@@ -32,23 +58,19 @@ MapFile::MapFile(std::istream &stream)
     if (!count || count > words)
         throw Exception(LOG_ERROR, "MapFile", "invalid MAP offset table size");
 
-    std::vector<std::size_t> offsets;
-    offsets.reserve(count + 1);
-    offsets.push_back(count);
-    for (std::size_t i = 1; i < count; ++i) {
-        const auto offset = readWord(stream);
-        if (offset < offsets.back() || offset > words)
+    std::vector<uint16_t> offsets(count);
+    offsets.front() = static_cast<uint16_t>(count);
+    readWords(stream, std::span(offsets).subspan(1));
+    for (std::size_t i = 1; i < count; ++i)
+        if (offsets[i] < offsets[i - 1] || offsets[i] > words)
             throw Exception(LOG_ERROR, "MapFile", "MAP offsets are out of order or outside the file");
-        offsets.push_back(offset);
-    }
-    offsets.push_back(words);
 
     _tileSet.resize(count);
     for (std::size_t i = 0; i < count; ++i) {
         auto &row = _tileSet[i];
-        row.resize(offsets[i + 1] - offsets[i]);
-        for (auto &tile : row)
-            tile = readWord(stream);
+        const auto rowEnd = i + 1 < count ? offsets[i + 1] : words;
+        row.resize(rowEnd - offsets[i]);
+        readWords(stream, row);
     }
 }
 
