@@ -37,9 +37,9 @@ SET( LIBEASTWOOD_SRCS
   adl/fmopl.c
   adl/realopl.cpp
   adl/temuopl.cpp
-  scaler/scale2xARM.s
-  scaler/scale2x.cpp
-  scaler/scale3x.cpp
+  scaler/scale2x-upstream/scale2x.c
+  scaler/scale2x-upstream/scale3x.c
+  scaler/scale2x-upstream/scalebit.c
   scaler/mmpx.cpp
   scaler/superxbr.cpp
   scaler/scalebit.cpp
@@ -74,3 +74,6 @@ INSTALL(TARGETS eastwood
   RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
   LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+
+INSTALL(FILES scaler/scale2x-upstream/COPYING
+  DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/libeastwood" RENAME Scale2x-COPYING)

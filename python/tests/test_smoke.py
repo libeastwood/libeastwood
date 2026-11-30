@@ -253,6 +253,11 @@ class SmokeTest(unittest.TestCase):
                      "--scale", "super-xbr")
         self.assertEqual((self.directory / "rgb-02.bmp").read_bytes(),
                          continued.getSurface(0).getScaled(SuperXbr2X).saveBMP())
+        self.run_cli("--wsa", first, "-p", palette, "-c", second, "--all", "scale2x",
+                     "--scale", "2x")
+        scaled = (self.directory / "scale2x-02.bmp").read_bytes()
+        self.assertEqual(struct.unpack_from("<ii", scaled, 18), (8, 8))
+        self.assertEqual(scaled, continued.getSurface(0).getScaled(Scale2X).saveBMP())
 
     def test_wsa_reinitialization(self):
         palette = PalFile(bytes(768)).getPalette()
