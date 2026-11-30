@@ -1,75 +1,126 @@
 #include "eastwood/IffFile.h"
-#include <iostream>
+
+#include <sstream>
 #include <utility>
 
 namespace eastwood {
-static inline std::streambuf *getBuffer(IStream &stream, size_t size)
-{
-    if(static_cast<size_t>(stream.sizeg() - stream.tellg()) < size)
-	throw(Exception(LOG_ERROR, __FUNCTION__, "Size is greater than remaining file length"));
-    std::string buffer(size, 0);
-    stream.read(buffer.data(), static_cast<std::streamsize>(size));
+namespace {
 
-    // The streambuf owns the bytes; transfer the buffer rather than copying.
+std::streamoff remainingBytes(std::istream &stream)
+{
+    const auto start = stream.tellg();
+    if (start == std::streampos(-1) || !stream.seekg(0, std::ios::end))
+        throw(Exception(LOG_ERROR, __FUNCTION__, "Unable to determine IFF stream length"));
+    const auto end = stream.tellg();
+    if (end < start || !stream.seekg(start))
+        throw(Exception(LOG_ERROR, __FUNCTION__, "Unable to restore IFF stream position"));
+    return end - start;
+}
+
+uint32_t readIffWord(std::istream &stream)
+{
+    uint32_t value;
+    if (!stream.read(reinterpret_cast<char*>(&value), sizeof(value)))
+        throw(Exception(LOG_ERROR, __FUNCTION__, "Incomplete IFF chunk header"));
+    return be32toh(value);
+}
+
+std::streambuf *getBuffer(std::istream &stream, size_t size)
+{
+    const auto remaining = remainingBytes(stream);
+    if (!std::in_range<std::streamsize>(size) || std::cmp_greater(size, remaining))
+        throw(Exception(LOG_ERROR, __FUNCTION__, "Size is greater than remaining file length"));
+
+    std::string buffer(size, 0);
+    if (!stream.read(buffer.data(), static_cast<std::streamsize>(size)))
+        throw(Exception(LOG_ERROR, __FUNCTION__, "Incomplete IFF chunk data"));
+
     return new std::stringbuf(std::move(buffer));
 }
 
-std::string ID2string(IFF_ID id) {
-    uint32_t strBE = htobe32(id);
-    return std::string(reinterpret_cast<char*>(&strBE), sizeof(strBE));
+} // namespace
+
+std::string ID2string(IFF_ID id)
+{
+    const uint32_t strBE = htobe32(id);
+    return std::string(reinterpret_cast<const char*>(&strBE), sizeof(strBE));
 }
 
-IFFChunk::IFFChunk(IStream &stream) : id(static_cast<IFF_ID>(stream.getU32BE())), size(stream.getU32BE()) {
+IFFChunk::IFFChunk(IStream &stream) : IFFChunk(static_cast<std::istream&>(stream))
+{
+}
+
+IFFChunk::IFFChunk(std::istream &stream) : id(static_cast<IFF_ID>(readIffWord(stream))), size(readIffWord(stream))
+{
     std::ios::init(getBuffer(stream, size));
 }
 
-IFFChunk::IFFChunk(uint32_t id, uint32_t size, IStream &stream) : id(static_cast<IFF_ID>(id)), size(size) {
+IFFChunk::IFFChunk(uint32_t id, uint32_t size, IStream &stream)
+    : IFFChunk(id, size, static_cast<std::istream&>(stream))
+{
+}
+
+IFFChunk::IFFChunk(uint32_t id, uint32_t size, std::istream &stream)
+    : id(static_cast<IFF_ID>(id)), size(size)
+{
     std::ios::init(getBuffer(stream, size));
 }
 
-IFFChunk::~IFFChunk() {
-    if(rdbuf()) delete rdbuf();
+IFFChunk::~IFFChunk()
+{
+    delete rdbuf();
 }
 
-IFFGroupChunk::IFFGroupChunk(uint32_t id, IStream &stream) : IFFChunk(), groupId() {
+IFFGroupChunk::IFFGroupChunk(uint32_t id, IStream &stream)
+    : IFFGroupChunk(id, static_cast<std::istream&>(stream))
+{
+}
+
+IFFGroupChunk::IFFGroupChunk(uint32_t id, std::istream &stream) : IFFChunk(), groupId()
+{
+    constexpr uint32_t typeBytes = 4;
     this->id = static_cast<IFF_ID>(id);
-    size = stream.getU32BE()-stream.gcount();
-    groupId = static_cast<IFF_ID>(stream.getU32BE());
+    const auto groupSize = readIffWord(stream);
+    if (groupSize < typeBytes)
+        throw(Exception(LOG_ERROR, __FUNCTION__, "Incomplete IFF group type"));
+    size = groupSize - typeBytes;
+    groupId = static_cast<IFF_ID>(readIffWord(stream));
     std::ios::init(getBuffer(stream, size));
 }
 
-IffFile::IffFile(std::istream &stream) :
-    _stream(reinterpret_cast<IStream&>(stream)), _formChunk(), _chunk() {
+IffFile::IffFile(std::istream &stream) : _stream(stream), _formChunk(), _chunk()
+{
     next();
 }
 
-IffFile::~IffFile() {
-}
+IffFile::~IffFile() = default;
 
-IffChunk IffFile::next() {
-    while(!_formChunk.empty() && _formChunk.back()->tellg() == _formChunk.back()->sizeg()) {
-	_formChunk.pop_back();
-	if(_formChunk.empty() && _stream.tellg() == _stream.sizeg()) {
-	    _chunk.reset();
-	    return _chunk;
-	}
+IffChunk IffFile::next()
+{
+    while (!_formChunk.empty() && _formChunk.back()->tellg() == _formChunk.back()->sizeg()) {
+        _formChunk.pop_back();
+        if (_formChunk.empty() && remainingBytes(_stream) == 0) {
+            _chunk.reset();
+            return _chunk;
+        }
     }
-    uint32_t id = (_formChunk.empty() ? _stream : *_formChunk.back()).getU32BE();
-    switch(id) {
-	case ID_FORM:
-	case ID_CAT:
-	case ID_LIST:
-	case ID_PROP:
-	    _formChunk.push_back(GroupChunk(new IFFGroupChunk(id, _formChunk.empty() ? _stream : *_formChunk.back())));
-	    next();
-	    break;
-	default:
-	    if(_formChunk.empty())
-    		throw(Exception(LOG_ERROR, __FUNCTION__, "Invalid EA IFF 85 group identifier"));
-    	    _chunk.reset(new IFFChunk(id, (_formChunk.empty() ? _stream : *_formChunk.back()).getU32BE(), _formChunk.empty() ? _stream : *_formChunk.back()));
+    std::istream &stream = _formChunk.empty() ? _stream : *_formChunk.back();
+    const auto id = readIffWord(stream);
+    switch (id) {
+    case ID_FORM:
+    case ID_CAT:
+    case ID_LIST:
+    case ID_PROP:
+        _formChunk.push_back(std::make_shared<IFFGroupChunk>(id, stream));
+        next();
+        break;
+    default:
+        if (_formChunk.empty())
+            throw(Exception(LOG_ERROR, __FUNCTION__, "Invalid EA IFF 85 group identifier"));
+        const auto size = readIffWord(stream);
+        _chunk = std::make_shared<IFFChunk>(id, size, stream);
     }
     return _chunk;
 }
-
 
 }

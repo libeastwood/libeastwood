@@ -177,7 +177,9 @@ struct IFFChunk : public IStream {
 
 	IFFChunk() : id(ID_FILLER), size(0) {}
 	IFFChunk(IStream &stream);
+	IFFChunk(std::istream &stream);
 	IFFChunk(uint32_t id, uint32_t size, IStream &stream);
+	IFFChunk(uint32_t id, uint32_t size, std::istream &stream);
 	virtual ~IFFChunk();
 
 	operator std::string() const {
@@ -191,6 +193,7 @@ struct IFFGroupChunk : public IFFChunk {
     IFF_ID		groupId;
 
     IFFGroupChunk(uint32_t id, IStream &stream);
+	IFFGroupChunk(uint32_t id, std::istream &stream);
 };
 
 typedef std::shared_ptr<IFFGroupChunk> GroupChunk;
@@ -202,7 +205,7 @@ class IffFile
 {
 
     protected:
-	IStream				&_stream;
+	std::istream			&_stream;
 	std::vector<GroupChunk>		_formChunk;	//!< The root chunk of the file.
 	IffChunk			_chunk; 	//!< The current chunk.
 

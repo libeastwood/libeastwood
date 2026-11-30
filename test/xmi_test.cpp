@@ -91,8 +91,7 @@ bool exportsMultipleTracksIndependently()
         "MThd\x00\x00\x00\x06\x00\x00\x00\x01\x00\x90"
         "MTrk\x00\x00\x00\x0e" "\x00\xff\x51\x03\x06\x1a\x80"
         "\x00\xc1\x08\x15\xff\x2f\x00";
-    std::stringbuf buffer(std::string(xmi, sizeof(xmi) - 1), std::ios::in | std::ios::binary);
-    eastwood::IStream input(&buffer);
+    std::istringstream input(std::string(xmi, sizeof(xmi) - 1), std::ios::binary);
     eastwood::XmiFile file(input);
     if (file.number_of_tracks() != 2)
         return false;
