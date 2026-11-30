@@ -67,11 +67,50 @@ bool emptyInputAndCurrentPosition()
            ini.SaveChangesTo(output) && output.str() == "number=81\r\n";
 }
 
+bool repeatedEditsAndGlobalKeys()
+{
+    std::istringstream input("; preamble\n[Display]\n  name = \"X\"  ; retain this\n");
+    eastwood::IniFile ini(input);
+    ini.setStringValue("Display", "name", "Longer # title");
+    if (ini.getStringValue("Display", "name") != "Longer # title")
+        return false;
+    ini.setStringValue("Display", "name", "");
+    if (!ini.getStringValue("Display", "name").empty())
+        return false;
+    ini.setStringValue("Display", "name", "Y");
+    ini.setIntValue("", "width", 1280);
+    ini.setIntValue("", "height", 720);
+    ini.setBoolValue("Audio", "enabled", true);
+
+    std::ostringstream saved;
+    if (!ini.SaveChangesTo(saved) ||
+        saved.str() != "; preamble\r\nwidth = 1280\r\nheight = 720\r\n[Display]\r\n"
+                       "  name = \"Y\"  ; retain this\r\n[Audio]\r\nenabled = true\r\n")
+        return false;
+
+    std::istringstream serialized(saved.str());
+    eastwood::IniFile copy(serialized);
+    return copy.getIntValue("", "width") == 1280 &&
+           copy.getIntValue("", "height") == 720 &&
+           copy.getStringValue("Display", "name") == "Y" &&
+           copy.getBoolValue("Audio", "enabled");
+}
+
+bool firstKeyInEmptyFile()
+{
+    std::istringstream input;
+    eastwood::IniFile ini(input);
+    ini.setIntValue("", "lives", 3);
+    std::ostringstream output;
+    return ini.SaveChangesTo(output) && output.str() == "lives = 3\r\n";
+}
+
 } // namespace
 
 int main()
 {
-    if (!editsPreservePresentation() || !emptyInputAndCurrentPosition()) {
+    if (!editsPreservePresentation() || !emptyInputAndCurrentPosition() ||
+        !repeatedEditsAndGlobalKeys() || !firstKeyInEmptyFile()) {
         std::cerr << "INI stream or formatting regression\n";
         return 1;
     }
