@@ -80,6 +80,9 @@ alive. Add both bin directories to PATH to run a linked C++ program.
 For smaller Release builds, packagers can opt in to link-time optimization
 by configuring with -DCMAKE_BUILD_TYPE=Release and
 -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON. The default build is unchanged.
+On Windows UCRT64, the IPO build uses -flto-partition=one when linking the
+shared library and Python module. Pass it via CMAKE_SHARED_LINKER_FLAGS and
+CMAKE_MODULE_LINKER_FLAGS to match the CI build.
 Windows CI tests both settings, checks a stripped installation with the CLI,
 the Python binding and a separate CMake consumer built without IPO, and
 reports the installed DLL and Python extension sizes.

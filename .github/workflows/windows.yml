@@ -40,8 +40,14 @@ jobs:
           for ipo in OFF ON; do
             build="build-ipo-$ipo"
             output=$(cygpath -m "$PWD/$build/bin")
+            link_flags=()
+            if [[ "$ipo" == ON ]]; then
+              # Avoid splitting weak C++ exports across multiple LTO objects.
+              link_flags=(-DCMAKE_SHARED_LINKER_FLAGS=-flto-partition=one
+                          -DCMAKE_MODULE_LINKER_FLAGS=-flto-partition=one)
+            fi
             cmake -S . -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-              -DCMAKE_INTERPROCEDURAL_OPTIMIZATION="$ipo" \
+              -DCMAKE_INTERPROCEDURAL_OPTIMIZATION="$ipo" "${link_flags[@]}" \
               -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ \
               -DCMAKE_RUNTIME_OUTPUT_DIRECTORY="$output" \
               -DCMAKE_LIBRARY_OUTPUT_DIRECTORY="$output" \
