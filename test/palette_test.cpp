@@ -1,4 +1,5 @@
 #include "eastwood/Palette.h"
+#include "eastwood/PalFile.h"
 
 #include <iostream>
 #include <sstream>
@@ -23,6 +24,32 @@ int main()
         exact.str() != full || reduced.str() != sixBit) {
         std::cerr << "PAL export did not preserve RGB order, depth or chunk boundaries\n";
         return 1;
+    }
+
+    constexpr std::size_t paletteBytes = 256 * 3;
+    for (const bool fullDepth : {false, true}) {
+        const auto bytes = full.substr(0, paletteBytes);
+        std::istringstream input("!" + bytes + "#");
+        input.get(); // Also exercise an embedded, not standalone, palette.
+        eastwood::PalFile file(input, fullDepth);
+        auto loaded = file.getPalette();
+        if (loaded.size() != 256 || input.tellg() != std::streamoff(1 + paletteBytes) ||
+            input.get() != '#') {
+            std::cerr << "PAL input did not consume exactly one palette at the current position\n";
+            return 1;
+        }
+        const unsigned scale = fullDepth ? 1 : 4;
+        for (uint16_t i = 0; i < loaded.size(); ++i) {
+            const auto color = loaded[i];
+            const auto expected = [&](unsigned c) {
+                return static_cast<uint8_t>(static_cast<unsigned char>(bytes[i * 3u + c]) * scale);
+            };
+            if (color.r != expected(0) || color.g != expected(1) || color.b != expected(2) ||
+                color.unused != 0) {
+                std::cerr << "PAL input changed RGB order or channel conversion\n";
+                return 1;
+            }
+        }
     }
 
     std::ostream failed(nullptr);
