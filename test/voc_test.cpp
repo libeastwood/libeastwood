@@ -24,6 +24,28 @@ bool explicitRatePcm()
     return samples && samples[0] == 0x10 && samples[1] == 0x80 && samples[2] == 0xf0;
 }
 
+bool wrappedPcm()
+{
+    std::string data("VTLK\x00\x00\x00\x00", 8);
+    data.append("Creative Voice File\x1a", 20);
+    data.append("\x1a\x00\x14\x01\x1f\x11", 6);
+    data.append("\x01\x04\x00\x00\xa5\x00\x18\xe8", 8);
+    // A final complete block without a terminator tests ordinary EOF
+    // and rewinding the same reader for a second decode.
+    std::istringstream input(data, std::ios::binary);
+    eastwood::VocFile file(input);
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        const auto sound = file.getSound();
+        if (sound.size() != 2 || sound.channels() != 1 ||
+            sound.frequency() != 11025 || sound.format() != eastwood::FMT_U8)
+            return false;
+        const auto *samples = static_cast<uint8_t*>(sound);
+        if (!samples || samples[0] != 0x18 || samples[1] != 0xe8)
+            return false;
+    }
+    return true;
+}
+
 int main()
 {
     std::string data("Creative Voice File\x1a", 20);
@@ -68,6 +90,10 @@ int main()
     }
     if (!explicitRatePcm()) {
         std::cerr << "Unexpected explicit-rate VOC PCM output\n";
+        return 1;
+    }
+    if (!wrappedPcm()) {
+        std::cerr << "Unexpected wrapped VOC PCM output\n";
         return 1;
     }
 }
