@@ -66,6 +66,14 @@ above (replace the path if you installed elsewhere):
     cmake --build build
     ./build/eastwood_example
 
+Linux packagers using GCC can opt in to link-time optimization for
+Release builds with -DCMAKE_BUILD_TYPE=Release and
+-DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON. Linux CI compares stripped
+library and Python extension sizes and tests the LTO installation with
+the CLI, the Python binding, and a separate non-LTO CMake consumer.
+The default build is unchanged. Use the standard build on Windows:
+the tested UCRT64 linker rejected an export from the LTO DLL.
+
 On Windows, the CI-supported toolchain is MSYS2 UCRT64 with its GCC, CMake,
 Ninja, Python and libsamplerate packages. Configure and install using that
 toolchain; the DLL and command launcher go into the install prefix's bin

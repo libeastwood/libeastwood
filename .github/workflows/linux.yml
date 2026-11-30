@@ -77,6 +77,43 @@ jobs:
           cmake --build "$consumer-config" --parallel 2
           "$consumer-config/eastwood-cmake-consumer"
 
+      - name: Validate opt-in Release LTO and compare stripped sizes
+        run: |
+          set -euo pipefail
+          standard="$RUNNER_TEMP/eastwood-standard-stripped"
+          lto="$RUNNER_TEMP/eastwood-lto-stripped"
+          cmake -S . -B build-lto -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=ON \
+            -DCMAKE_INSTALL_PREFIX="$lto" \
+            -DPython3_EXECUTABLE="$PYTHON" \
+            -DLIBEASTWOOD_BUILD_PYTHON=ON \
+            -DLIBEASTWOOD_PYTHON_INSTALL_DIR=lib/eastwood-ci-python
+          cmake --build build-lto --parallel 2
+          ctest --test-dir build-lto --output-on-failure --no-tests=error
+          cmake --install build --prefix "$standard" --strip
+          cmake --install build-lto --strip
+          cd "$RUNNER_TEMP"
+          env -u PYTHONPATH "$lto/bin/eastwood" --help
+          PYTHONPATH="$lto/lib/eastwood-ci-python" "$PYTHON" -B \
+            "$GITHUB_WORKSPACE/python/tests/test_smoke.py" "$lto/bin/eastwood"
+          cmake -S "$GITHUB_WORKSPACE/test/installed-cmake-consumer" -B eastwood-lto-consumer \
+            -DCMAKE_PREFIX_PATH="$lto" -DEASTWOOD_TEST_CONFIG=ON \
+            -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON
+          cmake --build eastwood-lto-consumer --parallel 2
+          ./eastwood-lto-consumer/eastwood-cmake-consumer
+          {
+            printf '%s\n' '### GNU Release: stripped runtime files' \
+              '| LTO | C++ library (bytes) | Python module (bytes) |' \
+              '| --- | ---: | ---: |'
+            for prefix in "$standard" "$lto"; do
+              mode=OFF
+              if [[ "$prefix" == "$lto" ]]; then mode=ON; fi
+              library=$(stat -Lc %s "$prefix/lib/libeastwood.so")
+              module=$(stat -c %s "$prefix/lib/eastwood-ci-python/"pyeastwood*.so)
+              printf '| %s | %s | %s |\n' "$mode" "$library" "$module"
+            done
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
   ubsan:
     name: GNU++26 undefined behavior checks
     runs-on: ubuntu-24.04
