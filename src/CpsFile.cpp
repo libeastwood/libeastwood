@@ -50,27 +50,27 @@ CpsFile::~CpsFile()
 {	
 }
 
-Surface eastwood::CpsFile::getSurface()
+Surface CpsFile::getSurface()
 {
-    Surface pic(_width, _height, 8, _palette);
+    Surface picture(_width, _height, 8, _palette);
+    auto pixels = picture.pixels();
 
-    switch(_format) {
-	case UNCOMPRESSED:
-	    _stream.read(reinterpret_cast<char*>(static_cast<uint8_t*>(pic)), pic.size());
-	    break;
-	case FORMAT_LBM:
-	    //TODO: implement?
-	    throw(Exception(LOG_ERROR, __FUNCTION__, "LBM format not yet supported"));
-	    break;
-	case FORMAT_80:
-    	if(decode80(pic,0) == -2)
-    	    throw(Exception(LOG_ERROR, __FUNCTION__, "Cannot decode Cps-File"));
-	break;
-	default:
-	    throw(Exception(LOG_ERROR, __FUNCTION__, "Unknown format"));
+    switch (_format) {
+        case UNCOMPRESSED:
+            if (!_stream.read(reinterpret_cast<char *>(pixels.data()),
+                              static_cast<std::streamsize>(pixels.size())))
+                throw Exception(LOG_ERROR, __FUNCTION__, "Incomplete CPS image data");
+            break;
+        case FORMAT_80:
+            if (decode80Size(_stream, pixels) != pixels.size())
+                throw Exception(LOG_ERROR, __FUNCTION__, "Incorrect CPS decoded image size");
+            break;
+        case FORMAT_LBM:
+            throw Exception(LOG_ERROR, __FUNCTION__, "LBM format not yet supported");
+        default:
+            throw Exception(LOG_ERROR, __FUNCTION__, "Unknown format");
     }
-
-    return pic;
+    return picture;
 }
 
 }

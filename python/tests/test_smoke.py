@@ -1,6 +1,7 @@
 """Smoke tests that do not require a Dune II installation."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import hashlib
 import io
 import os
 import stat
@@ -159,6 +160,26 @@ class SmokeTest(unittest.TestCase):
         result = self.run_cli("--cps", source, "-o", output, check=False)
         self.assertEqual(result.returncode, 2)
         self.assertEqual(output.read_bytes(), b"previous export")
+
+    def test_compressed_cps_preserves_pixels_and_bmp(self):
+        # Golden digests from the previous release build.
+        cases = (
+            ("palette.cps",
+             "4f7868a0d01726307a55eb4a35be43050c709c9d8224fe9701e7f9e58e11993e",
+             "9765848c9d785a571ab9d441b328c1acd792cb774cac1af044a3b8d0031e4eaa"),
+            ("sovpaper.cps",
+             "3326e926dd4307207ed654475b377bcb977b6d158df2976d5c581f85d7f9e9ef",
+             "4ee95c49d71dbc3822e923f3cfd4baf4602d38a673c105ac37de284b57f5149c"),
+        )
+        for filename, pixel_hash, bmp_hash in cases:
+            with self.subTest(filename=filename):
+                source = FIXTURES / filename
+                surface = CpsFile(source.read_bytes()).getSurface()
+                self.assertEqual((surface.width, surface.height), (320, 200))
+                self.assertEqual(hashlib.sha256(surface.getPixels()).hexdigest(), pixel_hash)
+                output = self.directory / f"{filename}.bmp"
+                self.run_cli("--cps", source, "-o", output)
+                self.assertEqual(hashlib.sha256(output.read_bytes()).hexdigest(), bmp_hash)
 
     def test_cps_reinitialization(self):
         def make_cps(pixel, palette):
