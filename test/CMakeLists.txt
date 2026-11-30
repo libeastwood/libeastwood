@@ -42,6 +42,10 @@ add_executable(eastwood-fnt-test fnt_test.cpp)
 target_link_libraries(eastwood-fnt-test PRIVATE eastwood)
 add_test(NAME fnt-glyph-rendering COMMAND eastwood-fnt-test)
 
+add_executable(eastwood-exe-test exe_test.cpp)
+target_link_libraries(eastwood-exe-test PRIVATE eastwood)
+add_test(NAME dos-exe-segments COMMAND eastwood-exe-test)
+
 # Use stand-in C entry points to exercise wrapper allocation failure paths.
 add_executable(eastwood-opl-ownership-test opl_ownership_test.cpp
     ${LIBEASTWOOD_SOURCE_DIR}/src/adl/emuopl.cpp)

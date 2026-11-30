@@ -1,3 +1,5 @@
+#include <array>
+
 #include "eastwood/StdDef.h"
 #include "eastwood/ExeFile.h"
 #include "eastwood/Exception.h"
@@ -15,17 +17,33 @@ ExeFile::ExeFile(std::istream &stream) :
 
 void ExeFile::readHeader()
 {
-    seekg(0, std::ios::beg);
-    readU16LE(reinterpret_cast<uint16_t*>(&_header), sizeof(_header)/sizeof(uint16_t));
+    std::array<unsigned char, 28> bytes;
+    if (!seekg(0, std::ios::beg) ||
+        !read(reinterpret_cast<char*>(bytes.data()), bytes.size()))
+        throw(Exception(LOG_ERROR, __FUNCTION__, "Incomplete EXE header"));
 
-    // File header must start with "MZ" or "ZM"
-    if(_header.signature != MAGIC1 && _header.signature != MAGIC2)
-	throw(Exception(LOG_ERROR, __FUNCTION__, "Invalid signature"));
-    _relocations = std::vector<uint32_t>(_header.relocations);
-    seekg(_header.relocTable, std::ios::beg);
-    readU32LE(&_relocations.front(), _relocations.size());
+    const auto word = [&bytes](std::size_t offset) {
+        return static_cast<uint16_t>(bytes[offset] | (uint16_t{bytes[offset + 1]} << 8));
+    };
+    _header = {word(0), word(2), word(4), word(6), word(8), word(10), word(12),
+               word(14), word(16), word(18), word(20), word(22), word(24), word(26)};
+    if (_header.signature != MAGIC1 && _header.signature != MAGIC2)
+        throw(Exception(LOG_ERROR, __FUNCTION__, "Invalid signature"));
 
-    _codeSegment = _header.headerSize << 4;
+    if (!seekg(_header.relocTable, std::ios::beg))
+        throw(Exception(LOG_ERROR, __FUNCTION__, "Could not seek to EXE relocation table"));
+    _relocations.resize(_header.relocations);
+    if (!_relocations.empty()) {
+        std::vector<unsigned char> entries(4 * _relocations.size());
+        if (!read(reinterpret_cast<char*>(entries.data()), static_cast<std::streamsize>(entries.size())))
+            throw(Exception(LOG_ERROR, __FUNCTION__, "Incomplete EXE relocation table"));
+        for (std::size_t index = 0; index < _relocations.size(); ++index) {
+            const auto *entry = entries.data() + 4 * index;
+            _relocations[index] = uint32_t{entry[0]} | (uint32_t{entry[1]} << 8) |
+                                 (uint32_t{entry[2]} << 16) | (uint32_t{entry[3]} << 24);
+        }
+    }
+    _codeSegment = uint32_t{_header.headerSize} << 4;
 }
 
 IStream& ExeFile::seekSegOff(uint32_t segoff)
