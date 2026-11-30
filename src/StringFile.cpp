@@ -65,17 +65,31 @@ void StringFile::readHeader(std::istream& stream)
             string = decodeString(stream, offsets[i++]);
     }
     else {
-        _strings.emplace_back("");
-        while(!stream.eof()) {
-            auto byte = stream.get();
-            //TODO: Figure out what these non-alpha numeric characters are for,
-            //      some sort of formatting perhaps? Let's just treat them as
-            //      separators for now... 
-            if(byte >= 0x20 && byte <= 0x7e)
-                _strings.back() += byte;
-            else if(_strings.back().size() != 0)
-                    _strings.emplace_back("");
+        std::array<char, 4096> block;
+        const auto printable = [](char byte) { return byte >= 0x20 && byte <= 0x7e; };
+        _strings.emplace_back();
+
+        while (stream.read(block.data(), block.size()) || stream.gcount() != 0) {
+            auto pos = block.data();
+            const auto end = pos + stream.gcount();
+            while (pos != end) {
+                if (!printable(*pos)) {
+                    if (!_strings.back().empty())
+                        _strings.emplace_back();
+                    pos = std::find_if(pos + 1, end, printable);
+                    continue;
+                }
+                const auto next = std::find_if_not(pos, end, printable);
+                _strings.back().append(pos, static_cast<std::size_t>(next - pos));
+                pos = next;
+            }
         }
+        if (stream.bad() || !stream.eof())
+            throw Exception(LOG_ERROR, "StringFile", "Cannot read uncompressed strings");
+
+        // EOF acts like a separator, even if the last string lacked one.
+        if (!_strings.back().empty())
+            _strings.emplace_back();
     }
 }
 
