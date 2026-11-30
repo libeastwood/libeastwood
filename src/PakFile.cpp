@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <array>
 #include <exception>
 #include <filesystem>
 #include <string>
@@ -40,6 +42,25 @@ void writeOffset(std::ostream &stream, uint32_t value)
 {
     for (unsigned shift = 0; shift < 32; shift += 8)
         stream.put(static_cast<char>((value >> shift) & 0xff));
+}
+
+void writePadding(std::ostream &stream, uint32_t count, char value)
+{
+    static constexpr std::array<char, 16 * 1024> zeros{};
+    std::array<char, 256> other;
+    std::size_t capacity = zeros.size();
+    const char* data = zeros.data();
+    if (value != 0) {
+        other.fill(value);
+        data = other.data();
+        capacity = other.size();
+    }
+    while (count) {
+        const auto block = std::min<uint32_t>(count, capacity);
+        if (!stream.write(data, block))
+            throw Exception(LOG_ERROR, "PakFile", "Could not write PAK padding");
+        count -= block;
+    }
 }
 
 } // namespace
@@ -236,21 +257,18 @@ void PakFile::insertPadding(uint32_t offset, uint32_t n, const char padbyte)
         throw Exception(LOG_ERROR, "PakFile", "Could not grow PAK archive");
     uint32_t left = static_cast<uint32_t>(end) - offset;
 
-    for(uint32_t i = 0; i < n; i++)
-	_stream.put(padbyte);
+    writePadding(_stream, n, padbyte);
     uint32_t roffset = static_cast<uint32_t>(end);
     while(left > 0) {
 	uint32_t nb = (left < BUFSIZ) ? left : BUFSIZ;
         roffset -= nb;
-        _stream.seekg(roffset, std::ios::beg);
-	_stream.read(buf, nb);
-        _stream.seekp(roffset + n, std::ios::beg);
-        _stream.write(buf, nb);
+        if (!_stream.seekg(roffset, std::ios::beg) || !_stream.read(buf, nb) ||
+            !_stream.seekp(roffset + n, std::ios::beg) || !_stream.write(buf, nb))
+            throw Exception(LOG_ERROR, "PakFile", "Could not move PAK data");
         left -= nb;
     }
     _stream.seekp(offset, std::ios::beg);
-    for(uint32_t i = 0; i < n; i++)
-	_stream.put(padbyte);    
+    writePadding(_stream, n, padbyte);
 
 }
 
@@ -274,8 +292,7 @@ void PakFile::removeBytes(uint32_t offset, uint32_t n)
         offset += nb;
     }
     _stream.seekp(end - static_cast<std::streamoff>(n));
-    for (uint32_t i = 0; i < n && _stream; ++i)
-        _stream.put(0);
+    writePadding(_stream, n, 0);
 
 }
 

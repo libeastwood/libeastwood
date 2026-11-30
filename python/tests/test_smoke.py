@@ -487,6 +487,38 @@ class SmokeTest(unittest.TestCase):
         del pak
         self.assertEqual(path.stat().st_size, 0)
 
+    def test_pak_block_resize_preserves_neighboring_members(self):
+        def archive_bytes(members):
+            offset = 4 + sum(len(name) + 5 for name, _ in members)
+            header = bytearray()
+            for name, data in members:
+                header.extend(struct.pack("<I", offset))
+                header.extend(name.encode("ascii") + bytes(1))
+                offset += len(data)
+            return bytes(header) + bytes(4) + b"".join(data for _, data in members)
+
+        path = self.directory / "blocks.pak"
+        first = ("FIRST.BIN", b"before")
+        middle = ("MID.BIN", b"old")
+        last = ("LAST.BIN", bytes(range(256)) * 163 + PAYLOAD)
+        path.write_bytes(archive_bytes([first, middle, last]))
+
+        larger = PAYLOAD * 3500 + b"tail"
+        pak = PakFile(str(path))
+        self.assertTrue(pak.open(middle[0], "w"))
+        pak.write(larger)
+        pak.close()
+        del pak
+        self.assertEqual(path.read_bytes(), archive_bytes([first, (middle[0], larger), last]))
+
+        pak = PakFile(str(path))
+        pak.delete(middle[0])
+        del pak
+        self.assertEqual(path.read_bytes(), archive_bytes([first, last]))
+        extracted = self.directory / "preserved.bin"
+        self.run_cli("--pak", path, "--extract", last[0], "-o", extracted)
+        self.assertEqual(extracted.read_bytes(), last[1])
+
     def test_pak_cli(self):
         name = "DATA.BIN"
         source = self.directory / name
