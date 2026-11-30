@@ -26,6 +26,8 @@
 #include <array>
 #include <cstddef>
 #include <cstdlib>
+#include <iterator>
+#include <vector>
 
 namespace eastwood {
 namespace {
@@ -81,7 +83,7 @@ inline uint32_t interp_3px(uint32_t c1, int w1, uint32_t c2, int w2, uint32_t c3
 #define SHF(x, rot, n) (((x) >> ((rot) ? 7-DROP4(n) : DROP4(n)) & 1) << DROP4(p##n))
 
 /* used to check if there is YUV difference between 2 pixels */
-#define WDIFF(c1, c2) yuv_diff(rgbToYuv(c1), rgbToYuv(c2))
+#define WDIFF(n1, n2) yuv_diff(yuv[p##n1], yuv[p##n2])
 
 /* bootstrap template for every interpolation code. It defines the shuffled
  * masks and surrounding pixels. The rot flag is used to indicate if it's a
@@ -97,7 +99,7 @@ inline uint32_t interp_3px(uint32_t c1, int w1, uint32_t c2, int w2, uint32_t c3
 
 void hq4x_interp_2x2(uint32_t *dst, int dst_linesize,
                                              int k,
-                                             const uint32_t *w,
+                                             const uint32_t *w, const uint32_t *yuv,
                                              int pos00, int pos01,
                                              int pos10, int pos11,
                                              int p0, int p1, int p2,
@@ -111,13 +113,13 @@ void hq4x_interp_2x2(uint32_t *dst, int dst_linesize,
     uint32_t *dst10 = &dst[dst_linesize*(pos10>>1) + (pos10&1)];
     uint32_t *dst11 = &dst[dst_linesize*(pos11>>1) + (pos11&1)];
 
-    const int cond00 = (P(0xbf,0x37) || P(0xdb,0x13)) && WDIFF(w1, w5);
-    const int cond01 = (P(0xdb,0x49) || P(0xef,0x6d)) && WDIFF(w7, w3);
+    const int cond00 = (P(0xbf,0x37) || P(0xdb,0x13)) && WDIFF(1, 5);
+    const int cond01 = (P(0xdb,0x49) || P(0xef,0x6d)) && WDIFF(7, 3);
     const int cond02 = (P(0x6f,0x2a) || P(0x5b,0x0a) || P(0xbf,0x3a) ||
                         P(0xdf,0x5a) || P(0x9f,0x8a) || P(0xcf,0x8a) ||
                         P(0xef,0x4e) || P(0x3f,0x0e) || P(0xfb,0x5a) ||
                         P(0xbb,0x8a) || P(0x7f,0x5a) || P(0xaf,0x8a) ||
-                        P(0xeb,0x8a)) && WDIFF(w3, w1);
+                        P(0xeb,0x8a)) && WDIFF(3, 1);
     const int cond03 = P(0xdb,0x49) || P(0xef,0x6d);
     const int cond04 = P(0xbf,0x37) || P(0xdb,0x13);
     const int cond05 = P(0x1b,0x03) || P(0x4f,0x43) || P(0x8b,0x83) ||
@@ -130,7 +132,7 @@ void hq4x_interp_2x2(uint32_t *dst, int dst_linesize,
                        P(0xf3,0xf2) || P(0xd7,0xd6) || P(0xdd,0x1c) ||
                        P(0xd7,0x16) || P(0x0b,0x02);
     const int cond08 = (P(0x0f,0x0b) || P(0x2b,0x0b) || P(0xfe,0x4a) ||
-                        P(0xfe,0x1a)) && WDIFF(w3, w1);
+                        P(0xfe,0x1a)) && WDIFF(3, 1);
     const int cond09 = P(0x2f,0x2f);
     const int cond10 = P(0x0a,0x00);
     const int cond11 = P(0x0b,0x09);
@@ -145,7 +147,7 @@ void hq4x_interp_2x2(uint32_t *dst, int dst_linesize,
         *dst00 = interp_2px(w4, 5, w3, 3, 3);
     else if (cond01)
         *dst00 = interp_2px(w4, 5, w1, 3, 3);
-    else if ((P(0x0b,0x0b) || P(0xfe,0x4a) || P(0xfe,0x1a)) && WDIFF(w3, w1))
+    else if ((P(0x0b,0x0b) || P(0xfe,0x4a) || P(0xfe,0x1a)) && WDIFF(3, 1))
         *dst00 = w4;
     else if (cond02)
         *dst00 = interp_2px(w4, 5, w0, 3, 3);
@@ -226,7 +228,7 @@ void hq4x_interp_2x2(uint32_t *dst, int dst_linesize,
         *dst10 = interp_2px(w4, 3, w3, 1, 2);
 
     if ((P(0x7f,0x2b) || P(0xef,0xab) || P(0xbf,0x8f) || P(0x7f,0x0f)) &&
-         WDIFF(w3, w1))
+         WDIFF(3, 1))
         *dst11 = w4;
     else if (cond02)
         *dst11 = interp_2px(w4, 7, w0, 1, 3);
@@ -263,44 +265,78 @@ uint32_t rgb(uint8_t r, uint8_t g, uint8_t b)
 void hq4xScale(const uint8_t* source, uint8_t* destination,
                int width, int height, bool indexed, Palette& palette)
 {
+    struct Sample {
+        uint32_t rgb;
+        uint32_t yuv;
+    };
+    const auto sample = [](uint32_t color) { return Sample{color, rgbToYuv(color)}; };
     const auto colorCount = palette.size();
-    std::array<uint32_t, 256> colors{};
+    std::array<Sample, 256> colors{};
     if (indexed)
         for (uint16_t i = 0; i < std::min<int>(colorCount, 256); ++i) {
             const auto& c = palette[i];
-            colors[i] = rgb(c.r, c.g, c.b);
+            colors[i] = sample(rgb(c.r, c.g, c.b));
         }
-    const auto read = [&](int x, int y) {
-        const auto pos = static_cast<std::size_t>(std::clamp(y, 0, height - 1)) * width +
-                         std::clamp(x, 0, width - 1);
+
+    // Cache at most three source rows, padded with the edge pixels. Each RGB
+    // pixel is converted once; indexed images reuse the palette's YUV values.
+    const auto stride = static_cast<std::size_t>(width) + 2;
+    std::vector<Sample> scanlines(3 * stride);
+    const auto rowAt = [&](int y) { return scanlines.data() + (y % 3) * stride; };
+    const auto loadRow = [&](int y) {
+        auto* row = rowAt(y);
+        const auto* input = source + static_cast<std::size_t>(y) * width * (indexed ? 1 : 3);
         if (indexed) {
-            const auto index = source[pos];
-            if (index >= colorCount)
-                throw Exception(LOG_ERROR, "hq4xScale", "Missing palette color");
-            return colors[index];
+            for (int x = 0; x < width; ++x) {
+                const auto index = input[x];
+                if (index >= colorCount)
+                    throw Exception(LOG_ERROR, "hq4xScale", "Missing palette color");
+                row[x + 1] = colors[index];
+            }
+        } else {
+            for (int x = 0; x < width; ++x) {
+                row[x + 1] = sample(rgb(input[0], input[1], input[2]));
+                input += 3;
+            }
         }
-        return rgb(source[3 * pos], source[3 * pos + 1], source[3 * pos + 2]);
+        row[0] = row[1];
+        row[width + 1] = row[width];
     };
+    loadRow(0);
     const std::size_t pitch = 12 * static_cast<std::size_t>(width);
-    for (int y = 0; y < height; ++y)
+    for (int y = 0; y < height; ++y) {
+        if (y + 1 < height)
+            loadRow(y + 1);
+        const auto* prev = rowAt(std::max(y - 1, 0));
+        const auto* center = rowAt(y);
+        const auto* next = rowAt(std::min(y + 1, height - 1));
         for (int x = 0; x < width; ++x) {
             const uint32_t w[9] = {
-                read(x - 1, y - 1), read(x, y - 1), read(x + 1, y - 1),
-                read(x - 1, y),     read(x, y),     read(x + 1, y),
-                read(x - 1, y + 1), read(x, y + 1), read(x + 1, y + 1)
+                prev[x].rgb, prev[x + 1].rgb, prev[x + 2].rgb,
+                center[x].rgb, center[x + 1].rgb, center[x + 2].rgb,
+                next[x].rgb, next[x + 1].rgb, next[x + 2].rgb
             };
-            const auto center = rgbToYuv(w[4]);
-            int pattern = 0;
-            for (int i = 0; i < 9; ++i)
-                if (w[i] != w[4] && yuv_diff(center, rgbToYuv(w[i])))
-                    pattern |= 1 << (i < 4 ? i : i - 1);
-
             uint32_t block[16];
-            // Interpolate the four mirrored quadrants using the same rules.
-            hq4x_interp_2x2(block,      4, pattern, w, 0,1,2,3, 0,1,2,3,4,5,6,7,8);
-            hq4x_interp_2x2(block + 2,  4, pattern, w, 1,0,3,2, 2,1,0,5,4,3,8,7,6);
-            hq4x_interp_2x2(block + 8,  4, pattern, w, 2,3,0,1, 6,7,8,3,4,5,0,1,2);
-            hq4x_interp_2x2(block + 10, 4, pattern, w, 3,2,1,0, 8,7,6,5,4,3,2,1,0);
+            if (std::all_of(std::begin(w), std::end(w), [&](uint32_t color) { return color == w[4]; })) {
+                // A flat neighborhood cannot be changed by any interpolation rule.
+                std::fill(std::begin(block), std::end(block), w[4]);
+            } else {
+                const uint32_t yuv[9] = {
+                    prev[x].yuv, prev[x + 1].yuv, prev[x + 2].yuv,
+                    center[x].yuv, center[x + 1].yuv, center[x + 2].yuv,
+                    next[x].yuv, next[x + 1].yuv, next[x + 2].yuv
+                };
+                int pattern = 0;
+                for (int i = 0; i < 9; ++i)
+                    if (yuv_diff(yuv[4], yuv[i]))
+                        pattern |= 1 << (i < 4 ? i : i - 1);
+
+                // Interpolate the four mirrored quadrants using the same rules.
+                hq4x_interp_2x2(block,      4, pattern, w, yuv, 0,1,2,3, 0,1,2,3,4,5,6,7,8);
+                hq4x_interp_2x2(block + 2,  4, pattern, w, yuv, 1,0,3,2, 2,1,0,5,4,3,8,7,6);
+                hq4x_interp_2x2(block + 8,  4, pattern, w, yuv, 2,3,0,1, 6,7,8,3,4,5,0,1,2);
+                hq4x_interp_2x2(block + 10, 4, pattern, w, yuv, 3,2,1,0, 8,7,6,5,4,3,2,1,0);
+            }
             for (std::size_t row = 0; row < 4; ++row) {
                 auto* out = destination + (4 * static_cast<std::size_t>(y) + row) * pitch +
                             12 * static_cast<std::size_t>(x);
@@ -312,5 +348,6 @@ void hq4xScale(const uint8_t* source, uint8_t* destination,
                 }
             }
         }
+    }
 }
 }
