@@ -1,6 +1,13 @@
 #include <istream>
 #include <fstream>
 #include <sstream>
+#include <limits>
+#include <memory>
+#include <utility>
+#include <version>
+#if defined(__cpp_lib_spanstream)
+#include <spanstream>
+#endif
 #include "pyeastwood.h"
 #include <structmember.h>
 
@@ -115,22 +122,46 @@ Returns the sound encoded as WAV bytes.\n\
 static PyObject *
 Sound_saveWAV(Py_Sound *self)
 {
-    std::stringbuf rdbuf;
-    std::ostream output(&rdbuf);
-    if(!output.good()) {
-	PyErr_SetFromErrno(PyExc_IOError);
-	return nullptr;
-    }
-
     try {
+        const auto size = self->sound->wavSize();
+        if (size - 8 > (std::numeric_limits<uint32_t>::max)()) {
+            PyErr_SetString(PyExc_ValueError, "WAV exceeds the RIFF size limit");
+            return nullptr;
+        }
+        if (size > static_cast<uint64_t>(PY_SSIZE_T_MAX)) {
+            PyErr_SetString(PyExc_OverflowError, "WAV is too large for a Python bytes object");
+            return nullptr;
+        }
+#if defined(__cpp_lib_spanstream)
+        const auto release = [](PyObject *object) { Py_DECREF(object); };
+        std::unique_ptr<PyObject, decltype(release)> result(
+            PyBytes_FromStringAndSize(nullptr, static_cast<Py_ssize_t>(size)), release);
+        if (!result)
+            return nullptr;
+        // The new bytes object is not exposed until encoding writes every byte.
+        std::ospanstream output(std::span(PyBytes_AS_STRING(result.get()), static_cast<std::size_t>(size)));
         self->sound->saveWAV(output);
+        if (!output || output.span().size() != size) {
+            PyErr_SetString(PyExc_OSError, "Could not encode complete WAV output");
+            return nullptr;
+        }
+        return result.release();
+#else
+        std::ostringstream output;
+        self->sound->saveWAV(output);
+        if (!output) {
+            PyErr_SetString(PyExc_OSError, "Could not encode WAV output");
+            return nullptr;
+        }
+        const auto bytes = std::move(output).str();
+        return PyBytes_FromStringAndSize(bytes.data(), static_cast<Py_ssize_t>(bytes.size()));
+#endif
     } catch (const Exception &e) {
         PyErr_Format(PyExc_ValueError, "%s: %s", e.getLocation().c_str(), e.getMessage().c_str());
         return nullptr;
+    } catch (const std::bad_alloc &) {
+        return PyErr_NoMemory();
     }
-    std::string buf = rdbuf.str();
-    PyObject *ret = PyBytes_FromStringAndSize(buf.c_str(), buf.size());
-    return ret;
 }
 
 static PyMethodDef Sound_methods[] = {

@@ -612,6 +612,17 @@ class SmokeTest(unittest.TestCase):
             self.assertEqual(view.tobytes(), expected)
             view.release()
 
+    def test_wav_large_payload_with_odd_padding(self):
+        pcm = bytes(range(256)) * 4096 + b"\xa5"
+        sound = VocFile(self.make_voc(pcm)).getSound()
+        wav = sound.saveWAV()
+        self.assertIs(type(wav), bytes)
+        self.assertEqual(len(wav), len(pcm) + 45)
+        self.assertEqual(struct.unpack_from("<I", wav, 4)[0], len(wav) - 8)
+        self.assertEqual(wav[44:], pcm + b"\0")
+        with wave.open(io.BytesIO(wav), "rb") as reader:
+            self.assertEqual(reader.readframes(len(pcm)), pcm)
+
     def test_voc_multiple_pcm_blocks(self):
         blocks = (b"\x00\x40", b"\x80", b"\xc0\xff")
         pcm = b"".join(blocks)

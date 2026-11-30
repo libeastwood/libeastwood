@@ -287,6 +287,11 @@ void writeInteger(std::ostream &output, uint32_t value, unsigned bytes, bool big
 
 }
 
+uint64_t Sound::wavSize() const noexcept
+{
+    return 44ULL + _size + (_size & 1);
+}
+
 void Sound::saveWAV(std::ostream &output)
 {
     switch (_format) {
@@ -306,7 +311,7 @@ void Sound::saveWAV(std::ostream &output)
     const auto bits = static_cast<uint16_t>(_format & 0xff);
     const auto blockAlign = static_cast<uint16_t>(_channels * (bits / 8));
     const uint32_t padding = _size & 1;
-    const uint64_t riffSize = 36ULL + _size + padding;
+    const uint64_t riffSize = wavSize() - 8;
     const uint64_t byteRate = static_cast<uint64_t>(_frequency) * blockAlign;
     const uint8_t *buffer = _buffer ? static_cast<uint8_t *>(*_buffer) : nullptr;
     if (!blockAlign || !_frequency || _size % blockAlign || (_size && !buffer) ||
