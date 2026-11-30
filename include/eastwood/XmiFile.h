@@ -92,7 +92,7 @@ class   XmiFile
 	int32_t convertEvent(const int32_t time, const EventType status, const int32_t size);
 	int32_t convertSystemMessage(const int32_t time, const EventType status);
 
-	int32_t convertFiletoList(bool is_xmi);
+	int32_t decodeXmiEvents();
 	void writeTrackEvents(std::ostream &dest, const midi_event *first);
 
 	int32_t extractTracks();

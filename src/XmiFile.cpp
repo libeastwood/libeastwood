@@ -294,46 +294,25 @@ int32_t XmiFile::convertSystemMessage(const int32_t time, const EventType status
     return i+current->buffer.size();
 }
 
-// XMIDI and Midi to List
-// Returns XMIDI PPQN
-int32_t XmiFile::convertFiletoList(const bool is_xmi)
+// Decode an XMIDI EVNT chunk and return its MIDI timing division.
+int32_t XmiFile::decodeXmiEvents()
 {
-    int32_t 	time = 0;
-    uint32_t 	data;
-    bool	end = false;
-    int32_t	tempo = 500000;
-    int32_t	tempo_set = 0;
-    EventType	status;
-    int32_t	play_size = 2;
+    int32_t time = 0;
+    bool end = false;
+    int32_t tempo = 500000;
+    bool tempoSet = false;
 
-    IffChunk chunk = _iff.getChunk();
-
-    if (is_xmi) play_size = 3;
+    const auto chunk = _iff.getChunk();
 
     while (!end && !chunk->eof()) {
-
-	if (!is_xmi) {
-	    getVLQ(data);
-	    time += data;
-
-	    data = chunk->get();
-
-	    if (data >= EV_NOTE_OFF) {
-		status = static_cast<EventType>(data);
-	    }
-	    else
-		chunk->seekg(-1, std::ios::cur);
-	}	
-	else {
-	    getVLQ2 (data);
-	    time += data*3;
-
-	    status = static_cast<EventType>(chunk->get());
-	}
+        uint32_t delta;
+        getVLQ2(delta);
+        time += delta * 3;
+        const auto status = static_cast<EventType>(chunk->get());
 
 	switch (status & 0xf0) {
 	    case EV_NOTE_ON:
-		convertEvent(time, status, play_size);
+		convertEvent(time, status, 3);
 		break;
 
 		// 2 byte data
@@ -360,13 +339,13 @@ int32_t XmiFile::convertFiletoList(const bool is_xmi)
 		    if (type == META_EOT)
 			end = true;
 		    if (type == META_TEMPO) {
-			if (tempo_set && is_xmi) {
+			if (tempoSet) {
 			    uint32_t length;
 			    getVLQ(length);
 			    chunk->ignore(length);
 			    break;
 			}
-			firstTempo = !tempo_set;
+			firstTempo = !tempoSet;
 		    }
 		    chunk->seekg(position);
 		}
@@ -377,7 +356,7 @@ int32_t XmiFile::convertFiletoList(const bool is_xmi)
 		                        (static_cast<int32_t>(bytes[1]) << 8) | bytes[2];
 		    // XMI conversion expands event deltas by three.
 		    tempo = 3 * micros;
-		    tempo_set = 1;
+		    tempoSet = true;
 		}
 		break;
 	    }
@@ -483,7 +462,7 @@ int32_t XmiFile::extractTracks()
 	    list = nullptr;
 
 	    // Convert it
-	    if (!(ppqn = convertFiletoList(true))) {
+	    if (!(ppqn = decodeXmiEvents())) {
 		//cerr << "Unable to convert data" << endl;
 		break;
 	    }
