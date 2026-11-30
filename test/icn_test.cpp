@@ -20,8 +20,10 @@ std::string makeIcn()
 {
     // Each 8x8 tile has 32 bytes of paired four-bit color indices.
     std::string tiles("\0\0\x40\0\0\0\0\0", 8);
-    tiles.append(32, char(0x12));
-    tiles.append(32, char(0x34));
+    for (unsigned pair = 0; pair < 32; ++pair)
+        tiles.push_back(static_cast<char>(((pair % 16) << 4) | (15 - pair % 16)));
+    for (unsigned pair = 0; pair < 32; ++pair)
+        tiles.push_back(static_cast<char>(((15 - pair % 16) << 4) | (pair % 16)));
     std::string remaps;
     for (unsigned index = 0; index < 16; ++index)
         remaps.push_back(static_cast<char>(index));
@@ -57,9 +59,12 @@ int main()
         return 1;
     for (unsigned y = 0; y < 8; ++y) {
         for (unsigned x = 0; x < 8; ++x) {
-            if (singlePixels[y * single.pitch() + x] != 1 + x % 2 ||
-                rowPixels[y * row.pitch() + x] != 35 + x % 2 ||
-                rowPixels[y * row.pitch() + 8 + x] != 1 + x % 2) {
+            const auto pair = (4 * y + x / 2) % 16;
+            const auto first = x % 2 ? 15 - pair : pair;
+            const auto second = 32 + (15 - first);
+            if (singlePixels[y * single.pitch() + x] != first ||
+                rowPixels[y * row.pitch() + x] != second ||
+                rowPixels[y * row.pitch() + 8 + x] != first) {
                 std::cerr << "Unexpected ICN palette index or MAP tile order\n";
                 return 1;
             }
