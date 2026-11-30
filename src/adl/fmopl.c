@@ -220,13 +220,16 @@ static FM_OPL *cur_chip = NULL;
 OPL_SLOT *SLOT7_1,*SLOT7_2,*SLOT8_1,*SLOT8_2;
 
 static INT32 outd[1];
-static INT32 ams;
-static INT32 vib;
 INT32  *ams_table;
 INT32  *vib_table;
 static INT32 amsIncr;
 static INT32 vibIncr;
 static INT32 feedback2;		/* connect for SLOT 2 */
+
+typedef struct {
+    INT32 amplitude;
+    INT32 vibrato;
+} OPLModulation;
 
 /* log output level */
 #define LOG_ERR  3      /* ERROR       */
@@ -319,7 +322,7 @@ INLINE void OPL_KEYOFF(OPL_SLOT *SLOT)
 
 /* ---------- calcrate Envelope Generator & Phase Generator ---------- */
 /* return : envelope output */
-INLINE UINT32 OPL_CALC_SLOT( OPL_SLOT *SLOT )
+INLINE UINT32 OPL_CALC_SLOT(OPL_SLOT *SLOT, INT32 amplitude)
 {
 	/* calcrate envelope generator */
 	if( (SLOT->evc+=SLOT->evs) >= SLOT->eve )
@@ -353,7 +356,7 @@ INLINE UINT32 OPL_CALC_SLOT( OPL_SLOT *SLOT )
 		}
 	}
 	/* calcrate envelope */
-	return SLOT->TLL+ENV_CURVE[SLOT->evc>>ENV_BITS]+(SLOT->ams ? ams : 0);
+	return SLOT->TLL+ENV_CURVE[SLOT->evc>>ENV_BITS]+(SLOT->ams ? amplitude : 0);
 }
 
 /* set algorythm connection */
@@ -459,12 +462,17 @@ INLINE void set_sl_rr(FM_OPL *OPL,int slot,int v)
 
 /* operator output calcrator */
 #define OP_OUT(slot,env,con)   slot->wavetable[((slot->Cnt+con)/(0x1000000/SIN_ENT))&(SIN_ENT-1)][env]
+INLINE void advance_operator_phase(OPL_SLOT *slot, UINT32 step, INT32 vibrato)
+{
+    slot->Cnt += slot->vib ? step * vibrato / VIB_RATE : step;
+}
+
 /* The first operator has its own two-sample feedback history. Its
  * caller decides whether to route the result to output or to operator 2. */
-INLINE int render_modulator(OPL_CH *channel, INT32 *sample)
+INLINE int render_modulator(OPL_CH *channel, OPLModulation lfo, INT32 *sample)
 {
     OPL_SLOT *slot = &channel->SLOT[SLOT1];
-    const UINT32 envelope = OPL_CALC_SLOT(slot);
+    const UINT32 envelope = OPL_CALC_SLOT(slot, lfo.amplitude);
     if (envelope >= EG_ENT - 1) {
         channel->op1_out[1] = channel->op1_out[0];
         channel->op1_out[0] = 0;
@@ -472,10 +480,7 @@ INLINE int render_modulator(OPL_CH *channel, INT32 *sample)
         return 0;
     }
 
-    if (slot->vib)
-        slot->Cnt += slot->Incr * vib / VIB_RATE;
-    else
-        slot->Cnt += slot->Incr;
+    advance_operator_phase(slot, slot->Incr, lfo.vibrato);
 
     if (channel->FB) {
         const int feedback = (channel->op1_out[0] + channel->op1_out[1]) >> channel->FB;
@@ -487,32 +492,29 @@ INLINE int render_modulator(OPL_CH *channel, INT32 *sample)
     return 1;
 }
 
-INLINE INT32 render_carrier(OPL_CH *channel, INT32 modulation)
+INLINE INT32 render_carrier(OPL_CH *channel, OPLModulation lfo, INT32 modulation)
 {
     OPL_SLOT *slot = &channel->SLOT[SLOT2];
-    const UINT32 envelope = OPL_CALC_SLOT(slot);
+    const UINT32 envelope = OPL_CALC_SLOT(slot, lfo.amplitude);
     if (envelope >= EG_ENT - 1)
         return 0;
 
-    if (slot->vib)
-        slot->Cnt += slot->Incr * vib / VIB_RATE;
-    else
-        slot->Cnt += slot->Incr;
+    advance_operator_phase(slot, slot->Incr, lfo.vibrato);
     return OP_OUT(slot, envelope, modulation);
 }
 
-INLINE void OPL_CALC_CH(OPL_CH *channel)
+INLINE void OPL_CALC_CH(OPL_CH *channel, OPLModulation lfo)
 {
     INT32 modulation;
     feedback2 = 0;
-    if (render_modulator(channel, &modulation))
+    if (render_modulator(channel, lfo, &modulation))
         *channel->connect1 += modulation;
-    outd[0] += render_carrier(channel, feedback2);
+    outd[0] += render_carrier(channel, lfo, feedback2);
 }
 
 /* ---------- calcrate rythm block ---------- */
 #define WHITE_NOISE_db 6.0
-INLINE void OPL_CALC_RH( OPL_CH *CH )
+INLINE void OPL_CALC_RH(OPL_CH *CH, OPLModulation lfo)
 {
 	UINT32 env_tam,env_sd,env_top,env_hh;
 	int whitenoise = (rand()&1)*(WHITE_NOISE_db/EG_STEP);
@@ -524,27 +526,22 @@ INLINE void OPL_CALC_RH( OPL_CH *CH )
 	OPL_SLOT *cymbal = &CH[8].SLOT[SLOT2];
 
 	/* Bass drum uses serial routing and doubles the carrier output. */
-	render_modulator(&CH[6], &feedback2);
-	outd[0] += render_carrier(&CH[6], feedback2) * 2;
+	render_modulator(&CH[6], lfo, &feedback2);
+	outd[0] += render_carrier(&CH[6], lfo, feedback2) * 2;
 
 	/* SD  (17) = mul14[fnum7] + white noise
 	 TAM (15) = mul15[fnum8]
 	 TOP (18) = fnum6(mul18[fnum8]+whitenoise)
 	 HH  (14) = fnum7(mul18[fnum8]+whitenoise) + white noise */
-	env_sd =OPL_CALC_SLOT(snare) + whitenoise;
-	env_tam=OPL_CALC_SLOT(tom);
-	env_top=OPL_CALC_SLOT(cymbal);
-	env_hh =OPL_CALC_SLOT(hi_hat) + whitenoise;
+	env_sd =OPL_CALC_SLOT(snare, lfo.amplitude) + whitenoise;
+	env_tam=OPL_CALC_SLOT(tom, lfo.amplitude);
+	env_top=OPL_CALC_SLOT(cymbal, lfo.amplitude);
+	env_hh =OPL_CALC_SLOT(hi_hat, lfo.amplitude) + whitenoise;
 
-	/* PG */
-	if(hi_hat->vib) hi_hat->Cnt += (2*hi_hat->Incr*vib/VIB_RATE);
-	else             hi_hat->Cnt += 2*hi_hat->Incr;
-	if(snare->vib) snare->Cnt += ((CH[7].fc*8)*vib/VIB_RATE);
-	else             snare->Cnt += (CH[7].fc*8);
-	if(tom->vib) tom->Cnt += (tom->Incr*vib/VIB_RATE);
-	else             tom->Cnt += tom->Incr;
-	if(cymbal->vib) cymbal->Cnt += ((CH[8].fc*48)*vib/VIB_RATE);
-	else             cymbal->Cnt += (CH[8].fc*48);
+	advance_operator_phase(hi_hat, 2 * hi_hat->Incr, lfo.vibrato);
+	advance_operator_phase(snare, CH[7].fc * 8, lfo.vibrato);
+	advance_operator_phase(tom, tom->Incr, lfo.vibrato);
+	advance_operator_phase(cymbal, CH[8].fc * 48, lfo.vibrato);
 
 	tone8 = OP_OUT(cymbal,whitenoise,0 );
 
@@ -993,13 +990,24 @@ static void select_legacy_render_cache(FM_OPL *opl)
     vib_table = opl->vib_table;
 }
 
-INLINE void render_fm_channels(OPL_CH *channels, int rhythm)
+INLINE OPLModulation sample_modulation(UINT32 *am_count, UINT32 *vib_count)
+{
+    *am_count += amsIncr;
+    *vib_count += vibIncr;
+    const OPLModulation lfo = {
+        ams_table[*am_count >> AMS_SHIFT],
+        vib_table[*vib_count >> VIB_SHIFT],
+    };
+    return lfo;
+}
+
+INLINE void render_fm_channels(OPL_CH *channels, int rhythm, OPLModulation lfo)
 {
     OPL_CH *end = channels + (rhythm ? 6 : 9);
     for (OPL_CH *channel = channels; channel < end; ++channel)
-        OPL_CALC_CH(channel);
+        OPL_CALC_CH(channel, lfo);
     if (rhythm)
-        OPL_CALC_RH(channels);
+        OPL_CALC_RH(channels, lfo);
 }
 #endif
 
@@ -1024,10 +1032,9 @@ void YM3812UpdateOne(FM_OPL *OPL, INT16 *buffer, int length)
 	{
 		/*            channel A         channel B         channel C      */
 		/* LFO */
-		ams = ams_table[(amsCnt+=amsIncr)>>AMS_SHIFT];
-		vib = vib_table[(vibCnt+=vibIncr)>>VIB_SHIFT];
+		const OPLModulation lfo = sample_modulation(&amsCnt, &vibCnt);
 		outd[0] = 0;
-		render_fm_channels(channels, rythm);
+		render_fm_channels(channels, rythm, lfo);
 		/* limit check */
 		data = Limit( outd[0] , OPL_MAXOUT, OPL_MINOUT );
 		/* store to sound buffer */
@@ -1068,13 +1075,12 @@ void Y8950UpdateOne(FM_OPL *OPL, INT16 *buffer, int length)
 	{
 		/*            channel A         channel B         channel C      */
 		/* LFO */
-		ams = ams_table[(amsCnt+=amsIncr)>>AMS_SHIFT];
-		vib = vib_table[(vibCnt+=vibIncr)>>VIB_SHIFT];
+		const OPLModulation lfo = sample_modulation(&amsCnt, &vibCnt);
 		outd[0] = 0;
 		/* deltaT ADPCM */
 		if( DELTAT->portstate )
 			YM_DELTAT_ADPCM_CALC(DELTAT);
-		render_fm_channels(channels, rythm);
+		render_fm_channels(channels, rythm, lfo);
 		/* limit check */
 		data = Limit( outd[0] , OPL_MAXOUT, OPL_MINOUT );
 		/* store to sound buffer */

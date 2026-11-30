@@ -239,10 +239,30 @@ bool sharedTablesSurviveChipLifecycle()
            baseline == waveformTrace(false);
 }
 
+Trace modulationTrace(bool applyModulation)
+{
+    eastwood::CEmuopl chip(44100, true, false);
+    chip.settype(eastwood::Copl::TYPE_OPL2);
+    programVoice(chip, 0, 0, 0xa9);
+    const int flags = applyModulation ? 0xc1 : 0x01;
+    chip.write(0x20, flags);
+    chip.write(0x23, flags);
+    chip.write(0xbd, 0xc0); // Upper AM and vibrato depth, no percussion.
+    chip.write(0xb0, 0x31);
+    Trace samples{};
+    chip.update(samples.data(), samples.size());
+    return samples;
+}
+
 } // namespace
 
 int main()
 {
+    const auto modulated = modulationTrace(true);
+    if (!audible(modulated) || modulated == modulationTrace(false)) {
+        std::cerr << "OPL amplitude modulation and vibrato did not affect the output\n";
+        return 1;
+    }
     if (!sharedTablesSurviveChipLifecycle()) {
         std::cerr << "OPL waveform output changed across chip creation and destruction\n";
         return 1;
