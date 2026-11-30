@@ -86,9 +86,9 @@ Surface_getScaled(Py_Surface *self, PyObject *args)
 }
 
 PyDoc_STRVAR(Surface_saveBMP__doc__,
-"saveBMP() -> string\n\
+"saveBMP() -> bytes\n\
 \n\
-Returns surface as a BMP file in the form of a string.\n\
+Returns the surface encoded as BMP bytes.\n\
 ");
 
 static PyObject *
@@ -96,21 +96,25 @@ Surface_saveBMP(Py_Surface *self)
 {
     std::stringbuf rdbuf;
     std::ostream output(&rdbuf);
-    if(!output.good()) {
-	PyErr_SetFromErrno(PyExc_IOError);
-	return nullptr;
-    }
-
     try {
-    	self->surface->saveBMP(output);
-    } catch(Exception e) {
-	PyErr_Format(PyExc_Exception, "%s: %s", e.getLocation().c_str(), e.getMessage().c_str());
-	return nullptr;
+        self->surface->saveBMP(output);
+    } catch (const Exception &e) {
+        PyErr_Format(PyExc_Exception, "%s: %s", e.getLocation().c_str(), e.getMessage().c_str());
+        return nullptr;
+    } catch (const std::bad_alloc &) {
+        return PyErr_NoMemory();
     }
-
-    std::string buf = rdbuf.str();
-    PyObject *ret = PyBytes_FromStringAndSize(buf.c_str(), buf.size());
-    return ret;
+    if (!output) {
+        PyErr_SetString(PyExc_OSError, "Could not encode BMP output");
+        return nullptr;
+    }
+    const auto bytes = rdbuf.view();
+    if (bytes.size() > static_cast<std::size_t>(PY_SSIZE_T_MAX)) {
+        PyErr_SetString(PyExc_OverflowError, "BMP output is too large for a Python bytes object");
+        return nullptr;
+    }
+    // Copy once into the owning Python result while the stream buffer is alive.
+    return PyBytes_FromStringAndSize(bytes.data(), static_cast<Py_ssize_t>(bytes.size()));
 }
 
 static PyMethodDef Surface_methods[] = {
