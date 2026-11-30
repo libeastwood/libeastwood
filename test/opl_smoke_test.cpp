@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <memory>
+#include <vector>
 
 namespace {
 
@@ -134,10 +135,57 @@ bool timerTraceMatches()
     return true;
 }
 
+std::vector<short> renderMix(bool bit16, bool stereo, bool dual)
+{
+    eastwood::CEmuopl opl(44100, bit16, stereo);
+    opl.settype(dual ? eastwood::Copl::TYPE_DUAL_OPL2 : eastwood::Copl::TYPE_OPL2);
+    programVoice(opl, 0, 0, 0x98);
+    opl.write(0xb0, 0x31);
+    if (dual) {
+        opl.setchip(1);
+        programVoice(opl, 0, 0, 0xa9);
+        opl.write(0xb0, 0x32);
+    }
+
+    // Use different sizes to exercise scratch growth and reuse.
+    constexpr int first = 128, second = 512;
+    const int channels = stereo ? 2 : 1;
+    std::vector<short> output((first + second) * channels);
+    auto *bytes = reinterpret_cast<unsigned char*>(output.data());
+    opl.update(output.data(), first);
+    opl.update(bit16 ? output.data() + first * channels
+                     : reinterpret_cast<short*>(bytes + first * channels), second);
+    return output;
+}
+
+bool mixingMatchesSampleConversion()
+{
+    for (bool dual : {false, true}) {
+        for (bool stereo : {false, true}) {
+            const auto pcm16 = renderMix(true, stereo, dual);
+            const auto pcm8 = renderMix(false, stereo, dual);
+            const auto *bytes = reinterpret_cast<const unsigned char*>(pcm8.data());
+            if (std::all_of(pcm16.begin(), pcm16.end(), [](short sample) { return sample == 0; }))
+                return false;
+            for (std::size_t i = 0; i < pcm16.size(); ++i) {
+                if (bytes[i] != static_cast<unsigned char>((pcm16[i] >> 8) ^ 0x80))
+                    return false;
+                if (!dual && stereo && i % 2 == 1 && pcm16[i] != pcm16[i - 1])
+                    return false;
+            }
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 int main()
 {
+    if (!mixingMatchesSampleConversion()) {
+        std::cerr << "OPL 8-bit output does not match 16-bit conversion\n";
+        return 1;
+    }
     if (!timerTraceMatches()) {
         std::cerr << "Unexpected OPL timer or IRQ callback sequence\n";
         return 1;
