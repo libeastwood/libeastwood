@@ -40,7 +40,13 @@ bool renderLastGlyph(unsigned count)
 
     std::istringstream input(data, std::ios::binary);
     eastwood::FntFile font(input);
-    const std::string text(1, static_cast<char>(last));
+    std::string text(1, static_cast<char>(last));
+    if (count == 1) {
+        // Missing bytes before and after the available glyph must not
+        // displace its pixels or add to its measured width.
+        text.insert(text.begin(), 'A');
+        text.push_back(static_cast<char>(0xff));
+    }
     uint16_t width, height;
     font.extents(text, width, height);
     eastwood::Surface surface(8, 5, 8, eastwood::Palette(0));
@@ -51,11 +57,24 @@ bool renderLastGlyph(unsigned count)
            row[4] == 0 && surface.row(1)[1] == 0;
 }
 
+bool emptyFontIgnoresText()
+{
+    const eastwood::FntFile font;
+    uint16_t width = 1, height = 1;
+    font.extents("text", width, height);
+    eastwood::Surface surface(2, 2, 8, eastwood::Palette(0));
+    surface.row(0)[0] = 42;
+    font.render("text", surface, 0, 0, 0);
+    return width == 0 && height == 0 &&
+           surface.row(0)[0] == 42 && surface.row(0)[1] == 0 &&
+           surface.row(1)[0] == 0 && surface.row(1)[1] == 0;
+}
+
 } // namespace
 
 int main()
 {
-    if (!renderLastGlyph(1) || !renderLastGlyph(256)) {
+    if (!renderLastGlyph(1) || !renderLastGlyph(256) || !emptyFontIgnoresText()) {
         std::cerr << "FNT dimensions or rendered glyph pixels changed\n";
         return 1;
     }

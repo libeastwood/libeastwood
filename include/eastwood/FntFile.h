@@ -16,6 +16,7 @@ class FntFile
         FntFile(std::istream &stream);
         ~FntFile();
 
+        // Bytes without a glyph are skipped without adding horizontal advance.
         void extents(std::string text, uint16_t& w, uint16_t& h) const;
         void render(std::string text, Surface &surface, uint16_t x, uint16_t y, uint8_t paloff) const;
 
