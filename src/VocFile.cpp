@@ -18,12 +18,12 @@
  *
  */
 #include <algorithm>
+#include <cstddef>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <numeric>
 #include <vector>
-
-#include "eastwood/StdDef.h"
 
 #include "eastwood/Exception.h"
 #include "eastwood/Log.h"
@@ -44,15 +44,6 @@ enum VocCode {
     VOC_CODE_DATA_16,
     VOC_CODE_INVALID
 };
-
-PACK
-struct VocFileHeader {
-    uint8_t desc[20];
-    uint16_t datablock_offset;
-    uint16_t version;
-    uint16_t id;
-} GNUC_ATTRIBUTE(packed);
-PACK
 
 namespace {
 
@@ -105,47 +96,35 @@ uint32_t VocFile::getSampleRateFromVOCRate(uint32_t vocSR) {
     }
 }
 
-void VocFile::readHeader() {
-    VocFileHeader fileHeader;    
+void VocFile::readHeader()
+{
+    constexpr std::size_t prefixSize = 8;
+    constexpr std::size_t offsetField = 20;
+    constexpr std::size_t versionField = 22;
+    constexpr std::size_t checkField = 24;
+    unsigned char header[26];
+    auto *bytes = reinterpret_cast<char *>(header);
 
-    if (!_stream.read(reinterpret_cast<char*>(&fileHeader), 8))
+    if (!_stream.read(bytes, prefixSize))
         throw Exception(LOG_ERROR, __FUNCTION__, "Invalid header");
 
-    if (!memcmp(&fileHeader, "VTLK", 4)) {
-	_stream.read(reinterpret_cast<char*>(&fileHeader), offsetof(VocFileHeader,datablock_offset));
-	if(!_stream.good()) goto invalid;
-    } else if (!memcmp(&fileHeader, "Creative", 8)) {
-	_stream.read(reinterpret_cast<char*>(&fileHeader) + 8, offsetof(VocFileHeader,datablock_offset) - 8);
-	if(!_stream.good()) goto invalid;
-    } else {
-invalid:
-	throw(Exception(LOG_ERROR, __FUNCTION__, "Invalid header"));
-	return;
-    }
+    // A VTLK wrapper is eight bytes long and precedes the actual VOC header.
+    const auto alreadyRead = std::memcmp(bytes, "VTLK", 4) == 0 ? 0 : prefixSize;
+    if (!_stream.read(bytes + alreadyRead, sizeof(header) - alreadyRead) ||
+        std::memcmp(bytes, "Creative Voice File", 19) != 0)
+        throw Exception(LOG_ERROR, __FUNCTION__, "Invalid header");
 
-    if (memcmp(fileHeader.desc, "Creative Voice File", 19) != 0)
-	goto invalid;
-
-    {
-        unsigned char words[6];
-        if (!_stream.read(reinterpret_cast<char*>(words), sizeof(words)))
-            goto invalid;
-        fileHeader.datablock_offset = vocWord(words);
-        fileHeader.version = vocWord(words + 2);
-        fileHeader.id = vocWord(words + 4);
-    }
-
-    if(fileHeader.datablock_offset != sizeof(VocFileHeader))
-    	throw(Exception(LOG_ERROR, __FUNCTION__,"Incorrect data block offset"));
-    // 0x100 is an invalid VOC version used by German version of DOTT (Disk) and
-    // French version of Simon the Sorcerer 2 (CD)
-    if(fileHeader.version != 0x010A && fileHeader.version != 0x0114 && fileHeader.version != 0x0100)
-	throw(Exception(LOG_ERROR, __FUNCTION__, "Unknown version"));
-    if(fileHeader.id != ~fileHeader.version + 0x1234)
-	throw(Exception(LOG_ERROR, __FUNCTION__,"Incorrect header id"));
+    const auto dataOffset = vocWord(header + offsetField);
+    const auto version = vocWord(header + versionField);
+    const auto check = vocWord(header + checkField);
+    if (dataOffset != sizeof(header))
+        throw Exception(LOG_ERROR, __FUNCTION__, "Incorrect data block offset");
+    // Some releases of Day of the Tentacle and Simon the Sorcerer 2 use 0x0100.
+    if (version != 0x010A && version != 0x0114 && version != 0x0100)
+        throw Exception(LOG_ERROR, __FUNCTION__, "Unknown version");
+    if (check != 0x1233 - version)
+        throw Exception(LOG_ERROR, __FUNCTION__, "Incorrect header id");
 }
-
-
 
 Sound VocFile::getSound()
 {
