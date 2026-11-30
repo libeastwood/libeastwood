@@ -24,6 +24,7 @@ std::string encode(eastwood::AudioFormat format, uint8_t channels, uint32_t rate
     std::ostream out(&bytesOut);
     sound.saveWAV(out);
     require(out.good(), "writing to a plain std::ostream failed");
+    require(bytesOut.view().size() == sound.wavSize(), "WAV size does not match encoded bytes");
     return bytesOut.str();
 }
 

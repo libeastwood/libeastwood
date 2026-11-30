@@ -57,7 +57,9 @@ class Sound
         std::span<const uint8_t> samples() const && = delete;
 
 	Sound getResampled(uint8_t channels, uint32_t frequency, AudioFormat format, Interpolator interpolator = I_LINEAR);
-	void saveWAV(std::ostream &output);
+        // Byte count of the WAV header, samples, and alignment padding.
+        [[nodiscard]] uint64_t wavSize() const noexcept;
+        void saveWAV(std::ostream &output);
 
     protected:
    	uint32_t _size;
