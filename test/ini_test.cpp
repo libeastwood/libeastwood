@@ -1,5 +1,6 @@
 #include <eastwood/IniFile.h>
 
+#include <algorithm>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
@@ -41,6 +42,48 @@ bool interruptedReadPropagates()
         eastwood::IniFile ini(stream);
     } catch (const std::runtime_error &error) {
         return stream.bad() && std::string(error.what()) == "simulated input failure";
+    }
+    return false;
+}
+
+class LimitedOutput : public std::streambuf {
+public:
+    explicit LimitedOutput(std::streamsize limit) : remaining_(limit) {}
+    std::string written;
+
+private:
+    std::streamsize xsputn(const char *data, std::streamsize count) override
+    {
+        const auto accepted = std::min(count, remaining_);
+        written.append(data, static_cast<std::size_t>(accepted));
+        remaining_ -= accepted;
+        return accepted;
+    }
+
+    std::streamsize remaining_;
+};
+
+bool writeFailuresAreReported()
+{
+    std::istringstream input("first = 1\nsecond = 2\n");
+    eastwood::IniFile ini(input);
+    LimitedOutput buffer(15);
+    std::ostream output(&buffer);
+    if (ini.SaveChangesTo(output) || !output.bad() || buffer.written != "first = 1\r\nseco")
+        return false;
+
+    std::istringstream empty;
+    eastwood::IniFile emptyIni(empty);
+    if (emptyIni.SaveChangesTo(output))
+        return false;
+
+    LimitedOutput blocked(0);
+    std::ostream throwing(&blocked);
+    throwing.exceptions(std::ios::badbit);
+    try {
+        ini.SaveChangesTo(throwing);
+    } catch (const std::ios_base::failure &) {
+        return throwing.bad() && blocked.written.empty();
     }
     return false;
 }
@@ -136,7 +179,8 @@ bool firstKeyInEmptyFile()
 int main()
 {
     if (!editsPreservePresentation() || !emptyInputAndCurrentPosition() ||
-        !repeatedEditsAndGlobalKeys() || !firstKeyInEmptyFile() || !interruptedReadPropagates()) {
+        !repeatedEditsAndGlobalKeys() || !firstKeyInEmptyFile() ||
+        !interruptedReadPropagates() || !writeFailuresAreReported()) {
         std::cerr << "INI stream or formatting regression\n";
         return 1;
     }
