@@ -60,3 +60,7 @@ add_test(NAME mmpx-indexed COMMAND eastwood-mmpx-test)
 add_executable(eastwood-superxbr-test superxbr_test.cpp)
 target_link_libraries(eastwood-superxbr-test PRIVATE eastwood)
 add_test(NAME superxbr-rgb COMMAND eastwood-superxbr-test)
+
+add_executable(eastwood-shp-test shp_test.cpp)
+target_link_libraries(eastwood-shp-test PRIVATE eastwood)
+add_test(NAME shp-shared-frames COMMAND eastwood-shp-test)
