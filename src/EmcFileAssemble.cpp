@@ -110,8 +110,8 @@ bool EmcFileAssemble::execute() {
 	return false;
 
     // Cleanup header pointers
-    if(_headerPointers)
-	delete [] _headerPointers;
+    delete[] _headerPointers;
+    _headerPointers = nullptr;
 
     // Disable PreProcess mode
     _modePreProcess = false;
@@ -127,7 +127,9 @@ bool EmcFileAssemble::execute() {
 // -1 Disassembles the script at _scriptStart
 bool EmcFileAssemble::scriptAssemble() {
     int	objectID = 0;
-    std::streamoff lastOffset = inputSize()-1;
+    if (_inputStream.eof() && !_inputStream.bad())
+        _inputStream.clear();
+    const auto lastOffset = inputSize() - 1;
 
     _lineCount = 0;
 
@@ -135,7 +137,8 @@ bool EmcFileAssemble::scriptAssemble() {
     _scriptSize	= 0;
     _scriptPos	= 0;
 
-    _inputStream.seekg(0, std::ios::beg);
+    if (!_inputStream.seekg(0, std::ios::beg))
+        return false;
 
     // Read file type line
     _inputStream >> _currentLine;
@@ -153,7 +156,7 @@ bool EmcFileAssemble::scriptAssemble() {
     memset(reinterpret_cast<void*>(_headerPointers), 0, _pointerCount * 2);
 
     // Loop until end of source file
-    while(static_cast<std::streamoff>(_inputStream.tellg()) < lastOffset) {
+    while(_inputStream && static_cast<std::streamoff>(_inputStream.tellg()) < lastOffset) {
 
 	// Read next line from sourcecode file
 	_inputStream >> _currentLine;
@@ -188,13 +191,14 @@ bool EmcFileAssemble::scriptAssemble() {
 		continue;
 	    }
 
-	    // Skip the spaces and check the next character
-	    while((_inputStream.get()) == 0x20);
-
-	    _inputStream.seekg(-1, std::ios::cur);
-	    // Is it end of line? or is it a parameter?
-	    if(_inputStream.peek() != '\n')
-		_inputStream >> _currentLine;
+            // An optional operand belongs to this line only.
+            auto next = _inputStream.peek();
+            while (next == ' ' || next == '\t') {
+                _inputStream.get();
+                next = _inputStream.peek();
+            }
+            if (next != '\r' && next != '\n' && next != std::char_traits<char>::eof())
+                _inputStream >> _currentLine;
 	}
 
 	if(_opcode == 0xFFFF)
