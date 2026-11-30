@@ -4,6 +4,10 @@
 #include <limits>
 #include <stdexcept>
 #include <vector>
+#if defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__)) && !defined(EASTWOOD_BMP_BENCH_BASELINE)
+#include <arm_neon.h>
+#define EASTWOOD_BMP_NEON 1
+#endif
 #include "eastwood/Exception.h"
 
 #include "eastwood/scaler/scalebit.h"
@@ -213,6 +217,22 @@ void convertRgbRowSsse3(char* __restrict output, const uint8_t* __restrict input
 }
 #endif
 
+#ifdef EASTWOOD_BMP_NEON
+void convertRgbRowNeon(char* output, const uint8_t* input, std::size_t pixels) noexcept
+{
+    // Load and store exactly 16 RGB triples, with no alignment assumption.
+    constexpr std::size_t blockPixels = 16;
+    for (; pixels >= blockPixels; pixels -= blockPixels) {
+        auto channels = vld3q_u8(input);
+        std::swap(channels.val[0], channels.val[2]);
+        vst3q_u8(reinterpret_cast<uint8_t*>(output), channels);
+        input += 3 * blockPixels;
+        output += 3 * blockPixels;
+    }
+    convertRgbRow(output, input, pixels);
+}
+#endif
+
 constexpr uint32_t fileHeaderSize = 14;
 constexpr uint32_t infoHeaderSize = 40;
 
@@ -296,6 +316,9 @@ bool Surface::saveBMP(std::ostream &output)
     // Select once per image; the baseline build never requires SSSE3.
     if (rgb && _width >= 16 && __builtin_cpu_supports("ssse3"))
         convert = convertRgbRowSsse3;
+#elif defined(EASTWOOD_BMP_NEON)
+    if (rgb && _width >= 16)
+        convert = convertRgbRowNeon;
 #endif
     const auto *pixels = static_cast<uint8_t*>(*this);
     constexpr char zeros[3] = {};

@@ -40,7 +40,7 @@ void require(bool success, const char *message)
 
 void testRgbWidths()
 {
-    for (const int width : {1, 15, 16, 17, 31, 32, 33, 127, 128, 129}) {
+    for (const int width : {1, 15, 16, 17, 31, 32, 33, 127, 128, 129, 639, 640, 641}) {
         eastwood::Surface rgb(width, 3, 24, eastwood::Palette(0));
         for (int y = 0; y < rgb.height(); ++y) {
             auto row = rgb.row(y);
