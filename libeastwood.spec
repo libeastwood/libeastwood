@@ -60,6 +60,7 @@ rm -rf %{buildroot}
 %{_libdir}/libeastwood.so
 %{_libdir}/pkgconfig/libeastwood.pc
 %{_datadir}/cmake/Modules/FindLibEastwood.cmake
+%{_libdir}/cmake/LibEastwood
 
 %changelog
 * Mon Jan 27 2009 Per Øyvind Karlsen <peroyvind@mandriva.org> 0.1-1

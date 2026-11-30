@@ -31,20 +31,21 @@ that installed Python directory to PYTHONPATH to import pyeastwood directly;
 the installed eastwood launcher locates it automatically.
 
 A CMake project can consume the installed library by adding the installation
-prefix to CMAKE_PREFIX_PATH and the installed share/cmake/Modules directory
-to CMAKE_MODULE_PATH (under the configured data directory if overridden).
-Then use find_package(LibEastwood 1.0 REQUIRED MODULE) and link to
-LibEastwood::LibEastwood. Older consumers can still use
-LIBEASTWOOD_INCLUDE_DIRS and LIBEASTWOOD_LIBRARIES. The find module uses
-pkg-config as a hint when available, but does not require it. The selected
-installation version is available as LibEastwood_VERSION.
+prefix to CMAKE_PREFIX_PATH, calling find_package(LibEastwood 1.0 CONFIG
+REQUIRED), and linking LibEastwood::LibEastwood. No pkg-config or module path
+is needed. The selected version is available as LibEastwood_VERSION.
+
+The older MODULE mode remains available. Point CMAKE_MODULE_PATH at the
+installed share/cmake/Modules directory (under the configured data directory
+if overridden). LIBEASTWOOD_INCLUDE_DIRS and LIBEASTWOOD_LIBRARIES remain
+available in module mode.
 
 For example, put these two files in a separate directory:
 
     # CMakeLists.txt
     cmake_minimum_required(VERSION 3.30)
     project(eastwood_example LANGUAGES CXX)
-    find_package(LibEastwood 1.0 REQUIRED MODULE)
+    find_package(LibEastwood 1.0 CONFIG REQUIRED)
     add_executable(eastwood_example main.cpp)
     set_target_properties(eastwood_example PROPERTIES
         CXX_STANDARD 26 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS ON)
@@ -61,8 +62,7 @@ From that directory, configure and build the example against the prefix used
 above (replace the path if you installed elsewhere):
 
     prefix="$HOME/.local"
-    cmake -S . -B build -DCMAKE_PREFIX_PATH="$prefix" \
-        -DCMAKE_MODULE_PATH="$prefix/share/cmake/Modules"
+    cmake -S . -B build -DCMAKE_PREFIX_PATH="$prefix"
     cmake --build build
     ./build/eastwood_example
 
