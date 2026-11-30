@@ -1083,6 +1083,20 @@ class SmokeTest(unittest.TestCase):
         self.assertEqual(strings.getString(0), "x" * 255 + "\xe4" + "th" * 259 + "\n")
         self.assertEqual(strings.getString(1), "next")
 
+    def test_stringfile_input_exporters_are_not_retained(self):
+        packed = struct.pack("<3H", 6, 9, 11) + b"A\x1b\x02B\x00"
+        original_references = sys.getrefcount(packed)
+        from_bytes = StringFile(packed)
+        self.assertEqual(sys.getrefcount(packed), original_references)
+        mutable = bytearray(packed)
+        with memoryview(mutable).toreadonly() as view:
+            from_view = StringFile(view)
+        mutable.clear()
+        for decoder in (from_bytes, from_view):
+            self.assertEqual(decoder.size, 2)
+            self.assertEqual(decoder.getString(0), "Aü")
+            self.assertEqual(decoder.getString(1), "B")
+
     def test_string_reinitialization_and_cli(self):
         original = bytearray(b"\x04\x00\x06\x00\x1b\x02")
         strings = StringFile(original)
