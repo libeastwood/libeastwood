@@ -37,10 +37,38 @@ bool matchesFrame(const eastwood::Surface& surface, uint8_t first)
            std::all_of(pixels + 1, pixels + 16, [](auto pixel) { return pixel == 0; });
 }
 
+bool matchesEmbeddedPalette()
+{
+    const auto regular = makeWsa(0x11, 0x22);
+    std::string bytes("\x02\x00\x00\x00\x00\x00\x04\x00\x04\x00"
+                      "\x00\x04\x00\x00", 14);
+    for (unsigned offset : {30, 37, 44, 0}) {
+        bytes.push_back(static_cast<char>(offset));
+        bytes.append(3, '\0');
+    }
+    for (unsigned i = 0; i < 256; ++i) {
+        bytes.push_back(static_cast<char>(i % 32));
+        bytes.push_back(2);
+        bytes.push_back(3);
+    }
+    bytes += regular.substr(24);
+    std::istringstream input(bytes, std::ios::binary);
+    const eastwood::WsaFile animation(input);
+    const auto frame = animation.getSurface(1);
+    auto palette = frame.palette();
+    const auto color = palette[0x33];
+    return animation.size() == 2 && animation.getFramesPer1024ms() == 1 &&
+           matchesFrame(frame, 0x33) && color.r == 76 && color.g == 8 && color.b == 12;
+}
+
 } // namespace
 
 int main()
 {
+    if (!matchesEmbeddedPalette()) {
+        std::cerr << "Unexpected WSA embedded palette or frame data\n";
+        return 1;
+    }
     eastwood::Palette palette;
     std::istringstream first(makeWsa(0x11, 0x22), std::ios::binary);
     const eastwood::WsaFile animation(first, palette);
