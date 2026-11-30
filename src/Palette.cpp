@@ -1,3 +1,5 @@
+#include <array>
+
 #include "eastwood/StdDef.h"
 #include "eastwood/Palette.h"
 
@@ -9,20 +11,24 @@ Palette::Palette(uint16_t colors) : _palette(colors)
 
 bool Palette::savePAL(std::ostream &output, bool fullpal)
 {
-    if(fullpal) {
-        for (uint16_t i = 0; i < _palette.size(); i++){
-            output.put(_palette[i].r);
-            output.put(_palette[i].g);
-            output.put(_palette[i].b);
-        }
-    } else {
-        for (uint16_t i = 0; i < _palette.size(); i++){
-            output.put(_palette[i].r>>2);
-            output.put(_palette[i].g>>2);
-            output.put(_palette[i].b>>2);
+    // A normal 256-color palette fits in one write. Larger palettes use
+    // the same bounded stack buffer rather than allocating another palette.
+    std::array<char, 256 * 3> bytes;
+    std::size_t used = 0;
+    const unsigned shift = fullpal ? 0 : 2;
+    for (const auto& color : _palette) {
+        bytes[used++] = static_cast<char>(color.r >> shift);
+        bytes[used++] = static_cast<char>(color.g >> shift);
+        bytes[used++] = static_cast<char>(color.b >> shift);
+        if (used == bytes.size()) {
+            if (!output.write(bytes.data(), used))
+                return false;
+            used = 0;
         }
     }
-    return true;
+    if (used)
+        output.write(bytes.data(), used);
+    return static_cast<bool>(output);
 }
 
 Palette::~Palette()
