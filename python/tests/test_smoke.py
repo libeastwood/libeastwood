@@ -900,6 +900,23 @@ class SmokeTest(unittest.TestCase):
                                          (22050, channels, width))
                         self.assertEqual(parsed.readframes(100), expected)
 
+    def test_voc_extended_stereo_in_wav(self):
+        pcm = b"\x10\xf0\x40\xc0"
+        voc = self.make_voc(pcm)
+        # The extension overrides the ordinary block's 11025 Hz mono header.
+        extension = b"\x08\x04\x00\x00" + struct.pack("<HBB", 0xe700, 0, 1)
+        voc = voc[:26] + extension + voc[26:]
+        self.assertEqual(VocFile(voc).getSound().getBuffer(), pcm)
+
+        source = self.directory / "extended.voc"
+        source.write_bytes(voc)
+        output = self.directory / "extended.wav"
+        self.run_cli("--voc", source, "-o", output)
+        with wave.open(str(output), "rb") as parsed:
+            self.assertEqual((parsed.getframerate(), parsed.getnchannels(), parsed.getsampwidth()),
+                             (20000, 2, 1))
+            self.assertEqual(parsed.readframes(100), pcm)
+
     def test_voc_interrupted_copy(self):
         complete = self.make_voc(b"\x00\x40\x80\xc0\xff")
         shortened = complete[:-3]  # The copy stopped in the final PCM block.
