@@ -1,9 +1,9 @@
 #include <memory>
-#include <sstream>
 #include "pyeastwood.h"
 
 #include "eastwood/Exception.h"
 
+#include "pyinputstream.h"
 #include "pymapfile.h"
 
 using namespace eastwood;
@@ -17,31 +17,25 @@ Creates a MapFile from data.\n\
 static int
 MapFile_init(Py_MapFile *self, PyObject *args)
 {
-    Py_buffer pdata;
-    if (!PyArg_ParseTuple(args, "y*", &pdata))
-        return -1;
-
-    std::string bytes;
-    try {
-        if (pdata.len)
-            bytes.assign(static_cast<const char *>(pdata.buf), pdata.len);
-    } catch (const std::bad_alloc &) {
-        PyBuffer_Release(&pdata);
-        PyErr_NoMemory();
-        return -1;
-    }
-    PyBuffer_Release(&pdata);
-
     std::unique_ptr<std::shared_ptr<MapState>> state;
-    try {
-        std::istringstream stream(std::move(bytes));
-        state = std::make_unique<std::shared_ptr<MapState>>(std::make_shared<MapState>(stream));
-    } catch (const Exception &e) {
-        PyErr_Format(PyExc_ValueError, "%s: %s", e.getLocation().c_str(), e.getMessage().c_str());
-        return -1;
-    } catch (const std::bad_alloc &) {
-        PyErr_NoMemory();
-        return -1;
+    {
+        struct Buffer {
+            Py_buffer view{};
+            ~Buffer() { if (view.obj) PyBuffer_Release(&view); }
+        } data;
+        if (!PyArg_ParseTuple(args, "y*", &data.view))
+            return -1;
+        try {
+            // MapFile consumes the stream immediately; it retains only decoded rows.
+            auto stream = pyEastwood::openInputStream(data.view);
+            state = std::make_unique<std::shared_ptr<MapState>>(std::make_shared<MapState>(*stream));
+        } catch (const Exception &e) {
+            PyErr_Format(PyExc_ValueError, "%s: %s", e.getLocation().c_str(), e.getMessage().c_str());
+            return -1;
+        } catch (const std::bad_alloc &) {
+            PyErr_NoMemory();
+            return -1;
+        }
     }
 
     delete self->state;

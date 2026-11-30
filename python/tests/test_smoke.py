@@ -273,6 +273,16 @@ class SmokeTest(unittest.TestCase):
         self.assertEqual(table[0], (42,))
         self.assertEqual(first, (10, 20))
 
+    def test_map_bytes_and_mutable_exporters(self):
+        encoded = struct.pack("<7H", 3, 5, 5, 0, 0x1234, 0xff, 0xabcd)
+        expected = ((0, 0x1234), (), (0xff, 0xabcd))
+        from_bytes = MapFile(encoded)
+        mutable = bytearray(encoded)
+        from_mutable = MapFile(mutable)
+        mutable.clear()
+        self.assertEqual(from_bytes[:], expected)
+        self.assertEqual(from_mutable[:], expected)
+
     @staticmethod
     def make_icn():
         def chunk(tag, payload):
