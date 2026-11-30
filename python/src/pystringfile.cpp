@@ -1,5 +1,4 @@
 #include <memory>
-#include <sstream>
 #include <stdexcept>
 
 #include "eastwood/StdDef.h"
@@ -10,6 +9,7 @@
 #include "eastwood/Exception.h"
 #include "eastwood/StringFile.h"
 
+#include "pyinputstream.h"
 #include "pystringfile.h"
 
 using namespace eastwood;
@@ -32,10 +32,8 @@ StringFile_init(Py_StringFile *self, PyObject *args)
 
     try {
         // StringFile reads its input completely during construction.
-        std::istringstream stream(std::string(static_cast<const char*>(data.view.buf),
-                                              static_cast<std::size_t>(data.view.len)),
-                                  std::ios::binary);
-        auto replacement = std::make_unique<StringFile>(stream);
+        auto stream = pyEastwood::openInputStream(data.view);
+        auto replacement = std::make_unique<StringFile>(*stream);
         delete self->stringFile;
         self->stringFile = replacement.release();
         self->size = self->stringFile->size();
