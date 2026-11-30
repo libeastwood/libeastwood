@@ -44,7 +44,7 @@ bool EmcFileDisassemble::scriptLoad() {
     size_t scriptSize;
 
     // Read File Size
-    scriptSize = _inputStream.sizeg();
+    scriptSize = inputSize();
     if(scriptSize < sizeof(emcHeader))
 	throw(FileException(LOG_ERROR, __FUNCTION__, "File is too small!"));
 

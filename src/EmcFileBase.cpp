@@ -29,8 +29,8 @@
 namespace eastwood {
 
 EmcFileBase::EmcFileBase(std::istream &input, std::ostream &output) :
-    _inputStream(reinterpret_cast<IStream&>(input)),
-    _outputStream(reinterpret_cast<OStream&>(output)),
+    _inputStream(input),
+    _outputStream(output),
     _opcodes(nullptr), _opcodesEvaluate(nullptr), _opcodesExecute(nullptr),
     _headerPointers(0), _pointerCount(0), _scriptSize(0), _modePreProcess(true),
     _objectNames(nullptr), _objectFunctions(nullptr), _lineCount(0),
@@ -46,6 +46,21 @@ EmcFileBase::~EmcFileBase() {
 
     if(_headerPointers)
 	delete [] _headerPointers;
+}
+
+std::streamoff EmcFileBase::inputSize()
+{
+    const auto position = _inputStream.tellg();
+    if (position == std::streampos(-1))
+        throw Exception(LOG_ERROR, "EmcFile", "Cannot read the current input position");
+    _inputStream.seekg(0, std::ios::end);
+    const auto end = _inputStream.tellg();
+    if (end == std::streampos(-1))
+        throw Exception(LOG_ERROR, "EmcFile", "Cannot determine the input size");
+    _inputStream.seekg(position);
+    if (!_inputStream)
+        throw Exception(LOG_ERROR, "EmcFile", "Cannot restore the input position");
+    return end - std::streampos(0);
 }
 
 // Invoke base-class virtual handlers through the matching base subobject.

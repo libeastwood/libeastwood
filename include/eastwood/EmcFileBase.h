@@ -75,6 +75,7 @@ class EmcFileBase {
 
     protected:
 	void dispatchOpcode(opcodefuncPtr handler);
+	std::streamoff inputSize();
 	// Opcode Prepare
 	virtual void	 opcodesSetup(std::string currentLine = "");
 	virtual void	 opcodesBuildingsSetup();
@@ -133,8 +134,8 @@ class EmcFileBase {
 	// Houses
 	virtual void	 o_execute_House_Null(){}
 
-	IStream 	&_inputStream;
-	OStream		&_outputStream;
+	std::istream	&_inputStream;
+	std::ostream	&_outputStream;
 
 	// Opcode Functions
 	const _Opcode	*_opcodes;		// Script Opcodes
