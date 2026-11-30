@@ -98,3 +98,33 @@ jobs:
             -DBUILD_TESTING=ON -DLIBEASTWOOD_BUILD_PYTHON=OFF
           cmake --build build-ubsan --parallel 2
           ctest --test-dir build-ubsan --output-on-failure --no-tests=error
+
+  arm64:
+    name: GNU++26 ARM64 (Scale2x NEON)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    env:
+      CC: gcc-14
+      CXX: g++-14
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install ARM64 build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-14 g++-14 libsamplerate0-dev pkg-config
+
+      - name: Build native tests and verify the NEON kernels are present
+        run: |
+          test "$(uname -m)" = aarch64
+          cmake -S . -B build-arm64 -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=ON -DLIBEASTWOOD_BUILD_PYTHON=OFF
+          cmake --build build-arm64 --parallel 2
+          nm --defined-only build-arm64/src/libeastwood.so | grep 'eastwood_v41_scale2x_.*_neon$'
+
+      # The aligned 64-pixel rows use NEON and the offset/19-pixel rows
+      # exercise fallback. All are compared with the upstream scalar output.
+      - name: Run the native ARM64 tests
+        run: ctest --test-dir build-arm64 --output-on-failure --no-tests=error
