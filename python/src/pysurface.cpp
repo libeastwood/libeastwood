@@ -1,4 +1,5 @@
 #include <istream>
+#include <utility>
 #include <fstream>
 #include <sstream>
 #include "pyeastwood.h"
@@ -43,7 +44,9 @@ Returns the pixel buffer from memory (mainly for debugging).\n\
 static PyObject *
 Surface_getPixels(Py_Surface *self)
 {
-    return PyBytes_FromStringAndSize(reinterpret_cast<const char*>(static_cast<uint8_t*>(*self->surface)), self->surface->size());
+    const auto pixels = std::as_const(*self->surface).pixels();
+    return PyBytes_FromStringAndSize(reinterpret_cast<const char*>(pixels.data()),
+                                     static_cast<Py_ssize_t>(pixels.size()));
 }
 
 PyDoc_STRVAR(Surface_getScaled__doc__,

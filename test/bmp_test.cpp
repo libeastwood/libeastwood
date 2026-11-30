@@ -4,11 +4,21 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
+#include <utility>
 
 #include "eastwood/Surface.h"
 #include "eastwood/Exception.h"
 
 namespace {
+
+template<class T>
+concept ViewTemporary = requires(T&& value) { std::move(value).pixels(); };
+
+static_assert(!ViewTemporary<eastwood::Surface>);
+static_assert(!ViewTemporary<const eastwood::Surface>);
+static_assert(std::is_same_v<decltype(std::declval<const eastwood::Surface&>().row(0)),
+                             std::span<const uint8_t>>);
 
 class NonSeekableBuffer : public std::stringbuf {
     pos_type seekoff(off_type, std::ios::seekdir, std::ios::openmode) override
@@ -38,14 +48,27 @@ int main()
         colors[1] = {0xab, 0xcd, 0xef, 0xff};
         eastwood::Surface surface(3, 2, 8, colors);
         const uint8_t pixels[] = {0, 1, 0, 1, 0, 1};
-        std::copy_n(pixels, 6, static_cast<uint8_t*>(surface));
+        std::copy_n(pixels, 6, surface.pixels().begin());
+        auto second = surface.row(1);
+        require(second.size() == 3 && second.data() == surface.pixels().data() + 3,
+                "Surface rows are not borrowed views");
+        second[1] = 1;
+        require(std::as_const(surface).row(1)[1] == 1, "Changes through row view were lost");
+        second[1] = 0;
+        bool invalidRow = false;
+        try {
+            (void)surface.row(std::numeric_limits<std::size_t>::max());
+        } catch (const std::out_of_range &) {
+            invalidRow = true;
+        }
+        require(invalidRow, "Surface accepted an out-of-range row");
 
         eastwood::Surface copy;
         copy = surface;
         static_cast<uint8_t*>(copy)[0] = 1;
         require(static_cast<uint8_t*>(surface)[0] == 0, "Surface assignment shares mutable pixels");
         eastwood::Surface moved(std::move(copy));
-        require(!copy && static_cast<uint8_t*>(copy) == nullptr &&
+        require(!copy && copy.pixels().empty() && static_cast<uint8_t*>(copy) == nullptr &&
                 static_cast<uint8_t*>(moved)[0] == 1, "Surface move leaves the wrong owner");
 
         const auto rejects = [&](int width, int height, uint8_t bpp) {
