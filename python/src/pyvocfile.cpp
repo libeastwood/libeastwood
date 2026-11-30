@@ -1,7 +1,7 @@
 #include <memory>
-#include <sstream>
 #include <stdexcept>
 #include "pyeastwood.h"
+#include "pyinputstream.h"
 
 #include "eastwood/StdDef.h"
 #include "eastwood/Exception.h"
@@ -13,13 +13,13 @@
 using namespace eastwood;
 
 struct VocInput {
-    VocInput(const char *data, std::size_t size)
-        : buffer(std::string(data, size), std::ios::in | std::ios::binary),
-          stream(&buffer), decoder(stream) {}
+    explicit VocInput(const Py_buffer &data)
+        : source(pyEastwood::openInputStream(data)),
+          stream(source->rdbuf()), decoder(stream) {}
 
-    // The decoder borrows the stream, which in turn borrows the buffer.
-    // Members are destroyed in reverse order.
-    std::stringbuf buffer;
+    // Keep the backing streambuf alive through the IStream adapter's
+    // lifetime. The decoder still receives an actual eastwood::IStream.
+    std::unique_ptr<std::istream> source;
     eastwood::IStream stream;
     VocFile decoder;
 };
@@ -41,8 +41,7 @@ VocFile_init(Py_VocFile *self, PyObject *args)
         return -1;
 
     try {
-        auto replacement = std::make_unique<VocInput>(
-            static_cast<const char*>(data.view.buf), static_cast<std::size_t>(data.view.len));
+        auto replacement = std::make_unique<VocInput>(data.view);
         delete self->input;
         self->input = replacement.release();
         return 0;

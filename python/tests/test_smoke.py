@@ -843,6 +843,24 @@ class SmokeTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertEqual(output.read_bytes(), b"existing recording")
 
+    def test_voc_buffer_lifetime_for_deferred_audio(self):
+        pcm = bytes(range(256)) * 4
+        immutable = self.make_voc(pcm)
+        from_bytes = VocFile(immutable)
+        mutable = bytearray(immutable)
+        del immutable
+        view = memoryview(mutable).toreadonly()
+        from_readonly_view = VocFile(view)
+        view.release()
+
+        # The read-only view did not make its exporter immutable.
+        mutable[:] = b"\x00" * len(mutable)
+        mutable.extend(b"more")
+        expected = from_bytes.getSound().getBuffer()
+        self.assertEqual(expected, pcm)
+        self.assertEqual(from_readonly_view.getSound().getBuffer(), pcm)
+        self.assertEqual(from_bytes.getSound().getBuffer(), pcm)
+
     def test_voc_reinitialization(self):
         original_pcm = bytes((0, 64, 128, 192, 255))
         original = bytearray(self.make_voc(original_pcm))
