@@ -38,11 +38,39 @@ void require(bool success, const char *message)
         throw std::runtime_error(message);
 }
 
+void testRgbWidths()
+{
+    for (const int width : {1, 15, 16, 17, 31, 32, 33, 127, 128, 129}) {
+        eastwood::Surface rgb(width, 3, 24, eastwood::Palette(0));
+        for (int y = 0; y < rgb.height(); ++y) {
+            auto row = rgb.row(y);
+            for (std::size_t i = 0; i < row.size(); ++i)
+                row[i] = static_cast<uint8_t>(53 * i + 79 * y);
+        }
+        NonSeekableBuffer sink;
+        std::ostream output(&sink);
+        require(rgb.saveBMP(output), "RGB BMP conversion failed");
+        const auto bmp = sink.str();
+        const auto stride = (3 * width + 3) & ~3;
+        require(bmp.size() == static_cast<std::size_t>(54 + 3 * stride), "RGB BMP size changed");
+        for (int y = 0; y < rgb.height(); ++y) {
+            const auto row = rgb.row(rgb.height() - 1 - y);
+            const auto offset = 54 + y * stride;
+            for (int i = 0; i < 3 * width; ++i)
+                require(static_cast<uint8_t>(bmp[offset + i]) == row[i - i % 3 + 2 - i % 3],
+                        "RGB BMP order or vector tail changed");
+            for (int i = 3 * width; i < stride; ++i)
+                require(bmp[offset + i] == 0, "RGB BMP row padding changed");
+        }
+    }
+}
+
 } // namespace
 
 int main()
 {
     try {
+        testRgbWidths();
         eastwood::Palette colors(2);
         colors[0] = {0x12, 0x34, 0x56, 0xff};
         colors[1] = {0xab, 0xcd, 0xef, 0xff};
