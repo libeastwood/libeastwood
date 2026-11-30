@@ -44,3 +44,7 @@ add_executable(eastwood-emc-test emc_test.cpp)
 target_link_libraries(eastwood-emc-test PRIVATE eastwood)
 add_test(NAME emc-roundtrip COMMAND eastwood-emc-test)
 set_tests_properties(emc-roundtrip PROPERTIES TIMEOUT 15)
+
+add_executable(eastwood-wsa-test wsa_test.cpp)
+target_link_libraries(eastwood-wsa-test PRIVATE eastwood)
+add_test(NAME wsa-frames COMMAND eastwood-wsa-test)

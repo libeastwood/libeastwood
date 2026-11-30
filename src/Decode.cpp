@@ -241,7 +241,8 @@ int Decode::decode40(const uint8_t *image_in, uint8_t *image_out)
 	    //bit 7 = 1
 	    if (!(count = code & 0x7f))
 	    {
-		count =  htole16(*(reinterpret_cast<const uint16_t*>(readp)));
+		// Format40 words can begin at any byte offset.
+		count = static_cast<uint16_t>(readp[0] | (static_cast<uint16_t>(readp[1]) << 8));
 		readp += 2;
 		code = count >> 8;
 		if (~code & 0x80)
