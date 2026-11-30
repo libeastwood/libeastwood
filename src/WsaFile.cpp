@@ -120,7 +120,7 @@ Surface WsaFile::getSurface(uint16_t frameNumber) const
         std::vector<uint8_t> delta(_decodedFrame.size());
         try {
             while (_nextFrame <= frameNumber) {
-                decode80(_frames, delta.data(), 0);
+                decode80(_frames, std::span(delta));
                 decode40(delta.data(), _decodedFrame);
                 ++_nextFrame;
             }
