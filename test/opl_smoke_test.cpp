@@ -210,10 +210,43 @@ bool interleavedChipsMatchSoloPlayback()
            leftSamples != rightSamples && leftSamples == soloLeft && rightSamples == soloRight;
 }
 
+Trace waveformTrace(bool closeOtherChip)
+{
+    eastwood::CEmuopl active(44100, true, false);
+    active.settype(eastwood::Copl::TYPE_OPL2);
+    programVoice(active, 0, 0, 0x98);
+    active.write(0x01, 0x20); // Enable waveform selection.
+    active.write(0xb0, 0x31);
+
+    std::unique_ptr<eastwood::CEmuopl> other;
+    if (closeOtherChip)
+        other = std::make_unique<eastwood::CEmuopl>(22050, true, false);
+
+    Trace samples{};
+    for (int block = 0; block < 6; ++block) {
+        active.write(0xe3, block % 4);
+        active.update(samples.data() + block * blockSize, blockSize);
+        if (block == 2)
+            other.reset(); // The active chip still needs the shared tables.
+    }
+    return samples;
+}
+
+bool sharedTablesSurviveChipLifecycle()
+{
+    const auto baseline = waveformTrace(false);
+    return audible(baseline) && baseline == waveformTrace(true) &&
+           baseline == waveformTrace(false);
+}
+
 } // namespace
 
 int main()
 {
+    if (!sharedTablesSurviveChipLifecycle()) {
+        std::cerr << "OPL waveform output changed across chip creation and destruction\n";
+        return 1;
+    }
     if (!interleavedChipsMatchSoloPlayback()) {
         std::cerr << "OPL interleaved playback changed a chip's output\n";
         return 1;
