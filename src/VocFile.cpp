@@ -23,6 +23,7 @@
 #include <limits>
 #include <memory>
 #include <numeric>
+#include <optional>
 #include <vector>
 
 #include "eastwood/Exception.h"
@@ -140,6 +141,11 @@ Sound VocFile::getSound()
         uint32_t rate;
     };
     std::vector<Pause> leadingPauses;
+    struct ExtendedPcm {
+        uint32_t rate;
+        uint8_t channels;
+    };
+    std::optional<ExtendedPcm> extended;
     VocCode code = VOC_CODE_INVALID;
 
 
@@ -234,6 +240,8 @@ Sound VocFile::getSound()
 
     for (;;) {
         const int next = _stream.get();
+        if (extended && next != VOC_CODE_DATA)
+            throw Exception(LOG_ERROR, "VocFile", "Extended VOC header must precede a legacy sound block");
         if (next == VOC_CODE_TERM || (next == std::char_traits<char>::eof() && _stream.eof()))
             break;
         code = static_cast<VocCode>(next);
@@ -249,9 +257,15 @@ Sound VocFile::getSound()
                 if (len < sizeof(pcmHeader) ||
                     !_stream.read(reinterpret_cast<char *>(pcmHeader), sizeof(pcmHeader)))
                     throw Exception(LOG_ERROR, "VocFile", "Incomplete VOC PCM header");
-                if (pcmHeader[1] != 0)
-                    throw Exception(LOG_ERROR, "VocFile", "Unsupported VOC PCM packing");
-                beginPcm(FMT_U8, 1, getSampleRateFromVOCRate(pcmHeader[0]));
+                if (extended) {
+                    // Type 8 supplies all format attributes; ignore the type-1 fields.
+                    beginPcm(FMT_U8, extended->channels, extended->rate);
+                    extended.reset();
+                } else {
+                    if (pcmHeader[1] != 0)
+                        throw Exception(LOG_ERROR, "VocFile", "Unsupported VOC PCM packing");
+                    beginPcm(FMT_U8, 1, getSampleRateFromVOCRate(pcmHeader[0]));
+                }
                 appendPcm(len - static_cast<uint32_t>(sizeof(pcmHeader)));
                 break;
             }
@@ -324,10 +338,20 @@ Sound VocFile::getSound()
 		    throw(Exception(LOG_WARNING, __FUNCTION__, "Code size of loop end is non-zero"));
 	    break;
 
-	    case VOC_CODE_EXTENDED:
-		if(len != 4)
-		    throw(Exception(LOG_ERROR, __FUNCTION__, "Unexpected extended code size"));
-		_stream.seekg(len, std::ios::cur);
+            case VOC_CODE_EXTENDED: {
+                unsigned char attrs[4];
+                if (len != sizeof(attrs) ||
+                    !_stream.read(reinterpret_cast<char *>(attrs), sizeof(attrs)))
+                    throw Exception(LOG_ERROR, "VocFile", "Incomplete or invalid extended VOC header");
+                if (attrs[2] != 0 || attrs[3] > 1)
+                    throw Exception(LOG_ERROR, "VocFile", "Unsupported extended VOC PCM format");
+                const auto pcmChannels = static_cast<uint8_t>(attrs[3] + 1);
+                const auto timeConstant = vocWord(attrs);
+                const auto rate = 256'000'000U / ((65'536U - timeConstant) * pcmChannels);
+                extended = ExtendedPcm{rate, pcmChannels};
+                break;
+            }
+
 	    default:
 		LOG_ERROR("Unhandled code in VOC file : %d", code);
 	}

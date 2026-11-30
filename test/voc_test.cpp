@@ -98,6 +98,24 @@ bool explicitStereo16()
         std::equal(expected, expected + sizeof(expected), samples);
 }
 
+bool extendedStereo()
+{
+    std::string data("Creative Voice File\x1a", 20);
+    data.append("\x1a\x00\x14\x01\x1f\x11", 6);
+    data.append("\x08\x04\x00\x00\x00\xe7\x00\x01", 8); // 20000 Hz stereo.
+    data.append("\x01\x04\x00\x00\xa5\x01\x10\xf0", 8); // Ignore the legacy attributes.
+    data.append("\x02\x02\x00\x00\x40\xc0\x00", 7);
+
+    std::istringstream input(data, std::ios::binary);
+    eastwood::VocFile file(input);
+    const auto sound = file.getSound();
+    const uint8_t expected[] = {0x10, 0xf0, 0x40, 0xc0};
+    const auto *samples = static_cast<uint8_t *>(sound);
+    return sound.size() == sizeof(expected) && sound.frequency() == 20000 &&
+        sound.channels() == 2 && sound.format() == eastwood::FMT_U8 && samples &&
+        std::equal(expected, expected + sizeof(expected), samples);
+}
+
 int main()
 {
     std::string data("Creative Voice File\x1a", 20);
@@ -154,6 +172,10 @@ int main()
     }
     if (!explicitStereo16()) {
         std::cerr << "Unexpected explicit VOC stereo output\n";
+        return 1;
+    }
+    if (!extendedStereo()) {
+        std::cerr << "Unexpected extended VOC stereo output\n";
         return 1;
     }
 }
