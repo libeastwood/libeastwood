@@ -43,6 +43,12 @@ IcnFile_init(Py_IcnFile *self, PyObject *args)
         return -1;
     }
 
+    const auto *map = mapObject ? reinterpret_cast<Py_MapFile*>(mapObject)->state : nullptr;
+    if (mapObject && !map) {
+        PyErr_SetString(PyExc_ValueError, "MapFile is not initialized");
+        return -1;
+    }
+
     try {
         // IcnFile consumes the stream and copies the palette and map.
         std::istringstream stream(std::string(static_cast<const char*>(data.view.buf),
@@ -51,7 +57,7 @@ IcnFile_init(Py_IcnFile *self, PyObject *args)
         if (mapObject)
             replacement = std::make_unique<IcnFile>(stream,
                 *reinterpret_cast<Py_Palette*>(palObject)->palette,
-                *reinterpret_cast<Py_MapFile*>(mapObject)->mapFile);
+                (*map)->map);
         else if (palObject)
             replacement = std::make_unique<IcnFile>(stream,
                 *reinterpret_cast<Py_Palette*>(palObject)->palette);

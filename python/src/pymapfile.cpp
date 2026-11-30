@@ -32,10 +32,10 @@ MapFile_init(Py_MapFile *self, PyObject *args)
     }
     PyBuffer_Release(&pdata);
 
-    std::unique_ptr<MapFile> mapFile;
+    std::unique_ptr<std::shared_ptr<MapState>> state;
     try {
         std::istringstream stream(std::move(bytes));
-        mapFile = std::make_unique<MapFile>(stream);
+        state = std::make_unique<std::shared_ptr<MapState>>(std::make_shared<MapState>(stream));
     } catch (const Exception &e) {
         PyErr_Format(PyExc_ValueError, "%s: %s", e.getLocation().c_str(), e.getMessage().c_str());
         return -1;
@@ -44,31 +44,36 @@ MapFile_init(Py_MapFile *self, PyObject *args)
         return -1;
     }
 
-    PyObject *table = PyTuple_New(mapFile->size());
+    delete self->state;
+    self->state = state.release();
+    return 0;
+}
+
+static PyObject *
+makeMapTuple(const MapFile &map)
+{
+    PyObject *table = PyTuple_New(map.size());
     if (!table)
-        return -1;
-    for (std::size_t i = 0; i < mapFile->size(); ++i) {
-        const auto &tiles = (*mapFile)[i];
+        return nullptr;
+    for (std::size_t i = 0; i < map.size(); ++i) {
+        const auto &tiles = map[i];
         PyObject *row = PyTuple_New(tiles.size());
         if (!row) {
             Py_DECREF(table);
-            return -1;
+            return nullptr;
         }
         PyTuple_SET_ITEM(table, i, row);
         for (std::size_t j = 0; j < tiles.size(); ++j) {
             PyObject *tile = PyLong_FromUnsignedLong(tiles[j]);
             if (!tile) {
                 Py_DECREF(table);
-                return -1;
+                return nullptr;
             }
             PyTuple_SET_ITEM(row, j, tile);
         }
     }
 
-    delete self->mapFile;
-    self->mapFile = mapFile.release();
-    Py_XSETREF(self->tuple, table);
-    return 0;
+    return table;
 }
 
 static PyObject *
@@ -77,8 +82,7 @@ MapFile_alloc(PyTypeObject *type, Py_ssize_t nitems)
     Py_MapFile *self = (Py_MapFile *)PyType_GenericAlloc(type, nitems);
     if (!self)
         return nullptr;
-    self->mapFile = nullptr;
-    self->tuple = nullptr;
+    self->state = nullptr;
 
     return (PyObject *)self;
 }
@@ -86,26 +90,38 @@ MapFile_alloc(PyTypeObject *type, Py_ssize_t nitems)
 static void
 MapFile_dealloc(Py_MapFile *self)
 {
-    if(self->mapFile)
-    	delete self->mapFile;
-    Py_XDECREF(self->tuple);
+    delete self->state;
     Py_TYPE(self)->tp_free((PyObject *)self);
 }
 
 static PyObject*
 MapFile_subscript(Py_MapFile *self, PyObject *item)
 {
-    if (!self->tuple) {
+    if (!self->state) {
         PyErr_SetString(PyExc_ValueError, "MAP is not initialized");
         return nullptr;
     }
-    return PyObject_GetItem(self->tuple, item);
+
+    // Keep this snapshot alive across Python allocation and __index__ calls,
+    // either of which can reinitialize the same Python object.
+    const auto state = *self->state;
+    if (!state->tuple) {
+        PyObject *table = makeMapTuple(state->map);
+        if (!table)
+            return nullptr;
+        if (!state->tuple)
+            state->tuple = table;
+        else
+            Py_DECREF(table);
+    }
+
+    return PyObject_GetItem(state->tuple, item);
 }
 
 static Py_ssize_t
-MapFile_length(Py_MapFile *a)
+MapFile_length(Py_MapFile *self)
 {
-    return a->tuple ? PyTuple_GET_SIZE(a->tuple) : 0;
+    return self->state ? (*self->state)->map.size() : 0;
 }
 
 static PyMappingMethods MapFile_as_mapping = {
