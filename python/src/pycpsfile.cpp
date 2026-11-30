@@ -1,7 +1,7 @@
 #include <memory>
-#include <sstream>
 #include <stdexcept>
 #include "pyeastwood.h"
+#include "pyinputstream.h"
 
 #include "eastwood/StdDef.h"
 #include "eastwood/CpsFile.h"
@@ -46,10 +46,8 @@ CpsFile_init(Py_CpsFile *self, PyObject *args)
     }
 
     try {
-        // CpsFile borrows the stream to read pixels in getSurface().
-        auto stream = std::make_unique<std::istringstream>(
-            std::string(static_cast<const char*>(data.view.buf),
-                        static_cast<std::size_t>(data.view.len)), std::ios::binary);
+        // The decoder borrows this stream, including for deferred reads.
+        auto stream = pyEastwood::openInputStream(data.view);
         auto decoder = std::make_unique<CpsFile>(*stream,
             providedPalette ? *providedPalette : Palette(0));
 

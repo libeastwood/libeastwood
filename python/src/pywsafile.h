@@ -10,7 +10,6 @@ extern PyTypeObject WsaFile_Type;
 struct Py_WsaFile {
     PyObject_HEAD
     std::istream *stream;
-    PyObject *streamBytes;
     eastwood::WsaFile *wsaFile;
     uint16_t size;
     uint32_t fpms;
