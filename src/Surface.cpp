@@ -1,5 +1,6 @@
 #include "eastwood/StdDef.h"
 #include "eastwood/Surface.h"
+#include <array>
 #include <limits>
 #include <vector>
 #include "eastwood/Exception.h"
@@ -168,15 +169,18 @@ bool Surface::saveBMP(std::ostream &output)
     if (imageSize > std::numeric_limits<uint32_t>::max() - pixelOffset)
         throw Exception(LOG_ERROR, __FUNCTION__, "BMP file is too large");
 
-    std::vector<char> bgr(rgb ? _pitch : 0);
+    std::vector<char> bgr(rgb ? _pitch + padding : 0);
 
-    // All sizes are known from the surface. Write once, even to a stream
-    // that doesn't support seeks, and don't depend on native struct padding.
-    const auto putLE = [&output](uint32_t value, unsigned bytes) {
+    // Encode the header and palette into one bounded buffer. This avoids
+    // separate stream operations for each byte and still needs no seeking.
+    std::array<char, fileHeaderSize + infoHeaderSize + 256 * 4> header;
+    auto* next = header.data();
+    const auto putLE = [&next](uint32_t value, unsigned bytes) {
         for (unsigned i = 0; i < bytes; ++i)
-            output.put(static_cast<char>((value >> (8 * i)) & 0xff));
+            *next++ = static_cast<char>((value >> (8 * i)) & 0xff);
     };
-    output.write("BM", 2);
+    *next++ = 'B';
+    *next++ = 'M';
     putLE(pixelOffset + static_cast<uint32_t>(imageSize), 4);
     putLE(0, 4); // reserved
     putLE(pixelOffset, 4);
@@ -194,11 +198,12 @@ bool Surface::saveBMP(std::ostream &output)
 
     for (uint16_t i = 0; i < colors; ++i) {
         const auto &color = _palette[i];
-        output.put(static_cast<char>(color.b));
-        output.put(static_cast<char>(color.g));
-        output.put(static_cast<char>(color.r));
-        output.put(0);
+        *next++ = static_cast<char>(color.b);
+        *next++ = static_cast<char>(color.g);
+        *next++ = static_cast<char>(color.r);
+        *next++ = 0;
     }
+    output.write(header.data(), next - header.data());
 
     const auto *pixels = static_cast<uint8_t*>(*this);
     constexpr char zeros[3] = {};
@@ -211,12 +216,13 @@ bool Surface::saveBMP(std::ostream &output)
                 bgr[i + 1] = static_cast<char>(scanline[i + 1]);
                 bgr[i + 2] = static_cast<char>(scanline[i]);
             }
-            output.write(bgr.data(), _pitch);
+            // Padding in the reusable buffer stays zero across scanlines.
+            output.write(bgr.data(), _pitch + padding);
         } else {
             output.write(reinterpret_cast<const char*>(scanline), _pitch);
+            if (padding)
+                output.write(zeros, padding);
         }
-        if (padding)
-            output.write(zeros, padding);
     }
 
     return static_cast<bool>(output);
