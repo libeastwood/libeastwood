@@ -1,6 +1,9 @@
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <numeric>
+#include <type_traits>
 #include <vector>
 #include <samplerate.h>
 
@@ -71,35 +74,93 @@ bool isSignedPcm(AudioFormat format)
     return format == FMT_S8 || format == FMT_S16LE || format == FMT_S16BE;
 }
 
+template<class Sample>
+constexpr Sample saturatingPcmCast(int value)
+{
+#if defined(__cpp_lib_saturation_arithmetic) && __cpp_lib_saturation_arithmetic >= 202603L
+    return std::saturating_cast<Sample>(value);
+#elif defined(__cpp_lib_saturation_arithmetic) && __cpp_lib_saturation_arithmetic >= 202311L
+    // GCC 14 and other draft C++26 libraries use the original name.
+    return std::saturate_cast<Sample>(value);
+#else
+    return static_cast<Sample>(std::clamp(value,
+        static_cast<int>(std::numeric_limits<Sample>::min()),
+        static_cast<int>(std::numeric_limits<Sample>::max())));
+#endif
+}
+
+struct PcmEncoding {
+    unsigned highByte;
+    bool signedPcm;
+};
+
+PcmEncoding encoding(AudioFormat format)
+{
+    return {isBigEndian(format) ? 0u : 1u, isSignedPcm(format)};
+}
+
+template<unsigned Bytes>
+int readPcm(const uint8_t* sample, PcmEncoding format)
+{
+    constexpr int midpoint = Bytes == 1 ? 128 : 32768;
+    int value;
+    if constexpr (Bytes == 1)
+        value = sample[0];
+    else
+        value = (sample[format.highByte] << 8) | sample[1 - format.highByte];
+    if (!format.signedPcm)
+        return value - midpoint;
+    return value < midpoint ? value : value - 2 * midpoint;
+}
+
+template<unsigned Bytes>
+void writePcm(uint8_t* sample, int value, PcmEncoding format)
+{
+    using Sample = std::conditional_t<Bytes == 1, int8_t, int16_t>;
+    constexpr int midpoint = Bytes == 1 ? 128 : 32768;
+    int integer = saturatingPcmCast<Sample>(value);
+    if (!format.signedPcm)
+        integer += midpoint;
+    const auto word = static_cast<uint16_t>(integer);
+    if constexpr (Bytes == 1) {
+        sample[0] = static_cast<uint8_t>(word);
+    } else {
+        sample[format.highByte] = static_cast<uint8_t>(word >> 8);
+        sample[1 - format.highByte] = static_cast<uint8_t>(word);
+    }
+}
+
 float readSample(const uint8_t *sample, AudioFormat format, unsigned bytes)
 {
-    const int midpoint = bytes == 1 ? 128 : 32768;
-    int value = sample[0];
-    if (bytes == 2)
-        value = isBigEndian(format) ? (value << 8) | sample[1] : value | (sample[1] << 8);
-    if (isSignedPcm(format)) {
-        if (value >= midpoint)
-            value -= 2 * midpoint;
-    } else {
-        value -= midpoint;
-    }
-    return static_cast<float>(value) / midpoint;
+    const auto pcm = encoding(format);
+    return bytes == 1 ? static_cast<float>(readPcm<1>(sample, pcm)) / 128
+                      : static_cast<float>(readPcm<2>(sample, pcm)) / 32768;
 }
 
 void writeSample(uint8_t *sample, float value, AudioFormat format, unsigned bytes)
 {
-    const int midpoint = bytes == 1 ? 128 : 32768;
+    const auto pcm = encoding(format);
     const float clamped = std::max(-1.0f, std::min(1.0f, value));
-    int integer = std::min(midpoint - 1, static_cast<int>(std::lround(clamped * midpoint)));
-    if (!isSignedPcm(format))
-        integer += midpoint;
-    const auto word = static_cast<uint16_t>(integer);
-    if (bytes == 1) {
-        sample[0] = static_cast<uint8_t>(word);
-    } else {
-        const unsigned high = isBigEndian(format) ? 0 : 1;
-        sample[high] = static_cast<uint8_t>(word >> 8);
-        sample[1 - high] = static_cast<uint8_t>(word);
+    if (bytes == 1)
+        writePcm<1>(sample, static_cast<int>(std::lround(clamped * 128)), pcm);
+    else
+        writePcm<2>(sample, static_cast<int>(std::lround(clamped * 32768)), pcm);
+}
+
+template<unsigned InBytes, unsigned OutBytes>
+void convertPcm(const uint8_t* input, uint8_t* output, std::size_t count,
+                PcmEncoding inputFormat, PcmEncoding outputFormat)
+{
+    for (std::size_t i = 0; i < count; ++i) {
+        auto sample = readPcm<InBytes>(input, inputFormat);
+        if constexpr (InBytes < OutBytes)
+            sample *= 256;
+        else if constexpr (InBytes > OutBytes)
+            // Round half away from zero, as in the float conversion.
+            sample = (sample + (sample < 0 ? -128 : 128)) / 256;
+        writePcm<OutBytes>(output, sample, outputFormat);
+        input += InBytes;
+        output += OutBytes;
     }
 }
 
@@ -136,6 +197,27 @@ Sound Sound::getResampled(uint8_t channels, uint32_t frequency, AudioFormat form
         inputFrames > static_cast<std::size_t>((std::numeric_limits<long>::max)()) ||
         inputFrames > std::vector<float>().max_size() / channels)
         throw Exception(LOG_ERROR, __FUNCTION__, "audio is too large to resample");
+
+    if (_frequency == frequency && _channels == channels) {
+        // No rate conversion or mixing: avoid a full intermediate float buffer.
+        const auto size = inputFrames * frameBytes;
+        auto output = std::make_unique_for_overwrite<uint8_t[]>(size);
+        const auto count = inputFrames * channels;
+        const auto in = encoding(_format), out = encoding(format);
+        if (inputBytes == 1) {
+            if (outputBytes == 1)
+                convertPcm<1,1>(input, output.get(), count, in, out);
+            else
+                convertPcm<1,2>(input, output.get(), count, in, out);
+        } else if (outputBytes == 1) {
+            convertPcm<2,1>(input, output.get(), count, in, out);
+        } else {
+            convertPcm<2,2>(input, output.get(), count, in, out);
+        }
+        Sound result(static_cast<uint32_t>(size), output.get(), channels, frequency, format);
+        output.release();
+        return result;
+    }
 
     std::vector<float> inputFloats(inputFrames * channels);
     for (std::size_t frame = 0; frame < inputFrames; ++frame) {

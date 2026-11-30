@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <initializer_list>
 #include <iostream>
@@ -47,6 +48,66 @@ void testChannelsAndFormats()
         "stereo channels were not mixed together");
 }
 
+void testSameRateFormatConversion()
+{
+    struct Encoding {
+        AudioFormat format;
+        unsigned bytes;
+        bool signedPcm;
+        bool bigEndian;
+    };
+    constexpr std::array formats{
+        Encoding{FMT_U8, 1, false, false}, Encoding{FMT_S8, 1, true, false},
+        Encoding{FMT_U16LE, 2, false, false}, Encoding{FMT_S16LE, 2, true, false},
+        Encoding{FMT_U16BE, 2, false, true}, Encoding{FMT_S16BE, 2, true, true}
+    };
+    const auto encode = [](uint8_t* output, unsigned value, const Encoding& format) {
+        if (format.bytes == 1) {
+            output[0] = static_cast<uint8_t>(value);
+        } else {
+            const auto high = format.bigEndian ? 0 : 1;
+            output[high] = static_cast<uint8_t>(value >> 8);
+            output[1 - high] = static_cast<uint8_t>(value);
+        }
+    };
+    for (const auto& sourceFormat : formats) {
+        const auto midpoint = sourceFormat.bytes == 1 ? 128 : 32768;
+        const auto count = static_cast<unsigned>(2 * midpoint);
+        const auto size = count * sourceFormat.bytes;
+        auto input = std::make_unique<uint8_t[]>(size);
+        for (unsigned value = 0; value < count; ++value)
+            encode(input.get() + value * sourceFormat.bytes, value, sourceFormat);
+        Sound sound(size, input.get(), 2, 11025, sourceFormat.format);
+        input.release();
+        for (const auto& destFormat : formats) {
+            auto output = sound.getResampled(2, 11025, destFormat.format, I_LINEAR);
+            require(output.channels() == 2 && output.frequency() == 11025 &&
+                    output.size() == count * destFormat.bytes,
+                    "same-rate format conversion changed PCM metadata or sample count");
+            const auto* actual = static_cast<uint8_t*>(output);
+            const int dstMidpoint = destFormat.bytes == 1 ? 128 : 32768;
+            for (unsigned value = 0; value < count; ++value) {
+                int centered = static_cast<int>(value);
+                if (!sourceFormat.signedPcm)
+                    centered -= midpoint;
+                else if (centered >= midpoint)
+                    centered -= 2 * midpoint;
+                // Reference: the original float conversion for every input word.
+                int rounded = static_cast<int>(std::lround(
+                    (static_cast<float>(centered) / midpoint) * dstMidpoint));
+                rounded = std::min(rounded, dstMidpoint - 1);
+                if (!destFormat.signedPcm)
+                    rounded += dstMidpoint;
+                uint8_t expected[2]{};
+                encode(expected, static_cast<unsigned>(rounded), destFormat);
+                require(std::equal(expected, expected + destFormat.bytes,
+                                   actual + value * destFormat.bytes),
+                        "same-rate format conversion differs from reference PCM");
+            }
+        }
+    }
+}
+
 void testDeviceRateConversion()
 {
     constexpr uint32_t frames = 1024;
@@ -75,6 +136,7 @@ int main()
 {
     try {
         testChannelsAndFormats();
+        testSameRateFormatConversion();
         testDeviceRateConversion();
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
