@@ -21,6 +21,9 @@
 
 #include "eastwood/XmiFile.h"
 
+#include <limits>
+#include <sstream>
+
 // XMIDI Controllers
 #define XMIDI_CONTROLLER_FOR_LOOP	116
 #define XMIDI_CONTROLLER_NEXT_BREAK	117
@@ -82,28 +85,31 @@ XmiFile::~XmiFile()
 
 int32_t XmiFile::retrieve(uint32_t track, std::ostream &dest)
 {
-    int32_t len = 0;
-
     if (_events.empty())
-	throw(Exception(LOG_ERROR, __FUNCTION__, "No midi data in loaded."));
+        throw(Exception(LOG_ERROR, __FUNCTION__, "No midi data in loaded."));
 
     if (track >= info.tracks)
-	throw(Exception(LOG_ERROR, __FUNCTION__, "Can't retrieve MIDI data, track out of range"));
+        throw(Exception(LOG_ERROR, __FUNCTION__, "Can't retrieve MIDI data, track out of range"));
 
-    dest.put('M');
-    dest.put('T');
-    dest.put('h');
-    dest.put('d');
+    // Stage only the track payload so the caller's stream need not be seekable.
+    std::ostringstream payload(std::ios::binary);
+    payload.exceptions(std::ios::badbit | std::ios::failbit);
+    writeTrackEvents(payload, _events[track]);
+    const auto bytes = payload.view();
+    constexpr int32_t headerBytes = 22; // 14 for MThd, 8 for MTrk.
+    if (bytes.size() > std::numeric_limits<int32_t>::max() - headerBytes)
+        throw(Exception(LOG_ERROR, __FUNCTION__, "MIDI track is too large"));
 
+    dest.write("MThd", 4);
     writeU32BE(dest, 6);
-
     writeU16BE(dest, 0);
     writeU16BE(dest, 1);
     writeU16BE(dest, static_cast<uint16_t>(timing[track]));
 
-    len = convertListToMTrk(dest, _events[track]);
-
-    return len + 14;
+    dest.write("MTrk", 4);
+    writeU32BE(dest, static_cast<uint32_t>(bytes.size()));
+    dest.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    return headerBytes + static_cast<int32_t>(bytes.size());
 }
 
 // Sets current to the new event and updates list
@@ -187,7 +193,7 @@ int32_t XmiFile::getVLQ2(uint32_t &quant)
     return i;
 }
 
-int32_t XmiFile::putVLQ(std::ostream &dest, uint32_t value)
+void XmiFile::putVLQ(std::ostream &dest, uint32_t value)
 {
     int32_t buffer;
     int32_t i = 1;
@@ -201,8 +207,6 @@ int32_t XmiFile::putVLQ(std::ostream &dest, uint32_t value)
 	dest.put(buffer & 0xFF);
 	buffer >>= 8;
     }
-
-    return i;
 }
 
 // Converts Events
@@ -374,89 +378,48 @@ int32_t XmiFile::convertFiletoList(const bool is_xmi)
     return (tempo*3)/25000;
 }
 
-uint32_t XmiFile::convertListToMTrk(std::ostream &dest, midi_event *mlist)
+void XmiFile::writeTrackEvents(std::ostream &dest, const midi_event *first)
 {
-    int32_t	time = 0;
-    midi_event	*event;
-    uint32_t	delta;
-    uint8_t	last_status = 0;
-    uint32_t 	i = 8;
-    bool	end = false;
+    int32_t time = 0;
+    uint8_t lastStatus = 0;
+    bool end = false;
+    for (auto *event = first; event && !end; event = event->next) {
+        putVLQ(dest, static_cast<uint32_t>(event->time - time));
+        time = event->time;
+        if (event->status != lastStatus || event->status >= EV_SYSEX)
+            dest.put(event->status);
+        lastStatus = event->status;
 
-    dest.put('M');
-    dest.put('T');
-    dest.put('r');
-    dest.put('k');
+        switch (event->status & 0xf0) {
+        case EV_NOTE_OFF:
+        case EV_NOTE_ON:
+        case EV_POLY_PRESS:
+        case EV_CONTROL:
+        case EV_PITCH:
+            dest.put(event->data[0]);
+            dest.put(event->data[1]);
+            break;
 
-    std::streampos size_pos = dest.tellp();
-    writeU32BE(dest, 0);
+        case EV_PROG:
+        case EV_CHAN_PRES:
+            dest.put(event->data[0]);
+            break;
 
-    int32_t x = 0;
-    for (event = mlist; event && !end; event=event->next, x++) {
-	delta = (event->time - time);
-	time = event->time;
+        case EV_SYSEX:
+            if (event->status == EV_META) {
+                end = event->data[0] == META_EOT;
+                dest.put(event->data[0]);
+            }
+            putVLQ(dest, static_cast<uint32_t>(event->buffer.size()));
+            if (!event->buffer.empty())
+                dest.write(reinterpret_cast<const char*>(event->buffer.data()),
+                           static_cast<std::streamsize>(event->buffer.size()));
+            break;
 
-	i += putVLQ(dest, delta);
-
-	if ((event->status != last_status) || (event->status >= EV_SYSEX)) {
-	    dest.put(event->status);
-	    i++;
-	}
-
-	last_status = event->status;
-
-	switch (event->status & 0xf0) {
-	    // 2 bytes data
-	    case EV_NOTE_OFF:
-	    case EV_NOTE_ON:
-	    case EV_POLY_PRESS:
-	    case EV_CONTROL:
-	    case EV_PITCH:
-		dest.put(event->data[0]);
-		dest.put(event->data[1]);
-		i += 2;
-		break;
-
-
-		// 1 bytes data
-	    case EV_PROG:
-	    case EV_CHAN_PRES:
-		dest.put(event->data[0]);
-		i++;
-		break;
-
-
-		// Variable length
-	    case EV_SYSEX:
-		if (event->status == EV_META) {
-		    if (event->data[0] == META_EOT) end = true;
-		    dest.put(event->data[0]);
-		    i++;
-		}
-
-		i += putVLQ(dest, event->buffer.size());
-
-		if (!event->buffer.empty()) {
-		    for (std::vector<uint8_t>::iterator it = event->buffer.begin(); it != event->buffer.end(); ++it)
-			dest.put(*it);
-		    i += event->buffer.size();
-		}
-
-		break;
-
-
-		// Never occur
-	    default:
-		//cerr << "Not supposed to see this" << endl;
-		break;
-	}
+        default:
+            break;
+        }
     }
-
-    std::streampos cur_pos = dest.tellp();
-    dest.seekp(size_pos);
-    writeU32BE(dest, i-8);
-    dest.seekp(cur_pos);
-    return i;
 }
 
 int32_t XmiFile::extractTracks()
