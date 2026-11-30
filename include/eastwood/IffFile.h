@@ -185,6 +185,10 @@ struct IFFChunk : public IStream {
 	operator std::string() const {
 	    return ID2string(id);
 	}
+    private:
+        friend class IffFile;
+        void readPayload(std::istream &stream, std::streamoff available);
+
 };
 
 typedef std::shared_ptr<IFFChunk> IffChunk;

@@ -17,13 +17,14 @@ std::streamoff remainingBytes(std::istream &stream)
     return end - start;
 }
 
-bool groupAtEnd(IFFGroupChunk &group)
+std::streamoff groupBytesRemaining(IFFGroupChunk &group)
 {
     const auto position = group.tellg();
-    if (position == std::streampos(-1))
+    if (position == std::streampos(-1) ||
+        std::cmp_greater(static_cast<std::streamoff>(position), group.size))
         throw(Exception(LOG_ERROR, __FUNCTION__, "Unable to determine IFF group position"));
     // The group owns a buffer of exactly its declared payload size.
-    return std::cmp_equal(static_cast<std::streamoff>(position), group.size);
+    return static_cast<std::streamoff>(group.size) - static_cast<std::streamoff>(position);
 }
 
 uint32_t readIffWord(std::istream &stream)
@@ -36,9 +37,8 @@ uint32_t readIffWord(std::istream &stream)
            (static_cast<uint32_t>(bytes[2]) << 8) | bytes[3];
 }
 
-std::streambuf *getBuffer(std::istream &stream, size_t size)
+std::streambuf *getBuffer(std::istream &stream, size_t size, std::streamoff remaining)
 {
-    const auto remaining = remainingBytes(stream);
     if (!std::in_range<std::streamsize>(size) || std::cmp_greater(size, remaining))
         throw(Exception(LOG_ERROR, __FUNCTION__, "Size is greater than remaining file length"));
 
@@ -63,7 +63,7 @@ IFFChunk::IFFChunk(IStream &stream) : IFFChunk(static_cast<std::istream&>(stream
 
 IFFChunk::IFFChunk(std::istream &stream) : id(static_cast<IFF_ID>(readIffWord(stream))), size(readIffWord(stream))
 {
-    std::ios::init(getBuffer(stream, size));
+    readPayload(stream, remainingBytes(stream));
 }
 
 IFFChunk::IFFChunk(uint32_t id, uint32_t size, IStream &stream)
@@ -74,7 +74,12 @@ IFFChunk::IFFChunk(uint32_t id, uint32_t size, IStream &stream)
 IFFChunk::IFFChunk(uint32_t id, uint32_t size, std::istream &stream)
     : id(static_cast<IFF_ID>(id)), size(size)
 {
-    std::ios::init(getBuffer(stream, size));
+    readPayload(stream, remainingBytes(stream));
+}
+
+void IFFChunk::readPayload(std::istream &stream, std::streamoff available)
+{
+    std::ios::init(getBuffer(stream, size, available));
 }
 
 IFFChunk::~IFFChunk()
@@ -96,7 +101,7 @@ IFFGroupChunk::IFFGroupChunk(uint32_t id, std::istream &stream) : IFFChunk(), gr
         throw(Exception(LOG_ERROR, __FUNCTION__, "Incomplete IFF group type"));
     size = groupSize - typeBytes;
     groupId = static_cast<IFF_ID>(readIffWord(stream));
-    std::ios::init(getBuffer(stream, size));
+    std::ios::init(getBuffer(stream, size, remainingBytes(stream)));
 }
 
 IffFile::IffFile(std::istream &stream) : _stream(stream), _formChunk(), _chunk()
@@ -109,7 +114,7 @@ IffFile::~IffFile() = default;
 IffChunk IffFile::next()
 {
     for (;;) {
-        while (!_formChunk.empty() && groupAtEnd(*_formChunk.back()))
+        while (!_formChunk.empty() && groupBytesRemaining(*_formChunk.back()) == 0)
             _formChunk.pop_back();
 
         if (_formChunk.empty() && remainingBytes(_stream) == 0) {
@@ -129,8 +134,11 @@ IffChunk IffFile::next()
         default:
             if (_formChunk.empty())
                 throw(Exception(LOG_ERROR, __FUNCTION__, "Invalid EA IFF 85 group identifier"));
-            const auto size = readIffWord(stream);
-            _chunk = std::make_shared<IFFChunk>(id, size, stream);
+            auto chunk = std::make_shared<IFFChunk>();
+            chunk->id = static_cast<IFF_ID>(id);
+            chunk->size = readIffWord(stream);
+            chunk->readPayload(stream, groupBytesRemaining(*_formChunk.back()));
+            _chunk = std::move(chunk);
             return _chunk;
         }
     }
