@@ -36,10 +36,35 @@ std::string makeIcn()
         chunk("RTBL", std::string("\0\x01", 2)));
 }
 
+bool checkRectangularTile()
+{
+    // SINF dimensions are in 8-pixel units for this ordinary 4-bit tile.
+    const auto data = chunk("FORM", "ICON" +
+        chunk("SINF", std::string("\x02\x01\x03\x04", 4)) +
+        chunk("SSET", std::string("\0\0\x40\0\0\0\0\0", 8) +
+              std::string(64, '\x12')) +
+        chunk("RPAL", std::string("\0\x07\x0b", 3) + std::string(13, '\0')) +
+        chunk("RTBL", std::string(2, '\0')));
+    std::istringstream input(data, std::ios::binary);
+    eastwood::IcnFile icon(input, eastwood::Palette{});
+    const auto tile = icon.getSurface(0);
+    const auto *pixels = static_cast<uint8_t *>(tile);
+    if (icon.size() != 1 || tile.width() != 16 || tile.height() != 8 || !pixels)
+        return false;
+    for (unsigned i = 0; i < 128; ++i)
+        if (pixels[i] != (i % 2 == 0 ? 7 : 11))
+            return false;
+    return true;
+}
+
 } // namespace
 
 int main()
 {
+    if (!checkRectangularTile()) {
+        std::cerr << "Unexpected rectangular ICN tile geometry\n";
+        return 1;
+    }
     std::istringstream input(makeIcn(), std::ios::binary);
     // One MAP row; display the second tile before the first.
     std::istringstream mapInput(std::string("\x01\0\x01\0\0\0", 6), std::ios::binary);
