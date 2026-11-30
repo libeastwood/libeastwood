@@ -10,8 +10,10 @@ Build and run the smoke tests (no external game data or audio device required):
     cmake --build build
     ctest --test-dir build --output-on-failure
 
-The tests cover binary PAK round trips, CPS graphics, MAP tables, and VOC
-to WAV, and PCM resampling.
+The tests cover, among other things, binary PAK round trips, PCX and CPS
+graphics, MAP tables, OPL playback, VOC-to-WAV conversion and PCM resampling.
+Linux CI also runs the native C++ tests in a separate build with
+UndefinedBehaviorSanitizer. It does not run the Python suite under UBSan.
 
 Run the CLI from the build tree:
 
@@ -35,6 +37,33 @@ Then use find_package(LibEastwood REQUIRED MODULE) and link to
 LibEastwood::LibEastwood. Older consumers can still use
 LIBEASTWOOD_INCLUDE_DIRS and LIBEASTWOOD_LIBRARIES. The find module uses
 pkg-config as a hint when available, but does not require it.
+
+For example, put these two files in a separate directory:
+
+    # CMakeLists.txt
+    cmake_minimum_required(VERSION 3.30)
+    project(eastwood_example LANGUAGES CXX)
+    find_package(LibEastwood REQUIRED MODULE)
+    add_executable(eastwood_example main.cpp)
+    set_target_properties(eastwood_example PROPERTIES
+        CXX_STANDARD 26 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS ON)
+    target_link_libraries(eastwood_example PRIVATE LibEastwood::LibEastwood)
+
+    // main.cpp
+    #include <eastwood/Palette.h>
+    int main() {
+        eastwood::Palette palette;
+        return palette.size() == 256 ? 0 : 1;
+    }
+
+From that directory, configure and build the example against the prefix used
+above (replace the path if you installed elsewhere):
+
+    prefix="$HOME/.local"
+    cmake -S . -B build -DCMAKE_PREFIX_PATH="$prefix" \
+        -DCMAKE_MODULE_PATH="$prefix/share/cmake/Modules"
+    cmake --build build
+    ./build/eastwood_example
 
 On Windows, the CI-supported toolchain is MSYS2 UCRT64 with its GCC, CMake,
 Ninja, Python and libsamplerate packages. Configure and install using that
