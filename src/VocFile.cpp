@@ -256,25 +256,30 @@ Sound VocFile::getSound()
                 appendPcm(len);
                 break;
 
-	    case VOC_CODE_SILENCE: {
-		uint16_t silenceLength = readVocWord(_stream);
-		uint8_t time_constant = _stream.get();
-		uint32_t silenceRate = getSampleRateFromVOCRate(time_constant);
+            case VOC_CODE_SILENCE: {
+                unsigned char pause[3];
+                if (len != sizeof(pause) ||
+                    !_stream.read(reinterpret_cast<char *>(pause), sizeof(pause)))
+                    throw Exception(LOG_ERROR, "VocFile", "Incomplete or invalid VOC silence block");
 
-		uint32_t length = 0;
-		if(frequency != 0) {
-		    length = static_cast<uint32_t>(static_cast<double>(silenceRate)/(static_cast<double>(frequency) * silenceLength)) + 1;
-		} else {
-		    LOG_ERROR("%s", "The silence in this voc-file is right at the beginning.\n"
-			    "Therefore it is not possible to adjust the silence sample rate to the sample rate of the other sound data in this file!");
-		    length = silenceLength; 
-		}
-
-		if (length)
-		    std::memset(appendSpace(length), 0x80, length);
-
-		size += length;
-	    } break;
+                // The field stores the number of sampling cycles minus one.
+                const uint32_t cycles = uint32_t{vocWord(pause)} + 1;
+                uint64_t outputSamples = cycles;
+                if (frequency != 0) {
+                    const auto pauseRate = getSampleRateFromVOCRate(pause[2]);
+                    // Convert duration to the output rate, rounded to the nearest sample.
+                    outputSamples = (uint64_t{cycles} * frequency + pauseRate / 2) / pauseRate;
+                } else {
+                    LOG_ERROR("%s", "Leading VOC silence cannot be adjusted until the PCM rate is known");
+                }
+                if (outputSamples > std::numeric_limits<uint32_t>::max())
+                    throw Exception(LOG_ERROR, "VocFile", "VOC silence exceeds the supported size");
+                const auto count = static_cast<uint32_t>(outputSamples);
+                if (count)
+                    std::memset(appendSpace(count), 0x80, count);
+                size += count;
+                break;
+            }
 
             case VOC_CODE_MARKER:
                 if (len != 2)
