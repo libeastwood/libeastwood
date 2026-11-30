@@ -1074,6 +1074,20 @@ class SmokeTest(unittest.TestCase):
         self.assertEqual(strings.getString(1), "")
         self.assertEqual(strings.getString(2), "Bthß")
 
+    def test_stringfile_all_compressed_pairs(self):
+        tokens = bytes(range(0x80, 0x100))
+        packed = struct.pack("<2H", 4, 4 + len(tokens)) + tokens
+        # Golden output from the previous decoder for every pair token.
+        expected = (" t a s i o   w be erenesedeaelem"
+                    "tht titetotrtatsanaratalaca asay"
+                    "inisiticilioieirn ndntngnensnino"
+                    "onoro ouofomosows stsesps.siscsa"
+                    "rer rorirardrurrl lllalelilelold"
+                    "hehihah hohthrhucectcocackchclcr"
+                    "d dedidud,d.dodaunusurucutuluaui"
+                    "plpepopiprpaptppmemamomimpm mbmm")
+        self.assertEqual(StringFile(packed).getString(0), expected)
+
     def test_stringfile_escape_can_cross_input_block(self):
         first = b"x" * 255 + b"\x1b\x05" + b"\x90" * 259 + b"\x0d"
         second = b"next\x00"
