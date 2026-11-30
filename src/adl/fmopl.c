@@ -360,7 +360,7 @@ INLINE UINT32 OPL_CALC_SLOT(OPL_SLOT *SLOT, INT32 amplitude)
 }
 
 /* set algorythm connection */
-static void set_algorythm( OPL_CH *CH)
+static void update_channel_routing( OPL_CH *CH)
 {
 	INT32 *carrier = &outd[0];
 	CH->connect1 = CH->CON ? carrier : &feedback2;
@@ -813,33 +813,64 @@ static void write_timer_control(FM_OPL *opl, int value)
     set_timer_enabled(opl, 0, value & 1);
 }
 
+static void write_waveform_enable(FM_OPL *opl, int value)
+{
+    if (!(opl->type & OPL_TYPE_WAVESEL))
+        return;
+
+    opl->wavesel = value & 0x20;
+    if (opl->wavesel)
+        return;
+
+    /* Compatibility mode restores the default sine wave on every slot. */
+    for (int c = 0; c < opl->max_ch; ++c) {
+        opl->P_CH[c].SLOT[SLOT1].wavetable = shared_tables->waveforms;
+        opl->P_CH[c].SLOT[SLOT2].wavetable = shared_tables->waveforms;
+    }
+}
+
+static void write_operator_register(FM_OPL *opl, int reg, int value)
+{
+    const int slot = slot_array[reg & 0x1f];
+    if (slot == -1)
+        return;
+
+    switch (reg & 0xe0) {
+    case 0x20: set_mul(opl, slot, value); break;
+    case 0x40: set_ksl_tl(opl, slot, value); break;
+    case 0x60: set_ar_dr(opl, slot, value); break;
+    case 0x80: set_sl_rr(opl, slot, value); break;
+    case 0xe0:
+        if (opl->wavesel)
+            opl->P_CH[slot / 2].SLOT[slot & 1].wavetable =
+                &shared_tables->waveforms[(value & 3) * SIN_ENT];
+        break;
+    }
+}
+
+static void write_channel_routing(FM_OPL *opl, int reg, int value)
+{
+    const int index = reg & 0x0f;
+    if (index > 8)
+        return;
+
+    OPL_CH *channel = &opl->P_CH[index];
+    const int feedback = (value >> 1) & 7;
+    channel->FB = feedback ? 9 - feedback : 0;
+    channel->CON = value & 1;
+    update_channel_routing(channel);
+}
+
 /* Write an OPL register. */
 static void OPLWriteReg(FM_OPL *OPL, int r, int v)
 {
-	OPL_CH *CH;
-	int slot;
-
 	switch(r&0xe0)
 	{
 	case 0x00: /* 00-1f:controll */
 		switch(r&0x1f)
 		{
 		case 0x01:
-			/* wave selector enable */
-			if(OPL->type&OPL_TYPE_WAVESEL)
-			{
-				OPL->wavesel = v&0x20;
-				if(!OPL->wavesel)
-				{
-					/* preset compatible mode */
-					int c;
-					for(c=0;c<OPL->max_ch;c++)
-					{
-						OPL->P_CH[c].SLOT[SLOT1].wavetable = &shared_tables->waveforms[0];
-						OPL->P_CH[c].SLOT[SLOT2].wavetable = &shared_tables->waveforms[0];
-					}
-				}
-			}
+			write_waveform_enable(OPL, v);
 			return;
 		case 0x02:	/* Timer 1 */
 			OPL->T[0] = (256-v)*4;
@@ -903,25 +934,12 @@ static void OPLWriteReg(FM_OPL *OPL, int r, int v)
 #endif
 		}
 		break;
-	case 0x20:	/* am,vib,ksr,eg type,mul */
-		slot = slot_array[r&0x1f];
-		if(slot == -1) return;
-		set_mul(OPL,slot,v);
-		return;
+	case 0x20:
 	case 0x40:
-		slot = slot_array[r&0x1f];
-		if(slot == -1) return;
-		set_ksl_tl(OPL,slot,v);
-		return;
 	case 0x60:
-		slot = slot_array[r&0x1f];
-		if(slot == -1) return;
-		set_ar_dr(OPL,slot,v);
-		return;
 	case 0x80:
-		slot = slot_array[r&0x1f];
-		if(slot == -1) return;
-		set_sl_rr(OPL,slot,v);
+	case 0xe0:
+		write_operator_register(OPL, r, v);
 		return;
 	case 0xa0: /* frequency/key-on, or rhythm control */
 		if (r == 0xbd)
@@ -930,25 +948,7 @@ static void OPLWriteReg(FM_OPL *OPL, int r, int v)
 			write_frequency_register(OPL, r, v);
 		return;
 	case 0xc0:
-		/* FB,C */
-		if( (r&0x0f) > 8) return;
-		CH = &OPL->P_CH[r&0x0f];
-		{
-		int feedback = (v>>1)&7;
-		CH->FB   = feedback ? (8+1) - feedback : 0;
-		CH->CON = v&1;
-		set_algorythm(CH);
-		}
-		return;
-	case 0xe0: /* wave type */
-		slot = slot_array[r&0x1f];
-		if(slot == -1) return;
-		CH = &OPL->P_CH[slot/2];
-		if(OPL->wavesel)
-		{
-			/* LOG(LOG_INF,("OPL SLOT %d wave select %d\n",slot,v&3)); */
-			CH->SLOT[slot&1].wavetable = &shared_tables->waveforms[(v&0x03)*SIN_ENT];
-		}
+		write_channel_routing(OPL, r, v);
 		return;
 	}
 }
