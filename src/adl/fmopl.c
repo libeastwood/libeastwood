@@ -762,12 +762,94 @@ static void OPL_initalize(FM_OPL *OPL)
 	OPL->vibIncr = OPL->rate ? (double)VIB_ENT*(1<<VIB_SHIFT) / OPL->rate * 6.4 * ((double)OPL->clock/3600000) : 0;
 }
 
-/* ---------- write a OPL registers ---------- */
+/* Melodic keys and the bass drum both gate a pair of operators. */
+static void set_channel_gate(OPL_CH *channel, int on)
+{
+    if (on) {
+        channel->op1_out[0] = channel->op1_out[1] = 0;
+        OPL_KEYON(&channel->SLOT[SLOT1]);
+        OPL_KEYON(&channel->SLOT[SLOT2]);
+    } else {
+        OPL_KEYOFF(&channel->SLOT[SLOT1]);
+        OPL_KEYOFF(&channel->SLOT[SLOT2]);
+    }
+}
+
+static void write_rhythm_register(FM_OPL *opl, int value)
+{
+    static const struct {
+        UINT8 mask;
+        UINT8 channel;
+        UINT8 slot;
+    } percussion[] = {
+        {0x08, 7, SLOT2}, /* snare drum */
+        {0x04, 8, SLOT1}, /* tom-tom */
+        {0x02, 8, SLOT2}, /* top cymbal */
+        {0x01, 7, SLOT1}, /* hi-hat */
+    };
+    const UINT8 changed = opl->rythm ^ value;
+    opl->ams_table = &AMS_TABLE[value & 0x80 ? AMS_ENT : 0];
+    opl->vib_table = &VIB_TABLE[value & 0x40 ? VIB_ENT : 0];
+    opl->rythm = value & 0x3f;
+    if (!(opl->rythm & 0x20))
+        return;
+
+    if (changed & 0x10)
+        set_channel_gate(&opl->P_CH[6], value & 0x10);
+
+    for (size_t i = 0; i < sizeof(percussion) / sizeof(percussion[0]); ++i) {
+        const UINT8 mask = percussion[i].mask;
+        if (changed & mask) {
+            OPL_SLOT *slot = &opl->P_CH[percussion[i].channel].SLOT[percussion[i].slot];
+            if (value & mask)
+                OPL_KEYON(slot);
+            else
+                OPL_KEYOFF(slot);
+        }
+    }
+}
+
+static void write_frequency_register(FM_OPL *opl, int reg, int value)
+{
+    const int channel_index = reg & 0x0f;
+    UINT32 block_fnum;
+    OPL_CH *channel;
+    if (channel_index > 8)
+        return;
+
+    channel = &opl->P_CH[channel_index];
+    if (!(reg & 0x10)) {
+        /* A0-A8: low frequency byte. */
+        block_fnum = (channel->block_fnum & 0x1f00) | value;
+    } else {
+        /* B0-B8: upper frequency bits, octave, and key-on edge. */
+        const int keyon = (value >> 5) & 1;
+        block_fnum = ((value & 0x1f) << 8) | (channel->block_fnum & 0xff);
+        if (channel->keyon != keyon) {
+            channel->keyon = keyon;
+            set_channel_gate(channel, keyon);
+        }
+    }
+
+    if (channel->block_fnum != block_fnum) {
+        const int block_shift = 7 - (block_fnum >> 10);
+        const int fnum = block_fnum & 0x3ff;
+        channel->block_fnum = block_fnum;
+        channel->ksl_base = KSL_TABLE[block_fnum >> 6];
+        channel->fc = opl->FN_TABLE[fnum] >> block_shift;
+        channel->kcode = block_fnum >> 9;
+        if ((opl->mode & 0x40) && (block_fnum & 0x100))
+            channel->kcode |= 1;
+        CALC_FCSLOT(opl, channel, &channel->SLOT[SLOT1]);
+        CALC_FCSLOT(opl, channel, &channel->SLOT[SLOT2]);
+    }
+}
+
+/* Write an OPL register. */
 static void OPLWriteReg(FM_OPL *OPL, int r, int v)
 {
 	OPL_CH *CH;
 	int slot;
-	UINT32 block_fnum;
 
 	switch(r&0xe0)
 	{
@@ -898,103 +980,11 @@ static void OPLWriteReg(FM_OPL *OPL, int r, int v)
 		if(slot == -1) return;
 		set_sl_rr(OPL,slot,v);
 		return;
-	case 0xa0:
-		switch(r)
-		{
-		case 0xbd:
-			/* amsep,vibdep,r,bd,sd,tom,tc,hh */
-			{
-			UINT8 rkey = OPL->rythm^v;
-			OPL->ams_table = &AMS_TABLE[v&0x80 ? AMS_ENT : 0];
-			OPL->vib_table = &VIB_TABLE[v&0x40 ? VIB_ENT : 0];
-			OPL->rythm  = v&0x3f;
-			if(OPL->rythm&0x20)
-			{
-#if 0
-				usrintf_showmessage("OPL Rythm mode select");
-#endif
-				/* BD key on/off */
-				if(rkey&0x10)
-				{
-					if(v&0x10)
-					{
-						OPL->P_CH[6].op1_out[0] = OPL->P_CH[6].op1_out[1] = 0;
-						OPL_KEYON(&OPL->P_CH[6].SLOT[SLOT1]);
-						OPL_KEYON(&OPL->P_CH[6].SLOT[SLOT2]);
-					}
-					else
-					{
-						OPL_KEYOFF(&OPL->P_CH[6].SLOT[SLOT1]);
-						OPL_KEYOFF(&OPL->P_CH[6].SLOT[SLOT2]);
-					}
-				}
-				/* SD key on/off */
-				if(rkey&0x08)
-				{
-					if(v&0x08) OPL_KEYON(&OPL->P_CH[7].SLOT[SLOT2]);
-					else       OPL_KEYOFF(&OPL->P_CH[7].SLOT[SLOT2]);
-				}/* TAM key on/off */
-				if(rkey&0x04)
-				{
-					if(v&0x04) OPL_KEYON(&OPL->P_CH[8].SLOT[SLOT1]);
-					else       OPL_KEYOFF(&OPL->P_CH[8].SLOT[SLOT1]);
-				}
-				/* TOP-CY key on/off */
-				if(rkey&0x02)
-				{
-					if(v&0x02) OPL_KEYON(&OPL->P_CH[8].SLOT[SLOT2]);
-					else       OPL_KEYOFF(&OPL->P_CH[8].SLOT[SLOT2]);
-				}
-				/* HH key on/off */
-				if(rkey&0x01)
-				{
-					if(v&0x01) OPL_KEYON(&OPL->P_CH[7].SLOT[SLOT1]);
-					else       OPL_KEYOFF(&OPL->P_CH[7].SLOT[SLOT1]);
-				}
-			}
-			}
-			return;
-		}
-		/* keyon,block,fnum */
-		if( (r&0x0f) > 8) return;
-		CH = &OPL->P_CH[r&0x0f];
-		if(!(r&0x10))
-		{	/* a0-a8 */
-			block_fnum  = (CH->block_fnum&0x1f00) | v;
-		}
+	case 0xa0: /* frequency/key-on, or rhythm control */
+		if (r == 0xbd)
+			write_rhythm_register(OPL, v);
 		else
-		{	/* b0-b8 */
-			int keyon = (v>>5)&1;
-			block_fnum = ((v&0x1f)<<8) | (CH->block_fnum&0xff);
-			if(CH->keyon != keyon)
-			{
-				if( (CH->keyon=keyon) )
-				{
-					CH->op1_out[0] = CH->op1_out[1] = 0;
-					OPL_KEYON(&CH->SLOT[SLOT1]);
-					OPL_KEYON(&CH->SLOT[SLOT2]);
-				}
-				else
-				{
-					OPL_KEYOFF(&CH->SLOT[SLOT1]);
-					OPL_KEYOFF(&CH->SLOT[SLOT2]);
-				}
-			}
-		}
-		/* update */
-		if(CH->block_fnum != block_fnum)
-		{
-			int blockRv = 7-(block_fnum>>10);
-			int fnum   = block_fnum&0x3ff;
-			CH->block_fnum = block_fnum;
-
-			CH->ksl_base = KSL_TABLE[block_fnum>>6];
-			CH->fc = OPL->FN_TABLE[fnum]>>blockRv;
-			CH->kcode = CH->block_fnum>>9;
-			if( (OPL->mode&0x40) && CH->block_fnum&0x100) CH->kcode |=1;
-			CALC_FCSLOT(OPL,CH,&CH->SLOT[SLOT1]);
-			CALC_FCSLOT(OPL,CH,&CH->SLOT[SLOT2]);
-		}
+			write_frequency_register(OPL, r, v);
 		return;
 	case 0xc0:
 		/* FB,C */
