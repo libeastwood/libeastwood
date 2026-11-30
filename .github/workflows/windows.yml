@@ -72,3 +72,8 @@ jobs:
             -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON
           cmake --build consumer --parallel 2
           ./consumer/eastwood-cmake-consumer.exe
+          cmake -S "$src/test/installed-cmake-consumer" -B consumer-config -G Ninja \
+            -DCMAKE_PREFIX_PATH="$prefix" -DEASTWOOD_TEST_CONFIG=ON \
+            -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON
+          cmake --build consumer-config --parallel 2
+          ./consumer-config/eastwood-cmake-consumer.exe

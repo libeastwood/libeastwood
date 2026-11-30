@@ -71,6 +71,11 @@ jobs:
             -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON
           cmake --build "$consumer" --parallel 2
           "$consumer/eastwood-cmake-consumer"
+          cmake -S "$GITHUB_WORKSPACE/test/installed-cmake-consumer" -B "$consumer-config" \
+            -DCMAKE_PREFIX_PATH="$install" -DEASTWOOD_TEST_CONFIG=ON \
+            -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON
+          cmake --build "$consumer-config" --parallel 2
+          "$consumer-config/eastwood-cmake-consumer"
 
   ubsan:
     name: GNU++26 undefined behavior checks

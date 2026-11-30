@@ -77,6 +77,22 @@ INSTALL( FILES ${LIBEASTWOOD_SOURCE_DIR}/cmake/modules/FindLibEastwood.cmake DES
 
 ADD_SUBDIRECTORY( src )
 ADD_SUBDIRECTORY( include )
+
+include(CMakePackageConfigHelpers)
+set(eastwood_config_dir "${CMAKE_INSTALL_LIBDIR}/cmake/LibEastwood")
+configure_package_config_file(cmake/LibEastwoodConfig.cmake.in
+    "${CMAKE_CURRENT_BINARY_DIR}/LibEastwoodConfig.cmake"
+    INSTALL_DESTINATION "${eastwood_config_dir}")
+write_basic_package_version_file(
+    "${CMAKE_CURRENT_BINARY_DIR}/LibEastwoodConfigVersion.cmake"
+    VERSION "${PROJECT_VERSION}" COMPATIBILITY SameMajorVersion)
+install(FILES
+    "${CMAKE_CURRENT_BINARY_DIR}/LibEastwoodConfig.cmake"
+    "${CMAKE_CURRENT_BINARY_DIR}/LibEastwoodConfigVersion.cmake"
+    DESTINATION "${eastwood_config_dir}")
+install(EXPORT LibEastwoodTargets NAMESPACE LibEastwood::
+    DESTINATION "${eastwood_config_dir}")
+
 INCLUDE(CTest)
 IF(BUILD_TESTING)
   ADD_SUBDIRECTORY(test)
