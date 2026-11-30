@@ -110,7 +110,7 @@ public:
 	
 	
 private:
-	IStream &_stream;
+	std::istream &_stream;
 	CommentEntry *FirstLine;
 	SectionEntry *SectionRoot;
 	

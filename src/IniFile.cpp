@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <iostream>
 
 #include "eastwood/StdDef.h"
@@ -9,14 +10,9 @@ namespace eastwood {
 
 // public methods
 
-/// Constructor for reading the INI-File from a file.
-/**
-	This constructor reads the INI-File from the file specified by filename. The file opened in readonly-mode. After
-	reading the file is closed immediately. If the file does not exist, it is treated as empty.
-	\param	filename	The file to be opened.
-*/
+/// Reads the INI contents from the stream's current position.
 IniFile::IniFile(std::istream &stream) :
-    _stream(reinterpret_cast<IStream&>(stream))
+    _stream(stream)
 {
 	FirstLine = nullptr;
 	SectionRoot = nullptr;
@@ -440,27 +436,11 @@ void IniFile::readFile()
 	SectionEntry *newSectionEntry;
 	KeyEntry *newKeyEntry;
 	
-	bool readfinished = false;
-	
-	while(!readfinished) {
-		lineNum++;
-		
-		completeLine = "";
-		uint8_t tmp;
-		
-		size_t size = _stream.sizeg();
-		while(static_cast<uint32_t>(_stream.tellg()) < size-1) {
-			tmp = _stream.get();
-			if(static_cast<uint32_t>(_stream.tellg()) == size-1) {
-				readfinished = true;
-				break;
-			} else if(tmp == '\n') {
-				break;
-			} else if(tmp != '\r') {
-				completeLine += tmp;
-			}
-		}
-		
+	while (std::getline(_stream, completeLine)) {
+		++lineNum;
+		// Keep the existing carriage-return normalization for DOS files.
+		std::erase(completeLine, '\r');
+
 		const uint8_t *line = reinterpret_cast<const uint8_t*>(completeLine.c_str());
 		SyntaxError = false;
 		int ret;

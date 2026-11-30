@@ -26,6 +26,10 @@ add_executable(eastwood-adl-playback-test adl_playback_test.cpp)
 target_link_libraries(eastwood-adl-playback-test PRIVATE eastwood)
 add_test(NAME adl-stereo-playback COMMAND eastwood-adl-playback-test)
 
+add_executable(eastwood-ini-test ini_test.cpp)
+target_link_libraries(eastwood-ini-test PRIVATE eastwood)
+add_test(NAME ini-stream-roundtrip COMMAND eastwood-ini-test)
+
 # Use stand-in C entry points to exercise wrapper allocation failure paths.
 add_executable(eastwood-opl-ownership-test opl_ownership_test.cpp
     ${LIBEASTWOOD_SOURCE_DIR}/src/adl/emuopl.cpp)
