@@ -1,7 +1,6 @@
-// TODO: This is *very* crude for now, need to figure out some neat way for
-// 	 python to deal with C++ streams ...
-#include <istream>
+#include <memory>
 #include <sstream>
+#include <stdexcept>
 #include "eastwood/StdDef.h"
 
 #include "pyeastwood.h"
@@ -18,73 +17,69 @@ using namespace eastwood;
 static int
 EmcFile_init(Py_EmcFile *self, PyObject *args)
 {
-    Py_buffer pdata;
-    int mode;
-    if (!PyArg_ParseTuple(args, "y*C", &pdata, &mode))
-	return -1;
-
+    struct Buffer {
+        Py_buffer view{};
+        ~Buffer() { if (view.obj) PyBuffer_Release(&view); }
+    } data;
+    Py_UCS4 mode;
+    if (!PyArg_ParseTuple(args, "y*C", &data.view, &mode))
+        return -1;
     if (mode != 'a' && mode != 'd') {
-        PyBuffer_Release(&pdata);
         PyErr_SetString(PyExc_ValueError, "expected mode 'a' or 'd'");
         return -1;
     }
-    self->mode = static_cast<char>(mode);
-    self->input = new std::istream(new std::stringbuf(std::string(reinterpret_cast<char*>(pdata.buf), pdata.len)));
-    if(!self->input->good()) {
-	PyErr_SetFromErrno(PyExc_IOError);
-	goto error;
-    }
-
-    self->output = new std::ostream(new std::stringbuf());
-    if(!self->output->good()) {
-	PyErr_SetFromErrno(PyExc_IOError);
-	goto error;
-    }
 
     try {
-	switch(self->mode) {
-	    case 'a':
-		self->emcFile = new EmcFileAssemble(*self->input, *self->output);
-		break;
-	    case 'd':
-		self->emcFile = new EmcFileDisassemble(*self->input, *self->output);
-		break;
-	    default:
-		PyErr_Format(PyExc_ValueError, "invalid mode: %c!", self->mode);
-		goto error;
-		break;
-	}
+        std::istringstream input(std::string(static_cast<const char*>(data.view.buf),
+                                             static_cast<std::size_t>(data.view.len)),
+                                 std::ios::binary);
+        std::ostringstream output(std::ios::binary);
+        std::unique_ptr<EmcFileBase> converter;
+        if (mode == 'a')
+            converter = std::make_unique<EmcFileAssemble>(input, output);
+        else
+            converter = std::make_unique<EmcFileDisassemble>(input, output);
 
-	if(!self->emcFile->execute()) {
-	    PyErr_Format(PyExc_ValueError, "Failed at line: %lu!", self->emcFile->labelCountGet());
-	    goto error;
-	}
-    } catch(Exception e) {
-	PyErr_Format(PyExc_Exception, "%s: %s", e.getLocation().c_str(), e.getMessage().c_str());
-	goto error;
+        if (!converter->execute()) {
+            PyErr_Format(PyExc_ValueError, "Failed at line: %zu!", converter->labelCountGet());
+            return -1;
+        }
+
+        const char* scriptType;
+        switch (converter->type()) {
+        case script_BUILD: scriptType = "BUILD"; break;
+        case script_UNIT: scriptType = "UNIT"; break;
+        case script_TEAM: scriptType = "TEAM"; break;
+        default:
+            PyErr_Format(PyExc_TypeError, "invalid type: %d!", static_cast<int>(converter->type()));
+            return -1;
+        }
+
+        const auto bytes = output.view();
+        if (bytes.size() > static_cast<std::size_t>(PY_SSIZE_T_MAX)) {
+            PyErr_SetString(PyExc_OverflowError, "EMC result is too large for Python bytes");
+            return -1;
+        }
+        auto* result = PyBytes_FromStringAndSize(bytes.data(), static_cast<Py_ssize_t>(bytes.size()));
+        if (!result)
+            return -1;
+        auto* type = PyUnicode_FromString(scriptType);
+        if (!type) {
+            Py_DECREF(result);
+            return -1;
+        }
+
+        Py_XSETREF(self->result, result);
+        Py_XSETREF(self->type, type);
+        self->mode = static_cast<char>(mode);
+        return 0;
+    } catch (const Exception& error) {
+        PyErr_Format(PyExc_ValueError, "%s: %s", error.getLocation().c_str(), error.getMessage().c_str());
+    } catch (const std::bad_alloc&) {
+        PyErr_NoMemory();
+    } catch (const std::exception& error) {
+        PyErr_SetString(PyExc_RuntimeError, error.what());
     }
-
-    switch(self->emcFile->type()) {
-	case script_BUILD:
-	    self->type = PyUnicode_FromString("BUILD");
-	    break;
-	case script_UNIT:
-	    self->type = PyUnicode_FromString("UNIT");
-	    break;
-	case script_TEAM:
-	    self->type = PyUnicode_FromString("TEAM");
-	    break;
-	default:
-	    PyErr_Format(PyExc_TypeError, "invalid type: %d!", self->emcFile->type());
-	    goto error;
-	    break;
-    }
-
-    PyBuffer_Release(&pdata);
-    return 0;
-
-error:
-    PyBuffer_Release(&pdata);
     return -1;
 }
 
@@ -94,9 +89,7 @@ EmcFile_alloc(PyTypeObject *type, Py_ssize_t nitems)
     Py_EmcFile *self = (Py_EmcFile *)PyType_GenericAlloc(type, nitems);
     if (!self)
         return nullptr;
-    self->input = nullptr;
-    self->output = nullptr;
-    self->emcFile = nullptr;
+    self->result = nullptr;
     self->mode = 0;
     self->type = nullptr;
 
@@ -106,16 +99,7 @@ EmcFile_alloc(PyTypeObject *type, Py_ssize_t nitems)
 static void
 EmcFile_dealloc(Py_EmcFile *self)
 {
-    if(self->emcFile)
-    	delete self->emcFile;
-    if(self->input) {
-	delete self->input->rdbuf();
-    	delete self->input;
-    }
-    if(self->output) {
-	delete self->output->rdbuf();
-    	delete self->output;
-    }
+    Py_XDECREF(self->result);
     Py_XDECREF(self->type);
     Py_TYPE(self)->tp_free((PyObject *)self);
 }
@@ -123,8 +107,12 @@ EmcFile_dealloc(Py_EmcFile *self)
 static PyObject *
 EmcFile_get(Py_EmcFile *self)
 {
-    std::string buf = ((std::stringbuf*)self->output->rdbuf())->str();
-    return PyBytes_FromStringAndSize(buf.c_str(), buf.size());
+    if (!self->result) {
+        PyErr_SetString(PyExc_RuntimeError, "EmcFile is not initialized");
+        return nullptr;
+    }
+    Py_INCREF(self->result);
+    return self->result;
 }
 
 static PyMethodDef EmcFile_methods[] = {
