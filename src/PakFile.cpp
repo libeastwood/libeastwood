@@ -1,4 +1,6 @@
+#include <exception>
 #include <filesystem>
+#include <string>
 #include <limits>
 #include <memory>
 
@@ -153,8 +155,31 @@ void PakFile::open(std::string fileName, std::ios::openmode mode)
         if(_mode & std::ios::trunc)
             std::ios::init(new std::stringbuf(_mode));
         else {
-            std::string buffer(_currentFile->second.second, 0);
-            if (!buffer.empty() && !_stream.read(buffer.data(), buffer.size()))
+            std::string buffer;
+            const auto size = _currentFile->second.second;
+            bool complete = true;
+            if (size) {
+#if defined(__cpp_lib_string_resize_and_overwrite) && __cpp_lib_string_resize_and_overwrite >= 202110L
+                // Reading fills the entire buffer; there is no need to zero it first.
+                std::exception_ptr failure;
+                buffer.resize_and_overwrite(size, [&](char* data, std::size_t count) noexcept {
+                    try {
+                        complete = static_cast<bool>(_stream.read(data, count));
+                    } catch (...) {
+                        // The callback must not throw, but callers can enable stream exceptions.
+                        complete = false;
+                        failure = std::current_exception();
+                    }
+                    return complete ? count : std::size_t{0};
+                });
+                if (failure)
+                    std::rethrow_exception(failure);
+#else
+                buffer.resize(size);
+                complete = static_cast<bool>(_stream.read(buffer.data(), size));
+#endif
+            }
+            if (!complete)
                 throw FileException(LOG_ERROR, "PakFile::open", fileName, "Could not read PAK member");
             std::ios::init(new std::stringbuf(std::move(buffer), _mode));
         }
