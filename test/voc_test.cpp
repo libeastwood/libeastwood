@@ -13,6 +13,10 @@ bool explicitRatePcm()
     data.append("\x09\x0f\x00\x00", 4); // Type 9, 12-byte header and 3 samples.
     data.append("\x22\x56\x00\x00\x08\x01\x00\x00\x00\x00\x00\x00", 12);
     data.append("\x10\x80\xf0", 3);
+    // A marker and a NUL-terminated annotation must not change or end PCM.
+    data.append("\x04\x02\x00\x00\x34\x12", 6);
+    data.append("\x05\x08\x00\x00", 4);
+    data.append("Take 12", 8);
     data.append("\x02\x01\x00\x00\x18\x00", 6); // Continue, then terminate.
 
     std::istringstream input(data, std::ios::binary);
