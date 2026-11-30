@@ -35,10 +35,22 @@ Surface_dealloc(Py_Surface *self)
     Py_TYPE(self)->tp_free(reinterpret_cast<PyObject*>(self));
 }
 
+static int
+Surface_getbuffer(PyObject *object, Py_buffer *view, int flags)
+{
+    const auto *self = reinterpret_cast<const Py_Surface*>(object);
+    const auto pixels = std::as_const(*self->surface).pixels();
+    // PyBuffer_FillInfo pins the exporting Surface until the view is released.
+    return PyBuffer_FillInfo(view, object, const_cast<uint8_t*>(pixels.data()),
+                             static_cast<Py_ssize_t>(pixels.size()), 1, flags);
+}
+
+static PyBufferProcs Surface_buffer = {Surface_getbuffer, nullptr};
+
 PyDoc_STRVAR(Surface_getPixels__doc__,
 "getPixels() -> bytes\n\
 \n\
-Returns the pixel buffer from memory (mainly for debugging).\n\
+Returns a copy of the pixel bytes. Use memoryview(surface) for a read-only view.\n\
 ");
 
 static PyObject *
@@ -121,6 +133,7 @@ PyTypeObject Surface_Type = [] {
     type.tp_basicsize = sizeof(Py_Surface);
     type.tp_dealloc = (destructor)Surface_dealloc;
     type.tp_flags = Py_TPFLAGS_DEFAULT;
+    type.tp_as_buffer = &Surface_buffer;
     type.tp_methods = Surface_methods;
     type.tp_members = Surface_members;
     type.tp_alloc = PyType_GenericAlloc;

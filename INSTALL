@@ -93,3 +93,7 @@ In C++, Surface::pixels() and Surface::row(y) return borrowed byte spans.
 A const Surface returns read-only spans. Rows are top-down and contain
 pitch() bytes; row(y) throws std::out_of_range for an invalid index. Views
 must not outlive the surface or be kept across assignment or moves.
+
+In Python, memoryview(surface) borrows the packed pixel bytes without a
+copy. The read-only byte view keeps its Surface alive; use getPixels()
+when you need an independent bytes copy.
