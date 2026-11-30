@@ -1,0 +1,40 @@
+#include "eastwood/Palette.h"
+
+#include <iostream>
+#include <sstream>
+#include <string>
+
+int main()
+{
+    eastwood::Palette palette(513); // Two full chunks and one remaining color.
+    std::string full, sixBit;
+    for (uint16_t i = 0; i < palette.size(); ++i) {
+        const auto r = static_cast<uint8_t>(i * 17);
+        const auto g = static_cast<uint8_t>(i * 31);
+        const auto b = static_cast<uint8_t>(i * 79);
+        palette[i] = {r, g, b, 255};
+        for (auto value : {r, g, b}) {
+            full.push_back(static_cast<char>(value));
+            sixBit.push_back(static_cast<char>(value / 4));
+        }
+    }
+    std::ostringstream exact, reduced;
+    if (!palette.savePAL(exact, true) || !palette.savePAL(reduced) ||
+        exact.str() != full || reduced.str() != sixBit) {
+        std::cerr << "PAL export did not preserve RGB order, depth or chunk boundaries\n";
+        return 1;
+    }
+
+    std::ostream failed(nullptr);
+    if (palette.savePAL(failed)) {
+        std::cerr << "PAL export reported success on a failed output stream\n";
+        return 1;
+    }
+
+    eastwood::Palette empty(0);
+    std::ostringstream output;
+    if (!empty.savePAL(output) || !output.str().empty()) {
+        std::cerr << "Empty palette emitted unexpected bytes\n";
+        return 1;
+    }
+}
