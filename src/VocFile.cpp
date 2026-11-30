@@ -159,6 +159,7 @@ Sound VocFile::getSound()
     uint32_t vocBeginLoop = 0,
 	     vocEndLoop = 0;
     AudioFormat format = FMT_INVALID;
+    bool canContinuePcm = false;
     VocCode code = VOC_CODE_INVALID;
 
 
@@ -195,6 +196,15 @@ Sound VocFile::getSound()
             capacity = nextCapacity;
         }
         return buffer ? buffer.get() + size : nullptr;
+    };
+
+    const auto appendPcm = [&](uint32_t count) {
+        auto *output = appendSpace(count);
+        if (count && !_stream.read(reinterpret_cast<char*>(output), count))
+            throw Exception(LOG_ERROR, "VocFile", "Incomplete VOC PCM data");
+        size += count;
+        vocBeginLoop = size;
+        vocEndLoop = size;
     };
 
     for (;;) {
@@ -241,18 +251,16 @@ Sound VocFile::getSound()
                     format = FMT_U8;
                     len -= sizeof(pcmHeader);
 		}
-		//debug(9, "VOC Data Block: %d, %d, %d", rate, packing, len);
-		if (packing == 0) {
-		    auto* output = appendSpace(len);
-		    if (len && !_stream.read(reinterpret_cast<char*>(output), len))
-		        throw Exception(LOG_ERROR, "VocFile", "Incomplete VOC PCM data");
-		    size += len;
-		    vocBeginLoop = size;
-		    vocEndLoop = size;
-		} else {
-		    /*warning("VOC file packing %d unsupported", packing)*/;
-		}
+		canContinuePcm = packing == 0;
+		if (canContinuePcm)
+		    appendPcm(len);
 	    } break;
+
+            case VOC_CODE_CONT:
+                if (!canContinuePcm)
+                    throw Exception(LOG_ERROR, "VocFile", "VOC continuation without supported PCM data");
+                appendPcm(len);
+                break;
 
 	    case VOC_CODE_SILENCE: {
 		uint16_t silenceLength = readVocWord(_stream);
@@ -274,7 +282,6 @@ Sound VocFile::getSound()
 		size += length;
 	    } break;
 
-	    case VOC_CODE_CONT:
 	    case VOC_CODE_MARKER:
 	    case VOC_CODE_TEXT:
 	    case VOC_CODE_LOOPBEGIN:

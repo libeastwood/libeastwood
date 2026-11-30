@@ -12,16 +12,17 @@ bool explicitRatePcm()
     data.append("\x1a\x00\x14\x01\x1f\x11", 6);
     data.append("\x09\x0f\x00\x00", 4); // Type 9, 12-byte header and 3 samples.
     data.append("\x22\x56\x00\x00\x08\x01\x00\x00\x00\x00\x00\x00", 12);
-    data.append("\x10\x80\xf0\x00", 4);
+    data.append("\x10\x80\xf0", 3);
+    data.append("\x02\x01\x00\x00\x18\x00", 6); // Continue, then terminate.
 
     std::istringstream input(data, std::ios::binary);
     eastwood::VocFile file(input);
     const auto sound = file.getSound();
-    if (sound.size() != 3 || sound.frequency() != 22050 ||
+    if (sound.size() != 4 || sound.frequency() != 22050 ||
         sound.channels() != 1 || sound.format() != eastwood::FMT_U8)
         return false;
     const auto *samples = static_cast<uint8_t*>(sound);
-    return samples && samples[0] == 0x10 && samples[1] == 0x80 && samples[2] == 0xf0;
+    return samples && samples[0] == 0x10 && samples[1] == 0x80 && samples[2] == 0xf0 && samples[3] == 0x18;
 }
 
 bool wrappedPcm()
@@ -61,7 +62,7 @@ int main()
     };
     addPcm({}); // A zero-sample block must not require a buffer.
     addPcm({0x00, 0x40});
-    addPcm({0x80});
+    data.append("\x02\x01\x00\x00\x80", 5); // Continue legacy PCM.
     addPcm({0xc0, 0xff});
     std::string allSamples("\x00\x40\x80\xc0\xff", 5);
     // Decode enough ordinary blocks to exercise repeated buffer growth.
