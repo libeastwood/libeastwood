@@ -22,6 +22,8 @@
 #include "eastwood/adl/emuopl.h"
 #include "eastwood/adl/fmopl.h"
 
+#include <memory>
+
 namespace eastwood {
 
 CEmuopl::CEmuopl(int rate, bool bit16, bool usestereo)
@@ -45,84 +47,83 @@ CEmuopl::~CEmuopl()
   }
 }
 
+namespace {
+
+unsigned char toUnsigned8(short sample)
+{
+  return static_cast<unsigned char>((sample >> 8) ^ 0x80);
+}
+
+short mixMono(short left, short right)
+{
+  // Preserve the old per-channel rounding before adding the samples.
+  return static_cast<short>((left >> 1) + (right >> 1));
+}
+
+template<class Sample, class Convert>
+void writeMixedOutput(Sample *output, const short *left, const short *right,
+                      std::size_t frames, bool stereo, Convert convert)
+{
+  if (stereo) {
+    for (std::size_t i = 0; i < frames; ++i) {
+      output[2 * i] = convert(left[i]);
+      output[2 * i + 1] = convert(right[i]);
+    }
+  } else {
+    for (std::size_t i = 0; i < frames; ++i)
+      output[i] = convert(mixMono(left[i], right[i]));
+  }
+}
+
+} // namespace
+
 void CEmuopl::update(short *buf, int samples)
 {
-  int i;
+  if (samples <= 0 || (currType != TYPE_OPL2 && currType != TYPE_DUAL_OPL2))
+    return;
 
-  //ensure that our mix buffers are adequately sized
-  if(mixbufSamples < samples) {
-    if(mixbufSamples) { delete[] mixbuf0; delete[] mixbuf1; }
+  const auto frames = static_cast<std::size_t>(samples);
+  if (currType == TYPE_OPL2 && use16bit) {
+    YM3812UpdateOne(opl[0], buf, samples);
+    if (stereo) {
+      // Expand backwards so the unread mono samples remain intact.
+      for (std::size_t i = frames; i-- > 0;)
+        buf[2 * i] = buf[2 * i + 1] = buf[i];
+    }
+    return;
+  }
+
+  if (mixbufSamples < samples) {
+    auto left = std::make_unique_for_overwrite<short[]>(frames);
+    auto right = std::make_unique_for_overwrite<short[]>(frames);
+    if (mixbufSamples) {
+      delete[] mixbuf0;
+      delete[] mixbuf1;
+    }
+    mixbuf0 = left.release();
+    mixbuf1 = right.release();
     mixbufSamples = samples;
-
-    //*2 = make room for stereo, if we need it
-    mixbuf0 = new short[samples*2]; 
-    mixbuf1 = new short[samples*2];
   }
 
-  //data should be rendered to outbuf
-  //tempbuf should be used as a temporary buffer
-  //if we are supposed to generate 16bit output,
-  //then outbuf may point directly to the actual waveform output "buf"
-  //if we are supposed to generate 8bit output,
-  //then outbuf cannot point to "buf" (because there will not be enough room)
-  //and so it must point to a mixbuf instead--
-  //it will be reduced to 8bit and put in "buf" later
-  short *outbuf;
-  short *tempbuf=mixbuf0;
-  short *tempbuf2=mixbuf1;
-  if(use16bit) outbuf = buf;
-  else outbuf = mixbuf1;
-  //...there is a potentially confusing situation where mixbuf1 can be aliased.
-  //beware. it is a little loony.
-
-  //all of the following rendering code produces 16bit output
-
-  switch(currType) {
-  case TYPE_OPL2:
-    //for opl2 mode:
-    //render chip0 to the output buffer
-    YM3812UpdateOne(opl[0],outbuf,samples);
-
-    //if we are supposed to output stereo,
-    //then we need to dup the mono channel
-    if(stereo)
-      for(i=samples-1;i>=0;i--) {
-	outbuf[i*2] = outbuf[i];
-	outbuf[i*2+1] = outbuf[i];
-      }
-    break;
-
-  case TYPE_OPL3:	// unsupported
-    break;
-
-  case TYPE_DUAL_OPL2:
-    //for dual opl2 mode:
-    //render each chip to a different tempbuffer
-    YM3812UpdateOne(opl[0],tempbuf2,samples);
-    YM3812UpdateOne(opl[1],tempbuf,samples);
-
-    //output stereo:
-    //then we need to interleave the two buffers
-    if(stereo){
-      //first, spread tempbuf's samples across left channel
-      //left channel
-      for(i=0;i<samples;i++)
-	outbuf[i*2] = tempbuf2[i];
-      //next, insert the samples from tempbuf2 into right channel
-      for(i=0;i<samples;i++)
-	outbuf[i*2+1] = tempbuf[i];
-    } else
-      //output mono:
-      //then we need to mix the two buffers into buf
-      for(i=0;i<samples;i++)
-	outbuf[i] = (tempbuf[i]>>1) + (tempbuf2[i]>>1);
-    break;
+  YM3812UpdateOne(opl[0], mixbuf0, samples);
+  if (currType == TYPE_DUAL_OPL2) {
+    YM3812UpdateOne(opl[1], mixbuf1, samples);
+    if (use16bit)
+      writeMixedOutput(buf, mixbuf0, mixbuf1, frames, stereo,
+                       [](short sample) { return sample; });
+    else
+      writeMixedOutput(reinterpret_cast<unsigned char*>(buf), mixbuf0, mixbuf1,
+                       frames, stereo, toUnsigned8);
+  } else {
+    auto *output = reinterpret_cast<unsigned char*>(buf);
+    for (std::size_t i = 0; i < frames; ++i) {
+      const auto sample = toUnsigned8(mixbuf0[i]);
+      if (stereo)
+        output[2 * i] = output[2 * i + 1] = sample;
+      else
+        output[i] = sample;
+    }
   }
-
-  //now reduce to 8bit if we need to
-  if(!use16bit)
-    for(i=0;i<(stereo ? samples*2 : samples);i++)
-      reinterpret_cast<char *>(buf)[i] = (outbuf[i] >> 8) ^ 0x80;
 }
 
 void CEmuopl::write(int reg, int val)
