@@ -181,17 +181,16 @@ static const INT32 SL_TABLE[16]={
 #undef SC
 
 #define TL_MAX (EG_ENT*2) /* limit(tl + ksr + envelope) + sinwave */
-/* TotalLevel : 48 24 12  6  3 1.5 0.75 (dB) */
-/* TL_TABLE[ 0      to TL_MAX          ] : plus  section */
-/* TL_TABLE[ TL_MAX to TL_MAX+TL_MAX-1 ] : minus section */
-static INT32 *TL_TABLE;
+/* One owner for the immutable tables shared by all live chips. Waveform
+ * entries point into the positive and negative halves of total_level. */
+typedef struct {
+    INT32 total_level[2 * TL_MAX];
+    INT32 *waveforms[4 * SIN_ENT];
+    INT32 amplitude[2 * AMS_ENT];
+    INT32 vibrato[2 * VIB_ENT];
+} OPLSharedTables;
 
-/* pointers to TL_TABLE with sinwave output offset */
-static INT32 **SIN_TABLE;
-
-/* LFO table */
-static INT32 *AMS_TABLE;
-static INT32 *VIB_TABLE;
+static OPLSharedTables *shared_tables;
 
 /* envelope output curve table */
 /* attack + decay + OFF */
@@ -212,8 +211,8 @@ static INT32 RATE_0[16]=
 
 /* -------------------- static state --------------------- */
 
-/* lock level of common table */
-static int num_lock = 0;
+/* Number of chips retaining the common tables, not a concurrency lock. */
+static int table_users;
 
 /* Legacy render cache. Keep these externally linked slot symbols for ABI
  * compatibility, but do not use them as rendering inputs. */
@@ -593,106 +592,75 @@ static void init_timetables( FM_OPL *OPL , int ARRATE , int DRRATE )
 #endif
 }
 
-/* ---------- generic table initialize ---------- */
-static int OPLOpenTable( void )
+static void build_total_level_table(INT32 *levels)
 {
-	int s,t;
-	double rate;
-	int i,j;
-	double pom;
-
-	/* allocate dynamic tables */
-	if( (TL_TABLE = malloc(TL_MAX*2*sizeof(INT32))) == NULL)
-		return 0;
-	if( (SIN_TABLE = malloc(SIN_ENT*4 *sizeof(INT32 *))) == NULL)
-	{
-		free(TL_TABLE);
-		return 0;
-	}
-	if( (AMS_TABLE = malloc(AMS_ENT*2 *sizeof(INT32))) == NULL)
-	{
-		free(TL_TABLE);
-		free(SIN_TABLE);
-		return 0;
-	}
-	if( (VIB_TABLE = malloc(VIB_ENT*2 *sizeof(INT32))) == NULL)
-	{
-		free(TL_TABLE);
-		free(SIN_TABLE);
-		free(AMS_TABLE);
-		return 0;
-	}
-	/* make total level table */
-	for (t = 0;t < EG_ENT-1 ;t++){
-		rate = ((1<<TL_BITS)-1)/pow(10,EG_STEP*t/20);	/* dB -> voltage */
-		TL_TABLE[       t] =  (int)rate;
-		TL_TABLE[TL_MAX+t] = -TL_TABLE[t];
-/*		LOG(LOG_INF,("TotalLevel(%3d) = %x\n",t,TL_TABLE[t]));*/
-	}
-	/* fill volume off area */
-	for ( t = EG_ENT-1; t < TL_MAX ;t++){
-		TL_TABLE[t] = TL_TABLE[TL_MAX+t] = 0;
-	}
-
-	/* make sinwave table (total level offet) */
-	/* degree 0 = degree 180                   = off */
-	SIN_TABLE[0] = SIN_TABLE[SIN_ENT/2]         = &TL_TABLE[EG_ENT-1];
-	for (s = 1;s <= SIN_ENT/4;s++){
-		pom = sin(2*PI*s/SIN_ENT); /* sin     */
-		pom = 20*log10(1/pom);	   /* decibel */
-		j = pom / EG_STEP;         /* TL_TABLE steps */
-
-        /* degree 0   -  90    , degree 180 -  90 : plus section */
-		SIN_TABLE[          s] = SIN_TABLE[SIN_ENT/2-s] = &TL_TABLE[j];
-        /* degree 180 - 270    , degree 360 - 270 : minus section */
-		SIN_TABLE[SIN_ENT/2+s] = SIN_TABLE[SIN_ENT  -s] = &TL_TABLE[TL_MAX+j];
-/*		LOG(LOG_INF,("sin(%3d) = %f:%f db\n",s,pom,(double)j * EG_STEP));*/
-	}
-	for (s = 0;s < SIN_ENT;s++)
-	{
-		SIN_TABLE[SIN_ENT*1+s] = s<(SIN_ENT/2) ? SIN_TABLE[s] : &TL_TABLE[EG_ENT];
-		SIN_TABLE[SIN_ENT*2+s] = SIN_TABLE[s % (SIN_ENT/2)];
-		SIN_TABLE[SIN_ENT*3+s] = (s/(SIN_ENT/4))&1 ? &TL_TABLE[EG_ENT] : SIN_TABLE[SIN_ENT*2+s];
-	}
-
-	/* envelope counter -> envelope output table */
-	for (i=0; i<EG_ENT; i++)
-	{
-		/* ATTACK curve */
-		pom = pow( ((double)(EG_ENT-1-i)/EG_ENT) , 8 ) * EG_ENT;
-		/* if( pom >= EG_ENT ) pom = EG_ENT-1; */
-		ENV_CURVE[i] = (int)pom;
-		/* DECAY ,RELEASE curve */
-		ENV_CURVE[(EG_DST>>ENV_BITS)+i]= i;
-	}
-	/* off */
-	ENV_CURVE[EG_OFF>>ENV_BITS]= EG_ENT-1;
-	/* make LFO ams table */
-	for (i=0; i<AMS_ENT; i++)
-	{
-		pom = (1.0+sin(2*PI*i/AMS_ENT))/2; /* sin */
-		AMS_TABLE[i]         = (1.0/EG_STEP)*pom; /* 1dB   */
-		AMS_TABLE[AMS_ENT+i] = (4.8/EG_STEP)*pom; /* 4.8dB */
-	}
-	/* make LFO vibrate table */
-	for (i=0; i<VIB_ENT; i++)
-	{
-		/* 100cent = 1seminote = 6% ?? */
-		pom = (double)VIB_RATE*0.06*sin(2*PI*i/VIB_ENT); /* +-100sect step */
-		VIB_TABLE[i]         = VIB_RATE + (pom*0.07); /* +- 7cent */
-		VIB_TABLE[VIB_ENT+i] = VIB_RATE + (pom*0.14); /* +-14cent */
-		/* LOG(LOG_INF,("vib %d=%d\n",i,VIB_TABLE[VIB_ENT+i])); */
-	}
-	return 1;
+    int t;
+    for (t = 0; t < EG_ENT - 1; ++t) {
+        const double rate = ((1 << TL_BITS) - 1) / pow(10, EG_STEP * t / 20);
+        levels[t] = (int)rate;
+        levels[TL_MAX + t] = -levels[t];
+    }
+    for (; t < TL_MAX; ++t)
+        levels[t] = levels[TL_MAX + t] = 0;
 }
 
-
-static void OPLCloseTable( void )
+static void build_waveform_table(OPLSharedTables *tables)
 {
-	free(TL_TABLE);
-	free(SIN_TABLE);
-	free(AMS_TABLE);
-	free(VIB_TABLE);
+    INT32 **waveforms = tables->waveforms;
+    INT32 *levels = tables->total_level;
+    /* Silence at 0 and 180 degrees, then fill the four quadrants. */
+    waveforms[0] = waveforms[SIN_ENT / 2] = &levels[EG_ENT - 1];
+    for (int s = 1; s <= SIN_ENT / 4; ++s) {
+        const double sine = sin(2 * PI * s / SIN_ENT);
+        const double decibels = 20 * log10(1 / sine);
+        const int level = decibels / EG_STEP;
+        waveforms[s] = waveforms[SIN_ENT / 2 - s] = &levels[level];
+        waveforms[SIN_ENT / 2 + s] = waveforms[SIN_ENT - s] = &levels[TL_MAX + level];
+    }
+    for (int s = 0; s < SIN_ENT; ++s) {
+        waveforms[SIN_ENT + s] = s < SIN_ENT / 2 ? waveforms[s] : &levels[EG_ENT];
+        waveforms[2 * SIN_ENT + s] = waveforms[s % (SIN_ENT / 2)];
+        waveforms[3 * SIN_ENT + s] =
+            (s / (SIN_ENT / 4)) & 1 ? &levels[EG_ENT] : waveforms[2 * SIN_ENT + s];
+    }
+}
+
+static void build_envelope_curve(void)
+{
+    for (int i = 0; i < EG_ENT; ++i) {
+        const double attack = pow((double)(EG_ENT - 1 - i) / EG_ENT, 8) * EG_ENT;
+        ENV_CURVE[i] = (int)attack;
+        ENV_CURVE[(EG_DST >> ENV_BITS) + i] = i;
+    }
+    ENV_CURVE[EG_OFF >> ENV_BITS] = EG_ENT - 1;
+}
+
+static void build_modulation_tables(OPLSharedTables *tables)
+{
+    for (int i = 0; i < AMS_ENT; ++i) {
+        const double amplitude = (1.0 + sin(2 * PI * i / AMS_ENT)) / 2;
+        tables->amplitude[i] = (1.0 / EG_STEP) * amplitude;
+        tables->amplitude[AMS_ENT + i] = (4.8 / EG_STEP) * amplitude;
+    }
+    for (int i = 0; i < VIB_ENT; ++i) {
+        const double vibrato = (double)VIB_RATE * 0.06 * sin(2 * PI * i / VIB_ENT);
+        tables->vibrato[i] = VIB_RATE + (vibrato * 0.07);
+        tables->vibrato[VIB_ENT + i] = VIB_RATE + (vibrato * 0.14);
+    }
+}
+
+static int open_shared_tables(void)
+{
+    OPLSharedTables *tables = malloc(sizeof(*tables));
+    if (!tables)
+        return 0;
+
+    build_total_level_table(tables->total_level);
+    build_waveform_table(tables);
+    build_envelope_curve();
+    build_modulation_tables(tables);
+    shared_tables = tables;
+    return 1;
 }
 
 /* CSM Key Controll */
@@ -759,8 +727,8 @@ static void write_rhythm_register(FM_OPL *opl, int value)
         {0x01, 7, SLOT1}, /* hi-hat */
     };
     const UINT8 changed = opl->rythm ^ value;
-    opl->ams_table = &AMS_TABLE[value & 0x80 ? AMS_ENT : 0];
-    opl->vib_table = &VIB_TABLE[value & 0x40 ? VIB_ENT : 0];
+    opl->ams_table = &shared_tables->amplitude[value & 0x80 ? AMS_ENT : 0];
+    opl->vib_table = &shared_tables->vibrato[value & 0x40 ? VIB_ENT : 0];
     opl->rythm = value & 0x3f;
     if (!(opl->rythm & 0x20))
         return;
@@ -870,8 +838,8 @@ static void OPLWriteReg(FM_OPL *OPL, int r, int v)
 					int c;
 					for(c=0;c<OPL->max_ch;c++)
 					{
-						OPL->P_CH[c].SLOT[SLOT1].wavetable = &SIN_TABLE[0];
-						OPL->P_CH[c].SLOT[SLOT2].wavetable = &SIN_TABLE[0];
+						OPL->P_CH[c].SLOT[SLOT1].wavetable = &shared_tables->waveforms[0];
+						OPL->P_CH[c].SLOT[SLOT2].wavetable = &shared_tables->waveforms[0];
 					}
 				}
 			}
@@ -982,35 +950,30 @@ static void OPLWriteReg(FM_OPL *OPL, int r, int v)
 		if(OPL->wavesel)
 		{
 			/* LOG(LOG_INF,("OPL SLOT %d wave select %d\n",slot,v&3)); */
-			CH->SLOT[slot&1].wavetable = &SIN_TABLE[(v&0x03)*SIN_ENT];
+			CH->SLOT[slot&1].wavetable = &shared_tables->waveforms[(v&0x03)*SIN_ENT];
 		}
 		return;
 	}
 }
 
-/* lock/unlock for common table */
-static int OPL_LockTable(void)
+static int retain_shared_tables(void)
 {
-	num_lock++;
-	if(num_lock>1) return 0;
-	/* first time */
-	cur_chip = NULL;
-	/* allocate total level table (128kb space) */
-	if( !OPLOpenTable() )
-	{
-		num_lock--;
-		return -1;
-	}
-	return 0;
+    if (table_users == 0) {
+        cur_chip = NULL;
+        if (!open_shared_tables())
+            return 0;
+    }
+    ++table_users;
+    return 1;
 }
 
-static void OPL_UnLockTable(void)
+static void release_shared_tables(void)
 {
-	if(num_lock) num_lock--;
-	if(num_lock) return;
-	/* last time */
-	cur_chip = NULL;
-	OPLCloseTable();
+    if (table_users == 0 || --table_users != 0)
+        return;
+    cur_chip = NULL;
+    free(shared_tables);
+    shared_tables = NULL;
 }
 
 #if BUILD_YM3812 || BUILD_YM3526 || BUILD_Y8950
@@ -1148,7 +1111,7 @@ void OPLResetChip(FM_OPL *OPL)
 		for(s = 0 ; s < 2 ; s++ )
 		{
 			/* wave table */
-			CH->SLOT[s].wavetable = &SIN_TABLE[0];
+			CH->SLOT[s].wavetable = &shared_tables->waveforms[0];
 			/* CH->SLOT[s].evm = ENV_MOD_RR; */
 			CH->SLOT[s].evc = EG_OFF;
 			CH->SLOT[s].eve = EG_OFF+1;
@@ -1178,7 +1141,7 @@ FM_OPL *OPLCreate(int type, int clock, int rate)
 	int state_size;
 	int max_ch = 9; /* normaly 9 channels */
 
-	if( OPL_LockTable() ==-1) return NULL;
+	if (!retain_shared_tables()) return NULL;
 	/* allocate OPL state space */
 	state_size  = sizeof(FM_OPL);
 	state_size += sizeof(OPL_CH)*max_ch;
@@ -1187,7 +1150,10 @@ FM_OPL *OPLCreate(int type, int clock, int rate)
 #endif
 	/* allocate memory block */
 	ptr = malloc(state_size);
-	if(ptr==NULL) return NULL;
+	if (ptr == NULL) {
+		release_shared_tables();
+		return NULL;
+	}
 	/* clear */
 	memset(ptr,0,state_size);
 	OPL        = (FM_OPL *)ptr; ptr+=sizeof(FM_OPL);
@@ -1228,6 +1194,8 @@ FM_OPL *OPLCreate(int type, int clock, int rate)
 /* ----------  Destroy one of vietual YM3812 ----------       */
 void OPLDestroy(FM_OPL *OPL)
 {
+    if (!OPL)
+        return;
 #ifdef OPL_OUTPUT_LOG
 	if(opl_dbg_fp)
 	{
@@ -1235,7 +1203,7 @@ void OPLDestroy(FM_OPL *OPL)
 		opl_dbg_fp = NULL;
 	}
 #endif
-	OPL_UnLockTable();
+	release_shared_tables();
 	free(OPL);
 }
 
