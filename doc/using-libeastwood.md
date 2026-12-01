@@ -1,0 +1,76 @@
+# Working with Westwood assets
+
+The command-line tool is `eastwood`; the Python extension is `pyeastwood`.
+See [INSTALL](../INSTALL) for build and installation instructions. Run
+`eastwood --help` to see the installed modes and `eastwood --pcx --help`
+(or another mode) to see its options.
+
+## Command line
+
+```sh
+eastwood --pcx INPUT.PCX --scale 2x -o OUTPUT.BMP
+eastwood --aud INPUT.AUD -o OUTPUT.WAV
+eastwood --xmi INPUT.XMI --count
+eastwood --xmi INPUT.XMI --index 0 -o OUTPUT.MID
+eastwood --iso DISC.ISO --list
+eastwood --isz DATA.Z --read SUBDIR/FILE.BIN > FILE.BIN
+```
+
+Track indices start at zero. PCX conversion works without `--scale` and
+uses the palette stored in the image. For PCX, AUD and XMI, you can also
+pass `ARCHIVE.PAK:MEMBER` instead of a standalone filename. Quote paths
+that contain spaces. For ISO and InstallShield, `--read` writes the named
+member's exact bytes to standard output; `--list` shows the names to use.
+
+## Python
+
+The file-format constructors below accept bytes-like data, not filenames.
+Use `Path.read_bytes()` for a standalone file.
+
+```python
+from pathlib import Path
+from pyeastwood import AudFile, PcxFile, XmiFile
+
+image = PcxFile(Path("INPUT.PCX").read_bytes()).getSurface()
+Path("OUTPUT.BMP").write_bytes(image.saveBMP())
+
+sound = AudFile(Path("INPUT.AUD").read_bytes()).getSound()
+Path("OUTPUT.WAV").write_bytes(sound.saveWAV())
+
+music = XmiFile(Path("INPUT.XMI").read_bytes())
+if len(music):
+    Path("OUTPUT.MID").write_bytes(music.saveMIDI(0))
+```
+
+The ISO and InstallShield readers take paths instead. Both expose
+`names()` and `read(name)` without extracting to disk:
+
+```python
+from pyeastwood import InstallShieldFile, IsoFile
+
+for archive in (IsoFile("DISC.ISO"), InstallShieldFile("DATA.Z")):
+    for name in archive.names():
+        print(name, len(archive.read(name)))
+```
+
+Additional Python operations:
+
+| Data | Operations |
+| --- | --- |
+| Indexed PCX and CPS | `Surface.savePCX()`, `Surface.saveCPS(embed_palette=True)` |
+| Dune II sprites and animations | `ShpFile.saveDuneSHP(frames)`, `WsaFile.saveDuneWSA(frames)` |
+| PAL | `PalFile(data).getPalette()`, `palette.savePAL()`; use `full_rgb=True` at both ends for exact 8-bit RGB |
+| TMP terrain | `TmpFile(data).getTile(index, palette)` or `.getSurface(palette)` for an atlas |
+| VQP blends | `VqpFile(data).getAverage(a, b)` or `VqpFile.fromPalette(palette, metric="redmean")` |
+| FNT fonts | `FntFile(data).measure(text_bytes)`; `.render(text_bytes, surface)` returns a drawn copy |
+| INI configuration | `IniFile(data).get(section, key)`, `.set(section, key, value)` and `.saveINI()` |
+
+## Scope
+
+- PCX reading and writing here is for 8-bit indexed images.
+- AUD supports 8-bit mono SND1 and 16-bit IMA ADPCM (mono and stereo).
+- ISO supports the primary ISO 9660 tree with 2048-byte sectors, not
+  Rock Ridge or Joliet names or multi-extent files.
+- InstallShield supports single-volume version 3 archives, not later CAB variants.
+- The WSA writer produces original Dune II WSA with an external palette.
+  The SHP writer targets Dune II rather than C&C SHP.
