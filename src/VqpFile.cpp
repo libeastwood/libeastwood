@@ -55,7 +55,10 @@ VqpFile::VqpFile(std::istream& stream) : _tableBytes(triangularBytes)
         throw Exception(LOG_ERROR, "VqpFile", "Incomplete VQP table data");
 }
 
-VqpFile::VqpFile(Palette palette) : _tableBytes(triangularBytes)
+VqpFile::VqpFile(Palette palette) : VqpFile(palette, VqpColorMetric::Rgb)
+{}
+
+VqpFile::VqpFile(const Palette& palette, VqpColorMetric metric) : _tableBytes(triangularBytes)
 {
     if (palette.size() != colors)
         throw Exception(LOG_ERROR, "VqpFile", "VQP generation requires a 256-color palette");
@@ -64,27 +67,48 @@ VqpFile::VqpFile(Palette palette) : _tableBytes(triangularBytes)
         rgb[index] = palette[index];
 
     _tables.resize(triangularBytes);
-    for (unsigned first = 0; first < colors; ++first) {
-        for (unsigned second = 0; second <= first; ++second) {
-            const auto r = (int{rgb[first].r} + rgb[second].r) / 2;
-            const auto g = (int{rgb[first].g} + rgb[second].g) / 2;
-            const auto b = (int{rgb[first].b} + rgb[second].b) / 2;
-            int bestDistance = std::numeric_limits<int>::max();
-            uint8_t best = 0;
-            for (unsigned candidate = 0; candidate < colors; ++candidate) {
-                const int dr = rgb[candidate].r - r;
-                const int dg = rgb[candidate].g - g;
-                const int db = rgb[candidate].b - b;
-                const int distance = dr * dr + dg * dg + db * db;
-                if (distance < bestDistance) {
-                    bestDistance = distance;
-                    best = static_cast<uint8_t>(candidate);
-                    if (distance == 0)
-                        break;
+    const auto generate = [&]<bool redMean> {
+        for (unsigned first = 0; first < colors; ++first) {
+            for (unsigned second = 0; second <= first; ++second) {
+                const auto r = (int{rgb[first].r} + rgb[second].r) / 2;
+                const auto g = (int{rgb[first].g} + rgb[second].g) / 2;
+                const auto b = (int{rgb[first].b} + rgb[second].b) / 2;
+                int bestDistance = std::numeric_limits<int>::max();
+                uint8_t best = 0;
+                for (unsigned candidate = 0; candidate < colors; ++candidate) {
+                    const int dr = rgb[candidate].r - r;
+                    const int dg = rgb[candidate].g - g;
+                    const int db = rgb[candidate].b - b;
+                    const int distance = [&] {
+                        if constexpr (redMean) {
+                            // Squared integer red-mean distance. The square root
+                            // in the original does not change candidate ordering.
+                            const int mean = (r + rgb[candidate].r) / 2;
+                            return ((512 + mean) * dr * dr >> 8) + 4 * dg * dg +
+                                   ((767 - mean) * db * db >> 8);
+                        }
+                        return dr * dr + dg * dg + db * db;
+                    }();
+                    if (distance < bestDistance) {
+                        bestDistance = distance;
+                        best = static_cast<uint8_t>(candidate);
+                        if (distance == 0)
+                            break;
+                    }
                 }
+                _tables[triangularIndex(first, second)] = best;
             }
-            _tables[triangularIndex(first, second)] = best;
         }
+    };
+    switch (metric) {
+    case VqpColorMetric::Rgb:
+        generate.operator()<false>();
+        break;
+    case VqpColorMetric::RedMean:
+        generate.operator()<true>();
+        break;
+    default:
+        throw std::invalid_argument("Unknown VQP color metric");
     }
 }
 

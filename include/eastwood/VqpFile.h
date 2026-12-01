@@ -10,6 +10,11 @@
 
 namespace eastwood {
 
+enum class VqpColorMetric {
+    Rgb,
+    RedMean,
+};
+
 // Indexed color blending tables used by Westwood video assets.
 class VqpFile {
 public:
@@ -17,6 +22,8 @@ public:
     explicit VqpFile(std::istream& stream);
     // Build one symmetric table using nearest RGB color with a stable tie break.
     explicit VqpFile(Palette palette);
+    // RedMean uses the channel weights from the OmniBlade codec branch.
+    VqpFile(const Palette& palette, VqpColorMetric metric);
 
     [[nodiscard]] std::size_t size() const noexcept;
     [[nodiscard]] uint8_t getAverage(uint8_t first, uint8_t second, std::size_t table = 0) const;
