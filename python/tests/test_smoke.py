@@ -1172,6 +1172,38 @@ class SmokeTest(unittest.TestCase):
                                  (channels, 11025, FMT_S16LE))
                 self.assertEqual(sound.getBuffer(), struct.pack(f"<{len(samples)}h", *samples))
 
+    def test_aud_cli_to_wav(self):
+        source = self.directory / "sound.aud"
+        output = self.directory / "sound.wav"
+        cases = (
+            (self.make_aud(1, 0, 22050, [(3, b"\x00\x80\xff")]),
+             (1, 22050, 1), b"\x00\x80\xff"),
+            (self.make_aud(99, 3, 11025, [(8, b"\x11\x99")]),
+             (2, 11025, 2), struct.pack("<4h", 2, -2, 4, -4)),
+        )
+        for data, metadata, pcm in cases:
+            with self.subTest(metadata=metadata):
+                source.write_bytes(data)
+                self.run_cli("--aud", source, "-o", output)
+                with wave.open(str(output), "rb") as wav:
+                    self.assertEqual((wav.getnchannels(), wav.getframerate(), wav.getsampwidth()),
+                                     metadata)
+                    self.assertEqual(wav.readframes(100), pcm)
+        self.assertEqual(self.run_cli("--aud", source, check=False).returncode, 2)
+        overwrite = self.run_cli("--aud", source, "-o", source, check=False)
+        self.assertEqual(overwrite.returncode, 2)
+        self.assertIn("cannot overwrite", overwrite.stderr)
+        self.assertEqual(source.read_bytes(), cases[-1][0])
+
+        archive = self.directory / "audio.pak"
+        self.run_cli("--pak", archive, "--add", source)
+        archived = f"{archive}:{source.name}"
+        packed = archive.read_bytes()
+        self.run_cli("--aud", archived, "-o", output)
+        self.assertEqual(output.read_bytes(), AudFile(cases[-1][0]).getSound().saveWAV())
+        self.assertEqual(self.run_cli("--aud", archived, "-o", archive, check=False).returncode, 2)
+        self.assertEqual(archive.read_bytes(), packed)
+
     def test_aud_buffer_ownership_and_reinitialization(self):
         data = bytearray(self.make_aud(1, 0, 22050, [(2, b"\x00\xff")]))
         aud = AudFile(memoryview(data))

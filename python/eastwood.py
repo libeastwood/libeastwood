@@ -508,19 +508,41 @@ class ArchiveReadOptionParser(SubOptionParser):
         sys.stdout.buffer.write(data)
 
 
-class VocOptionParser(SoundOptionParser):
-    def __init__(self, *args, **kwargs):
-        SoundOptionParser.__init__(self, *args, **kwargs)
-        self.add_option("--voc", help="VOC", dest="vocfile")
+class SoundFileOptionParser(SoundOptionParser):
+    def __init__(self, mode, decoder, *args, require_output=False, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.add_option(mode, dest="soundfile", metavar="FILE", help="audio source file")
+        self.decoder = decoder
+        self.require_output = require_output
 
     def process(self):
-        SoundOptionParser.process(self)
+        super().process()
+        if not self.options.soundfile or self.args:
+            self.error("specify one audio source file")
+        if self.require_output and not self.options.output:
+            self.error("AUD conversion requires --output")
 
-        f = openFile(self.options.vocfile)
-        voc = VocFile(f.read())
-        f.close()
+        source = openFile(self.options.soundfile)
+        try:
+            source_path = self.options.soundfile
+            if isinstance(source, PakFile):
+                source_path = source_path.rsplit(":", 1)[0]
+            if self.options.output and same_existing_file(source_path, self.options.output):
+                self.error("cannot overwrite the source audio file or archive")
+            self.sound = self.decoder(source.read()).getSound()
+        finally:
+            source.close()
 
-        self.sound = voc.getSound()
+
+class VocOptionParser(SoundFileOptionParser):
+    def __init__(self, *args, **kwargs):
+        super().__init__("--voc", VocFile, *args, **kwargs)
+
+
+class AudOptionParser(SoundFileOptionParser):
+    def __init__(self, *args, **kwargs):
+        super().__init__("--aud", AudFile, *args, require_output=True, **kwargs)
+
 
 def main(argv=None):
     argv = sys.argv if argv is None else argv
@@ -548,6 +570,7 @@ def main(argv=None):
             help="Options for EMC files")
     parser.add_option("--string", dest="string", action="store_true", default=False,
             help="Options for string files")
+    parser.add_option("--aud", action="store_true", help="Convert a Westwood AUD file to WAV")
     parser.add_option("--voc", dest="voc", action="store_true", default=False,
             help="Options for VOC files")
 
@@ -578,6 +601,8 @@ def main(argv=None):
         subParser = EmcOptionParser()
     elif options.string:
         subParser = StringOptionParser()
+    elif options.aud:
+        subParser = AudOptionParser()
     elif options.voc:
         subParser = VocOptionParser()
     else:
