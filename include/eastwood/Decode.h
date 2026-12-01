@@ -23,6 +23,8 @@ protected:
     static int decode80(IStream &input, uint8_t *image_out, uint32_t checksum);
     static void decode80(std::istream &input, std::span<uint8_t> output);
     static std::size_t decode80Size(std::istream &input, std::span<uint8_t> output);
+    static std::size_t decode80Size(std::istream &input, std::span<uint8_t> output,
+                                    std::size_t encodedBytes);
     static int decode40(const unsigned char *image_in, unsigned char *image_out);
     static std::size_t decode40(std::span<const uint8_t> input, std::span<uint8_t> output);
     void decode2(std::istream &stream, uint8_t *out, int size);
