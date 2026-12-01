@@ -8,6 +8,7 @@
 #include "pyemcfile.h"
 #include "pyfntfile.h"
 #include "pyicnfile.h"
+#include "pyinifile.h"
 #include "pyisofile.h"
 #include "pymapfile.h"
 #include "pypakfile.h"
@@ -49,7 +50,7 @@ PyInit_pyeastwood()
 
     PyTypeObject *types[] = {
         &AudFile_Type, &CpsFile_Type, &EmcFile_Type, &FntFile_Type, &IcnFile_Type,
-        &InstallShieldFile_Type, &IsoFile_Type, &MapFile_Type,
+        &IniFile_Type, &InstallShieldFile_Type, &IsoFile_Type, &MapFile_Type,
         &PakFile_Type, &Palette_Type, &PalFile_Type, &PcxFile_Type, &ShpFile_Type,
         &Sound_Type, &StringFile_Type, &Surface_Type, &TmpFile_Type, &VocFile_Type,
         &VqpFile_Type, &WsaFile_Type, &XmiFile_Type

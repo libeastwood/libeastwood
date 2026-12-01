@@ -46,7 +46,7 @@ The library currently supports the following:
 ** assembly & disassembly of EMC "script" format
 ** reading of FNT format for font rendering (C++ and Python FntFile)
 ** reading of DOS MZ format & various data structures used in DUNE2.EXE
-** reading and writing of Dune 2 INI format
+** reading and writing of Dune 2 INI files (C++ and Python IniFile)
 
 Full support for encoding to most of these formats is either planned or already
 in progress. Some of the formats also still lacks classes in the python

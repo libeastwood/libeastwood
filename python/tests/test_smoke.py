@@ -12,7 +12,7 @@ import tempfile
 import unittest
 import wave
 
-from pyeastwood import AudFile, FMT_U8, FntFile, InstallShieldFile, IsoFile, PcxFile, TmpFile, VqpFile, XmiFile, __version__
+from pyeastwood import AudFile, FMT_U8, FntFile, IniFile, InstallShieldFile, IsoFile, PcxFile, TmpFile, VqpFile, XmiFile, __version__
 from pyeastwood import CpsFile, EmcFile, FMT_S16LE, FMT_S8, FMT_U16BE, FMT_U16LE, Hq4X, I_LINEAR, IcnFile, MapFile, MISSION_DESCRIPTION, Mmpx2X, Scale2X, PakFile, PalFile, ShpFile, StringFile, SuperXbr2X, Surface, VocFile, WsaFile
 
 CLI = Path(__file__).resolve().parents[1] / "eastwood.py"
@@ -37,6 +37,51 @@ class SmokeTest(unittest.TestCase):
     def test_cli_version_matches_binding(self):
         result = self.run_cli("--version")
         self.assertEqual(result.stdout.strip().split()[-1], __version__)
+
+    def test_ini_edits_keep_comments_and_roundtrip(self):
+        source = bytearray(b"; audio config\r\nmode = stereo\n\r\n[Sound]\n"
+                           b"  volume = 40  ; percent\r\n"
+                           b"  title = A  # keep this\n"
+                           b"  original = \"Caf\xe9\"\n"
+                           b"  enabled = On")
+        ini = IniFile(memoryview(source))
+        source.clear()
+        self.assertEqual(ini.get("", "mode"), "stereo")
+        self.assertEqual(ini.get("Sound", "missing", "fallback"), "fallback")
+        self.assertEqual(ini.keys("Sound"), ["volume", "title", "original", "enabled"])
+        self.assertEqual(ini.keys("absent"), [])
+        self.assertEqual(ini.get("Sound", "original"), "Caf\udce9")
+        ini.set("Sound", "volume", "75")
+        ini.set("Sound", "title", "A ; theme")
+        self.assertEqual(ini.get("Sound", "title"), "A ; theme")
+        ini.set("Sound", "title", "")
+        self.assertEqual(ini.get("Sound", "title"), "")
+        ini.set("Sound", "title", "  A # theme  ")
+        ini.set("Sound", "copy", ini.get("Sound", "original"))
+        ini.set("", "width", "1280")
+        ini.set("Audio", "enabled", "true")
+        before = ini.saveINI()
+        self.assertEqual(before, b"; audio config\r\nmode = stereo\r\nwidth = 1280\r\n"
+                                 b"\r\n[Sound]\r\n"
+                                 b"  volume = 75  ; percent\r\n"
+                                 b"  title = \"  A # theme  \"  # keep this\r\n"
+                                 b"  original = \"Caf\xe9\"\r\n"
+                                 b"  enabled = On\r\ncopy = Caf\xe9\r\n"
+                                 b"[Audio]\r\nenabled = true\r\n")
+        reparsed = IniFile(before)
+        self.assertEqual(reparsed.get("Sound", "title"), "  A # theme  ")
+        self.assertEqual(reparsed.get("Sound", "copy"), "Caf\udce9")
+        for section, key, value in (("Audio", "", "ok"), ("bad]", "ok", "ok"),
+                                    ("Audio", "ok", "a\nb"), ("Audio", "ok", 'a"b')):
+            with self.assertRaises(ValueError):
+                ini.set(section, key, value)
+        self.assertEqual(ini.saveINI(), before)
+
+    def test_ini_empty_file_accepts_first_global_key(self):
+        ini = IniFile(b"")
+        self.assertEqual(ini.saveINI(), b"")
+        ini.set("", "lives", "3")
+        self.assertEqual(ini.saveINI(), b"lives = 3\r\n")
 
     def test_pal_roundtrip_vga_and_full_rgb(self):
         rgb = bytes((i * channel) % 256 for i in range(256) for channel in (17, 31, 79))
