@@ -2,6 +2,7 @@
 #include <stdexcept>
 #include "pyeastwood.h"
 #include "pyinputstream.h"
+#include "pyframewriter.h"
 #include <structmember.h>
 
 #include "eastwood/StdDef.h"
@@ -134,7 +135,20 @@ WsaFile_getSurface(Py_WsaFile *self, PyObject *args)
     return pysurface;
 }
 
+PyDoc_STRVAR(WsaFile_saveDuneWSA__doc__,
+"saveDuneWSA(frames) -> bytes\n"
+"\n"
+"Write equally sized indexed Surface frames as an original Dune II WSA.\n"
+"The palette is external; no loop-back delta is written.\n");
+
+static PyObject*
+WsaFile_saveDuneWSA(PyObject*, PyObject* frames)
+{
+    return pyEastwood::writeIndexedFrames(frames, "WSA", 16379, 65535, WsaFile::saveDuneWSA);
+}
+
 static PyMethodDef WsaFile_methods[] = {
+    {"saveDuneWSA", WsaFile_saveDuneWSA, METH_O | METH_STATIC, WsaFile_saveDuneWSA__doc__},
     {"getSurface", (PyCFunction)WsaFile_getSurface, METH_VARARGS, WsaFile_getSurface__doc__},
     {nullptr, nullptr, 0, nullptr}		/* sentinel */
 };

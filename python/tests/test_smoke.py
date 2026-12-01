@@ -479,6 +479,23 @@ class SmokeTest(unittest.TestCase):
                           for color in (first, second))
         return header + frames
 
+    def test_wsa_save_generated_frames(self):
+        palette = PalFile(bytes(768)).getPalette()
+        first = bytes(1 + i % 251 for i in range(33 * 9))
+        second = bytes([7]) + first[1:-1] + bytes([77])
+        frame0 = Surface.fromPixels(33, 9, 8, first)
+        frame1 = Surface.fromPixels(33, 9, 8, second)
+        encoded = WsaFile.saveDuneWSA((frame0, frame1, frame1))
+        self.assertIsInstance(encoded, bytes)
+        animation = WsaFile(encoded, palette)
+        self.assertEqual(animation.size, 3)
+        for i, expected in ((2, second), (0, first), (1, second), (2, second)):
+            frame = animation.getSurface(i)
+            self.assertEqual((frame.width, frame.height), (33, 9))
+            self.assertEqual(frame.getPixels(), expected)
+        with self.assertRaisesRegex(ValueError, "equally sized indexed frames"):
+            WsaFile.saveDuneWSA([frame0, Surface.fromPixels(1, 1, 8, b"\x01")])
+
     def test_wsa_count_index_and_continuation(self):
         palette = self.directory / "test.pal"
         palette.write_bytes(bytes(768))
