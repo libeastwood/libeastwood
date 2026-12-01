@@ -255,6 +255,29 @@ class CpsOptionParser(SurfaceOptionParser):
         cps = CpsFile(data, self.palette) if self.palette else CpsFile(data)
         self.surface = cps.getSurface()
 
+class PcxOptionParser(SurfaceOptionParser):
+    def __init__(self):
+        super().__init__()
+        self.remove_option("--pal")
+        self.add_option("--pcx", dest="pcxfile", metavar="FILE", help="open an indexed 8-bit PCX")
+
+    def process(self):
+        # PCX supplies its own palette; do not invoke the external PAL loader.
+        SubOptionParser.process(self)
+        if not self.options.pcxfile or self.args:
+            self.error("specify one PCX source file")
+        if not self.options.output:
+            self.error("PCX conversion requires --output")
+
+        source = openFile(self.options.pcxfile)
+        try:
+            if same_existing_file(source_path(self.options.pcxfile, source), self.options.output):
+                self.error("cannot overwrite the source PCX file or archive")
+            self.surface = PcxFile(source.read()).getSurface()
+        finally:
+            source.close()
+
+
 class IcnOptionParser(SurfaceOptionParser):
     def __init__(self, *args, **kwargs):
         SurfaceOptionParser.__init__(self, *args, **kwargs)
@@ -597,6 +620,7 @@ def main(argv=None):
             help="Options for PAK files")
     parser.add_option("--iso", action="store_true", help="List or read ISO 9660 members")
     parser.add_option("--isz", action="store_true", help="List or read InstallShield 3 archive members")
+    parser.add_option("--pcx", action="store_true", help="Convert an indexed PCX file to BMP")
     parser.add_option("--cps", dest="cps", action="store_true", default=False,
             help="Options for CPS files")
     parser.add_option("--map", dest="map", action="store_true", default=False,
@@ -629,6 +653,8 @@ def main(argv=None):
         subParser = ArchiveReadOptionParser("--iso", IsoFile)
     elif options.isz:
         subParser = ArchiveReadOptionParser("--isz", InstallShieldFile)
+    elif options.pcx:
+        subParser = PcxOptionParser()
     elif options.cps:
         subParser = CpsOptionParser()
     elif options.map:
