@@ -23,6 +23,10 @@ class PcxFile : public Decode
         
         Surface getSurface();
 
+        // Write an 8-bit indexed PCX with a full 256-color palette.
+        // Returns false when writing fails, unless the stream throws.
+        static bool savePCX(std::ostream& output, const Surface& picture);
+
     private:
         void readHeader();
 	formatVersion _format;
