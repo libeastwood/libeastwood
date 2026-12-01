@@ -65,12 +65,43 @@ void testRgbWidths()
     }
 }
 
+void testIndexedWidths()
+{
+    for (const int width : {3, 128, 129, 258, 321, 2049, 4095}) {
+        constexpr int height = 87;
+        constexpr int pixelOffset = 54 + 4 * 256;
+        eastwood::Surface indexed(width, height, 8, eastwood::Palette(256));
+        for (int y = 0; y < height; ++y) {
+            auto row = indexed.row(y);
+            for (int x = 0; x < width; ++x)
+                row[x] = static_cast<uint8_t>(17 * x + 59 * y);
+        }
+        NonSeekableBuffer sink;
+        std::ostream output(&sink);
+        require(indexed.saveBMP(output), "Indexed BMP export failed");
+        const auto bmp = sink.str();
+        const auto stride = (width + 3) & ~3;
+        require(bmp.size() == static_cast<std::size_t>(pixelOffset + height * stride) &&
+                bmp.size() == indexed.bmpSize(), "Indexed BMP size changed");
+        for (int y = 0; y < height; ++y) {
+            const auto offset = pixelOffset + y * stride;
+            const auto source = indexed.row(height - 1 - y);
+            for (int x = 0; x < width; ++x)
+                require(static_cast<uint8_t>(bmp[offset + x]) == source[x],
+                        "Indexed BMP pixels or scanline order changed");
+            for (int x = width; x < stride; ++x)
+                require(bmp[offset + x] == 0, "Indexed BMP padding changed");
+        }
+    }
+}
+
 } // namespace
 
 int main()
 {
     try {
         testRgbWidths();
+        testIndexedWidths();
         eastwood::Palette colors(2);
         colors[0] = {0x12, 0x34, 0x56, 0xff};
         colors[1] = {0xab, 0xcd, 0xef, 0xff};

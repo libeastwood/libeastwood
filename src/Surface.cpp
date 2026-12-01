@@ -241,6 +241,29 @@ void convertRgbRowNeon(char* output, const uint8_t* input, std::size_t pixels) n
 }
 #endif
 
+bool writePaddedIndexedRows(std::ostream& output, const uint8_t* pixels,
+                            uint16_t pitch, uint32_t padding, int32_t height)
+{
+    constexpr std::size_t batchBytes = 4096;
+    const auto stride = static_cast<std::size_t>(pitch) + padding;
+    const auto rowsPerBatch = batchBytes / stride;
+    if (rowsPerBatch < 2)
+        return false;
+
+    std::array<char, batchBytes> batch;
+    for (std::size_t remaining = height; remaining > 0 && output;) {
+        const auto count = std::min(rowsPerBatch, remaining);
+        for (std::size_t row = 0; row < count; ++row) {
+            const auto* source = pixels + (--remaining) * pitch;
+            auto* destination = batch.data() + row * stride;
+            std::memcpy(destination, source, pitch);
+            std::memset(destination + pitch, 0, padding);
+        }
+        output.write(batch.data(), count * stride);
+    }
+    return true;
+}
+
 constexpr uint32_t fileHeaderSize = 14;
 constexpr uint32_t infoHeaderSize = 40;
 
@@ -329,6 +352,9 @@ bool Surface::saveBMP(std::ostream &output)
         convert = convertRgbRowNeon;
 #endif
     const auto *pixels = static_cast<uint8_t*>(*this);
+    if (!rgb && padding && writePaddedIndexedRows(output, pixels, _pitch, padding, _height))
+        return static_cast<bool>(output);
+
     constexpr char zeros[3] = {};
     for (int32_t row = _height; row > 0 && output; --row) {
         const auto offset = static_cast<uint64_t>(row - 1) * _pitch;
