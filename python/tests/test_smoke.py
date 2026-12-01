@@ -12,7 +12,7 @@ import tempfile
 import unittest
 import wave
 
-from pyeastwood import AudFile, FMT_U8, InstallShieldFile, IsoFile, PcxFile, TmpFile, VqpFile, XmiFile, __version__
+from pyeastwood import AudFile, FMT_U8, FntFile, InstallShieldFile, IsoFile, PcxFile, TmpFile, VqpFile, XmiFile, __version__
 from pyeastwood import CpsFile, EmcFile, FMT_S16LE, FMT_S8, FMT_U16BE, FMT_U16LE, Hq4X, I_LINEAR, IcnFile, MapFile, MISSION_DESCRIPTION, Mmpx2X, Scale2X, PakFile, PalFile, ShpFile, StringFile, SuperXbr2X, Surface, VocFile, WsaFile
 
 CLI = Path(__file__).resolve().parents[1] / "eastwood.py"
@@ -142,6 +142,53 @@ class SmokeTest(unittest.TestCase):
             del surface
             self.assertEqual(view.tobytes(), expected)
             view.release()
+
+    @staticmethod
+    def make_fnt(count, width, offset, rows, bitmap, font_height):
+        offsets = 20
+        widths = offsets + 2 * count
+        metrics = widths + count
+        start = metrics + 2 * count
+        data = bytearray(start + len(bitmap))
+        struct.pack_into("<8H", data, 0, len(data), 0x0500, 0x000e, offsets,
+                         widths, start, metrics, 0x1012)
+        data[17:20] = bytes((count - 1, font_height, width))
+        struct.pack_into("<H", data, offsets + 2 * (count - 1), start)
+        data[widths + count - 1] = width
+        data[metrics + 2 * (count - 1):metrics + 2 * count] = bytes((offset, rows))
+        data[start:] = bitmap
+        return data
+
+    def test_fnt_measures_and_draws_last_glyph(self):
+        bitmap = bytes.fromhex("21 03 54 76")
+        for count, text in ((1, b"A\x00\xff"), (256, b"\xff")):
+            with self.subTest(count=count):
+                source = self.make_fnt(count, 3, 1, 2, bitmap, 5)
+                font = FntFile(memoryview(source))
+                source.clear()
+                self.assertEqual(font.measure(text), (5, 5))
+                self.assertEqual(font.measure(bytes((count - 1,)) * 20000), (100000, 5))
+                self.assertEqual(font.measure(b""), (0, 5))
+                base = Surface.fromPixels(8, 5, 8, bytes([42]) * 40)
+                pixels = font.render(text, base, x=1, y=1, palette_offset=8).getPixels()
+                self.assertEqual(pixels[:16], bytes([42]) * 16)
+                self.assertEqual(pixels[16:24], bytes([42, 9, 10, 11, 42, 42, 42, 42]))
+                self.assertEqual(pixels[24:32], bytes([42, 12, 13, 14, 15, 42, 42, 42]))
+                self.assertEqual(base.getPixels(), bytes([42]) * 40)
+                clipped = Surface.fromPixels(3, 3, 8, bytes(9))
+                self.assertEqual(font.render(text, clipped, 2, 1, 8).getPixels(), bytes(8) + b"\x09")
+                with self.assertRaises(ValueError):
+                    font.__init__(b"")
+                self.assertEqual(font.measure(text), (5, 5))
+
+    def test_fnt_glyph_longer_than_255_packed_bytes(self):
+        packed = bytearray(16 * 17)
+        packed[0], packed[256], packed[-1] = 0x21, 0x43, 0x65
+        font = FntFile(self.make_fnt(1, 32, 0, 17, packed, 17))
+        base = Surface.fromPixels(32, 17, 8, bytes(32 * 17))
+        rendered = font.render(b"\x00", base).getPixels()
+        self.assertEqual(rendered[:32], b"\x01\x02" + bytes(30))
+        self.assertEqual(rendered[-32:], b"\x03\x04" + bytes(28) + b"\x05\x06")
 
     def test_pcx_roundtrip_preserves_odd_width_pixels_and_rgb_palette(self):
         width, height, stride = 65, 2, 66
