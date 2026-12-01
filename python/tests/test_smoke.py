@@ -38,6 +38,25 @@ class SmokeTest(unittest.TestCase):
         result = self.run_cli("--version")
         self.assertEqual(result.stdout.strip().split()[-1], __version__)
 
+    def test_pal_roundtrip_vga_and_full_rgb(self):
+        rgb = bytes((i * channel) % 256 for i in range(256) for channel in (17, 31, 79))
+        vga = bytes(value >> 2 for value in rgb)
+        full = PalFile(rgb, full_rgb=True).getPalette()
+        self.assertEqual(len(full), 256)
+        self.assertEqual(bytes(channel for i in range(len(full)) for channel in full[i]), rgb)
+        self.assertEqual(full.savePAL(full_rgb=True), rgb)
+        self.assertEqual(full.savePAL(), vga)
+
+        reader = PalFile(vga)
+        scaled = reader.getPalette()
+        self.assertEqual(scaled.savePAL(), vga)
+        self.assertEqual(scaled.savePAL(full_rgb=True), bytes(value << 2 for value in vga))
+        with self.assertRaises(ValueError):
+            reader.__init__(rgb[:-1], full_rgb=True)
+        self.assertEqual(reader.getPalette().savePAL(), vga)
+        reader.__init__(rgb, full_rgb=True)
+        self.assertEqual(reader.getPalette().savePAL(full_rgb=True), rgb)
+
     def test_palette_and_cps(self):
         palette = PalFile(bytes(768)).getPalette()
         self.assertEqual(len(palette), 256)

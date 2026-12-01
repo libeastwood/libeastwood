@@ -12,25 +12,26 @@
 using namespace eastwood;
 
 PyDoc_STRVAR(PalFile_init__doc__,
-"PalFile(data) -> PalFile object\n\
-\n\
-Creates a PalFile from data.\n\
-");
+"PalFile(data, full_rgb=False): read 256 RGB colors.\n"
+"Set full_rgb=True for 8-bit channels instead of the default 6-bit VGA channels.");
 
-static int
-PalFile_init(Py_PalFile *self, PyObject *args)
+static int PalFile_init(PyObject* object, PyObject* args, PyObject* keywords)
 {
+    auto* self = reinterpret_cast<Py_PalFile*>(object);
     struct Buffer {
         Py_buffer view{};
         ~Buffer() { if (view.obj) PyBuffer_Release(&view); }
     } data;
-    if (!PyArg_ParseTuple(args, "y*", &data.view))
+    int fullRgb = 0;
+    static char dataName[] = "data", depthName[] = "full_rgb";
+    static char* names[] = {dataName, depthName, nullptr};
+    if (!PyArg_ParseTupleAndKeywords(args, keywords, "y*|p:PalFile", names, &data.view, &fullRgb))
         return -1;
 
     try {
         // PalFile consumes the stream during construction; it does not retain it.
         auto stream = pyEastwood::openInputStream(data.view);
-        auto replacement = std::make_unique<PalFile>(*stream);
+        auto replacement = std::make_unique<PalFile>(*stream, fullRgb != 0);
         delete self->palFile;
         self->palFile = replacement.release();
         return 0;
@@ -94,7 +95,7 @@ PyTypeObject PalFile_Type = [] {
     type.tp_flags = Py_TPFLAGS_DEFAULT|Py_TPFLAGS_BASETYPE;
     type.tp_doc = PalFile_init__doc__;
     type.tp_methods = PalFile_methods;
-    type.tp_init = (initproc)PalFile_init;
+    type.tp_init = PalFile_init;
     type.tp_alloc = PalFile_alloc;
     type.tp_new = PyType_GenericNew;
     return type;

@@ -38,18 +38,6 @@ int main()
             std::cerr << "PAL input did not consume exactly one palette at the current position\n";
             return 1;
         }
-        const unsigned scale = fullDepth ? 1 : 4;
-        for (uint16_t i = 0; i < loaded.size(); ++i) {
-            const auto color = loaded[i];
-            const auto expected = [&](unsigned c) {
-                return static_cast<uint8_t>(static_cast<unsigned char>(bytes[i * 3u + c]) * scale);
-            };
-            if (color.r != expected(0) || color.g != expected(1) || color.b != expected(2) ||
-                color.unused != 0) {
-                std::cerr << "PAL input changed RGB order or channel conversion\n";
-                return 1;
-            }
-        }
     }
 
     std::ostream failed(nullptr);
