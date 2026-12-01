@@ -40,9 +40,10 @@ void require(bool success, const char *message)
 
 void testRgbWidths()
 {
-    for (const int width : {1, 15, 16, 17, 31, 32, 33, 127, 128, 129, 639, 640, 641}) {
-        eastwood::Surface rgb(width, 3, 24, eastwood::Palette(0));
-        for (int y = 0; y < rgb.height(); ++y) {
+    for (const int width : {1, 15, 16, 17, 31, 32, 33, 127, 128, 129, 170, 171, 639, 640, 641, 5461, 6001}) {
+        constexpr int height = 33;
+        eastwood::Surface rgb(width, height, 24, eastwood::Palette(0));
+        for (int y = 0; y < height; ++y) {
             auto row = rgb.row(y);
             for (std::size_t i = 0; i < row.size(); ++i)
                 row[i] = static_cast<uint8_t>(53 * i + 79 * y);
@@ -52,8 +53,8 @@ void testRgbWidths()
         require(rgb.saveBMP(output), "RGB BMP conversion failed");
         const auto bmp = sink.str();
         const auto stride = (3 * width + 3) & ~3;
-        require(bmp.size() == static_cast<std::size_t>(54 + 3 * stride), "RGB BMP size changed");
-        for (int y = 0; y < rgb.height(); ++y) {
+        require(bmp.size() == static_cast<std::size_t>(54 + height * stride), "RGB BMP size changed");
+        for (int y = 0; y < height; ++y) {
             const auto row = rgb.row(rgb.height() - 1 - y);
             const auto offset = 54 + y * stride;
             for (int i = 0; i < 3 * width; ++i)
