@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <array>
+#include <utility>
 #include <limits>
 #include <sstream>
 
@@ -155,34 +156,50 @@ void XmiFile::createNewEvent(int32_t time)
 }
 
 
+namespace {
+
+uint8_t readXmiByte(std::istream& chunk)
+{
+    const int byte = chunk.get();
+    if (byte == std::istream::traits_type::eof())
+        throw Exception(LOG_ERROR, "XmiFile", "Incomplete XMIDI event");
+    return static_cast<uint8_t>(byte);
+}
+
+int32_t addXmiTicks(int32_t time, uint32_t ticks)
+{
+    constexpr unsigned scale = 3;
+    if (ticks > static_cast<uint32_t>(std::numeric_limits<int32_t>::max() - time) / scale)
+        throw Exception(LOG_ERROR, "XmiFile", "XMIDI event time is too large");
+    return time + static_cast<int32_t>(ticks * scale);
+}
+
 // Conventional 7-bit MIDI variable-length value (payload size or duration).
-static uint32_t readMidiVlq(std::istream &chunk)
+uint32_t readMidiVlq(std::istream &chunk)
 {
     uint32_t value = 0;
     for (unsigned group = 0; group < 4; ++group) {
-        const auto byte = static_cast<uint32_t>(chunk.get());
+        const auto byte = readXmiByte(chunk);
         value = (value << 7) | (byte & 0x7f);
         if (!(byte & 0x80))
-            break;
+            return value;
     }
-    return value;
+    throw Exception(LOG_ERROR, "XmiFile", "XMIDI variable-length value is too large");
 }
 
 // XMI delays add up to four low-bit bytes. Leave the next status byte
 // in the stream; it belongs to the event decoder, not to the delay.
-static uint32_t readXmiDelta(std::istream &chunk)
+uint32_t readXmiDelta(std::istream &chunk)
 {
     uint32_t delta = 0;
     for (unsigned count = 0; count < 4; ++count) {
         const auto next = chunk.peek();
         if (next == std::istream::traits_type::eof() || (next & 0x80))
             break;
-        delta += static_cast<uint32_t>(chunk.get());
+        delta += readXmiByte(chunk);
     }
     return delta;
 }
-
-namespace {
 
 char* appendMidiVlq(char* destination, uint32_t value)
 {
@@ -210,38 +227,40 @@ void XmiFile::putVLQ(std::ostream &dest, uint32_t value)
 // Size 1 and 2 are ordinary event payloads; size 3 adds XMI duration.
 void XmiFile::convertEvent(std::istream &chunk, int32_t time, EventType status, int32_t size)
 {
-    const auto data = static_cast<uint8_t>(chunk.get());
+    const auto first = readXmiByte(chunk);
+    const auto second = size > 1 ? readXmiByte(chunk) : uint8_t{0};
+    const auto noteEnd = size == 3 ? addXmiTicks(time, readMidiVlq(chunk)) : time;
+
     createNewEvent(time);
     current->status = status;
-    current->data[0] = data;
-    if (size == 1)
-        return;
-
-    current->data[1] = static_cast<uint8_t>(chunk.get());
-    if (size == 2)
+    current->data[0] = first;
+    if (size > 1)
+        current->data[1] = second;
+    if (size != 3)
         return;
 
     // XMI stores the duration on the note-on; MIDI needs a later note-off.
-    auto *noteOn = current;
-    const auto delta = readMidiVlq(chunk);
-    createNewEvent(time + delta * 3);
+    auto* noteOn = current;
+    createNewEvent(noteEnd);
     current->status = status;
-    current->data[0] = data;
+    current->data[0] = first;
     current->data[1] = 0;
     current = noteOn;
 }
 
 void XmiFile::convertSystemMessage(std::istream &chunk, int32_t time, EventType status)
 {
+    const auto type = status == EV_META ? readXmiByte(chunk) : uint8_t{0};
+    std::vector<uint8_t> payload(readMidiVlq(chunk));
+    if (!payload.empty() &&
+        !chunk.read(reinterpret_cast<char*>(payload.data()), static_cast<std::streamsize>(payload.size())))
+        throw Exception(LOG_ERROR, "XmiFile", "Incomplete XMIDI system payload");
+
     createNewEvent(time);
     current->status = status;
     if (status == EV_META)
-        current->data[0] = static_cast<uint8_t>(chunk.get());
-
-    current->buffer.resize(readMidiVlq(chunk));
-    if (!current->buffer.empty())
-        chunk.read(reinterpret_cast<char*>(current->buffer.data()),
-                   static_cast<std::streamsize>(current->buffer.size()));
+        current->data[0] = type;
+    current->buffer = std::move(payload);
 }
 
 // Decode an XMIDI EVNT chunk and return its MIDI timing division.
@@ -252,65 +271,56 @@ int32_t XmiFile::decodeXmiEvents(std::istream &chunk)
     int32_t tempo = 500000;
     bool tempoSet = false;
 
-    while (!end && !chunk.eof()) {
-        time += readXmiDelta(chunk) * 3;
-        const auto status = static_cast<EventType>(chunk.get());
+    while (!end && chunk) {
+        time = addXmiTicks(time, readXmiDelta(chunk));
+        if (chunk.eof())
+            break;
+        const auto status = static_cast<EventType>(readXmiByte(chunk));
+        switch (status & 0xf0) {
+        case EV_NOTE_ON:
+            convertEvent(chunk, time, status, 3);
+            break;
 
-	switch (status & 0xf0) {
-	    case EV_NOTE_ON:
-		convertEvent(chunk, time, status, 3);
-		break;
+        case EV_NOTE_OFF:
+        case EV_POLY_PRESS:
+        case EV_CONTROL:
+        case EV_PITCH:
+            convertEvent(chunk, time, status, 2);
+            break;
 
-		// 2 byte data
-	    case EV_NOTE_OFF:
-	    case EV_POLY_PRESS:
-	    case EV_CONTROL:
-	    case EV_PITCH:
-		convertEvent(chunk, time, status, 2);
-		break;
+        case EV_PROG:
+        case EV_CHAN_PRES:
+            convertEvent(chunk, time, status, 1);
+            break;
 
+        case EV_SYSEX: {
+            const auto type = status == EV_META ? chunk.peek() : 0;
+            end = type == META_EOT;
+            if (type == META_TEMPO && tempoSet) {
+                readXmiByte(chunk);
+                const auto length = readMidiVlq(chunk);
+                chunk.ignore(length);
+                if (chunk.gcount() != length)
+                    throw Exception(LOG_ERROR, "XmiFile", "Incomplete XMIDI tempo event");
+                break;
+            }
 
-		// 1 byte data
-	    case EV_PROG:
-	    case EV_CHAN_PRES:
-		convertEvent(chunk, time, status, 1);
-		break;
-
-
-	    case EV_SYSEX: {
-		bool firstTempo = false;
-		if (status == EV_META) {
-		    const auto position = chunk.tellg();
-		    const auto type = chunk.get();
-		    if (type == META_EOT)
-			end = true;
-		    if (type == META_TEMPO) {
-			if (tempoSet) {
-			    chunk.ignore(readMidiVlq(chunk));
-			    break;
-			}
-			firstTempo = !tempoSet;
-		    }
-		    chunk.seekg(position);
-		}
-		convertSystemMessage(chunk, time, status);
-		if (firstTempo && current->buffer.size() == 3) {
-		    const auto &bytes = current->buffer;
-		    const auto micros = (static_cast<int32_t>(bytes[0]) << 16) |
-		                        (static_cast<int32_t>(bytes[1]) << 8) | bytes[2];
-		    // XMI conversion expands event deltas by three.
-		    tempo = 3 * micros;
-		    tempoSet = true;
-		}
-		break;
-	    }
-
-	    default:
-		break;
-	}
-
+            convertSystemMessage(chunk, time, status);
+            if (type == META_TEMPO && current->buffer.size() == 3) {
+                const auto& bytes = current->buffer;
+                const auto micros = (static_cast<int32_t>(bytes[0]) << 16) |
+                                    (static_cast<int32_t>(bytes[1]) << 8) | bytes[2];
+                // XMI conversion expands event deltas by three.
+                tempo = 3 * micros;
+                tempoSet = true;
+            }
+            break;
+        }
+        default:
+            break;
+        }
     }
-    return (tempo*3)/25000;
+    return (tempo * 3) / 25000;
 }
 
 void XmiFile::writeTrackEvents(std::ostream &dest, const midi_event *first)
