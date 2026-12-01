@@ -105,3 +105,7 @@ add_test(NAME hq4x-rgb COMMAND eastwood-hq4x-test)
 add_executable(eastwood-palette-test palette_test.cpp)
 target_link_libraries(eastwood-palette-test PRIVATE eastwood)
 add_test(NAME palette-pal-export COMMAND eastwood-palette-test)
+
+add_executable(eastwood-graphics-compression-test graphics_compression_test.cpp)
+target_link_libraries(eastwood-graphics-compression-test PRIVATE eastwood)
+add_test(NAME graphics-payload-encoding COMMAND eastwood-graphics-compression-test)

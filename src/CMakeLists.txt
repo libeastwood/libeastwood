@@ -14,6 +14,7 @@ SET( LIBEASTWOOD_SRCS
   Exception.cpp
   ExeFile.cpp
   FntFile.cpp
+  GraphicsCompression.cpp
   IcnFile.cpp
   IffFile.cpp
   IniFile.cpp
