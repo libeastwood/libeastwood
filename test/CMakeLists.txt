@@ -109,3 +109,7 @@ add_test(NAME palette-pal-export COMMAND eastwood-palette-test)
 add_executable(eastwood-graphics-compression-test graphics_compression_test.cpp)
 target_link_libraries(eastwood-graphics-compression-test PRIVATE eastwood)
 add_test(NAME graphics-payload-encoding COMMAND eastwood-graphics-compression-test)
+
+add_executable(eastwood-vqp-test vqp_test.cpp)
+target_link_libraries(eastwood-vqp-test PRIVATE eastwood)
+add_test(NAME vqp-palette-blends COMMAND eastwood-vqp-test)
