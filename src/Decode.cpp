@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cstring>
 #include <limits>
 
 #include "eastwood/StdDef.h"
@@ -70,17 +71,41 @@ std::streamsize Decode::streamSize()
     return static_cast<std::streamsize>(size);
 }
 
-static inline void my_memcpy(uint8_t *dst, const uint8_t *src, uint16_t cnt)
+static inline void copyFormat80(uint8_t* output, std::size_t destination,
+                                std::size_t source, std::size_t count)
 {
-    /* Copies memory areas that may overlap command by command from small memory
-     * addresses to big memory addresses. Thus, already copied commands can be
-     * copied again. */
-    if (dst + cnt < src || src + cnt < dst) {
-	memcpy(dst, src, cnt);
-	return;
+    if (!count || destination == source)
+        return;
+    auto* dst = output + destination;
+    const auto* src = output + source;
+    if (source > destination) {
+        // Preserve the historical low-to-high copy for this legacy case.
+        std::memmove(dst, src, count);
+        return;
     }
-    for(uint16_t i = 0; i < cnt; i++)
-	dst[i] = src[i];
+    const auto distance = destination - source;
+    if (distance >= count) {
+        std::memcpy(dst, src, count);
+        return;
+    }
+    if (distance == 1) {
+        std::memset(dst, *src, count);
+        return;
+    }
+    if (count <= 16) {
+        for (std::size_t i = 0; i < count; ++i)
+            dst[i] = src[i];
+        return;
+    }
+
+    // Start by copying one period. The bytes just written are now safe
+    // source data; double the available run with non-overlapping copies.
+    std::memcpy(dst, src, distance);
+    for (std::size_t copied = distance; copied < count;) {
+        const auto chunk = std::min(copied, count - copied);
+        std::memcpy(dst + copied, dst, chunk);
+        copied += chunk;
+    }
 }
 
 void Decode::decodeRLE(uint8_t *image_out)
@@ -175,7 +200,7 @@ std::size_t decode80Bytes(std::istream &input, uint8_t *output, std::size_t capa
             if (distance > written)
                 throw Exception(LOG_ERROR, "decode80From", "Decode80 position is outside memory area (format probably not supported yet)");
             checkRange(written, count);
-            my_memcpy(output + written, output + written - distance, static_cast<uint16_t>(count));
+            copyFormat80(output, written, written - distance, count);
         } else if ((command & 0x40) == 0) {
             count = command & 0x3f;
             if (!count)
@@ -197,7 +222,7 @@ std::size_t decode80Bytes(std::istream &input, uint8_t *output, std::size_t capa
             checkRange(written, count);
             checkRange(position, count);
             if (count)
-                my_memcpy(output + written, output + position, static_cast<uint16_t>(count));
+                copyFormat80(output, written, position, count);
         }
         written += count;
     }
