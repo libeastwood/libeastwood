@@ -146,6 +146,9 @@ class SmokeTest(unittest.TestCase):
         scaled = reader.getPalette()
         self.assertEqual(scaled.savePAL(), vga)
         self.assertEqual(scaled.savePAL(full_rgb=True), bytes(value << 2 for value in vga))
+        # Keep the default reader's historical wrapping for bytes above 63.
+        wrapped = PalFile(rgb).getPalette()
+        self.assertEqual(wrapped.savePAL(full_rgb=True), bytes((value << 2) & 255 for value in rgb))
         with self.assertRaises(ValueError):
             reader.__init__(rgb[:-1], full_rgb=True)
         self.assertEqual(reader.getPalette().savePAL(), vga)
