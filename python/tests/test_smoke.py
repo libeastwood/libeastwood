@@ -12,8 +12,22 @@ import tempfile
 import unittest
 import wave
 
+# The installed Windows extension and DLL live in different directories.
+# Keep the search handles alive until the test process exits.
+install_path = os.environ.get("EASTWOOD_TEST_INSTALL_PREFIX")
+INSTALL_PREFIX = Path(install_path).resolve() if install_path else None
+if INSTALL_PREFIX and os.name == "nt":
+    _dll_handles = [os.add_dll_directory(str(path)) for path in
+                    dict.fromkeys((INSTALL_PREFIX / "bin", Path(sys.executable).resolve().parent))]
+
+import pyeastwood
 from pyeastwood import AudFile, FMT_U8, FntFile, IniFile, InstallShieldFile, IsoFile, PcxFile, TmpFile, VqpFile, XmiFile, __version__
 from pyeastwood import CpsFile, EmcFile, FMT_S16LE, FMT_S8, FMT_U16BE, FMT_U16LE, Hq4X, I_LINEAR, IcnFile, MapFile, MISSION_DESCRIPTION, Mmpx2X, Scale2X, PakFile, PalFile, ShpFile, StringFile, SuperXbr2X, Surface, VocFile, WsaFile
+
+if INSTALL_PREFIX:
+    expected_module_dir = (INSTALL_PREFIX / "lib" / "eastwood-ci-python").resolve()
+    if Path(pyeastwood.__file__).resolve().parent != expected_module_dir:
+        raise RuntimeError("Python smoke tests did not load the installed pyeastwood extension")
 
 CLI = Path(__file__).resolve().parents[1] / "eastwood.py"
 FIXTURES = Path(__file__).resolve().parents[2] / "test"
@@ -27,11 +41,19 @@ class SmokeTest(unittest.TestCase):
         self.directory = Path(directory.name)
 
     def run_cli(self, *args, check=True, text=True):
-        launcher = [sys.executable, "-B", str(CLI)] if CLI.suffix == ".py" else [str(CLI)]
+        # The extensionless installed launcher is a Python script; unlike
+        # POSIX, Windows cannot execute it directly via its shebang.
+        if CLI.suffix == ".py" or (os.name == "nt" and INSTALL_PREFIX):
+            launcher = [sys.executable, "-B", str(CLI)]
+        else:
+            launcher = [str(CLI)]
+        child_env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+        if INSTALL_PREFIX:
+            child_env.pop("PYTHONPATH", None)
         return subprocess.run(
             [*launcher, *map(str, args)], cwd=self.directory,
             capture_output=True, text=text, check=check,
-            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+            env=child_env,
         )
 
     def test_cli_version_matches_binding(self):

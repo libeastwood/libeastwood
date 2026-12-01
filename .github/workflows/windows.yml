@@ -64,8 +64,9 @@ jobs:
           prefix_bin=$(cygpath -u "$prefix/bin")
           export PATH="$prefix_bin:$PATH"
           export PYTHONPATH="$prefix/lib/eastwood-ci-python"
-          python -B -c 'import os, pathlib, sys; p=pathlib.Path(sys.argv[1]); dlls=[os.add_dll_directory(str(d)) for d in (p / "bin", pathlib.Path(sys.executable).parent)]; import pyeastwood; assert pathlib.Path(pyeastwood.__file__).resolve().parent == (p / "lib/eastwood-ci-python").resolve()' "$prefix"
           MSYS2_ARG_CONV_EXCL='*' env -u PYTHONPATH cmd.exe /d /c eastwood.cmd --help
+          EASTWOOD_TEST_INSTALL_PREFIX="$prefix" python -B \
+            "$src/python/tests/test_smoke.py" "$prefix/bin/eastwood"
           cmake -S "$src/test/installed-cmake-consumer" -B consumer -G Ninja \
             -DCMAKE_MODULE_PATH="$prefix/share/cmake/Modules" \
             -DCMAKE_PREFIX_PATH="$prefix" \
