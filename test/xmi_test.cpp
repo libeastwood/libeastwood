@@ -142,6 +142,29 @@ bool noteDurationAtVlqBoundary()
     return true;
 }
 
+bool exportsLongSystemEvent()
+{
+    // Two program changes share running status, but the third must
+    // repeat its status after a SysEx message with a two-byte length.
+    std::string payload(127, '\x01');
+    payload += static_cast<char>(0xf7);
+    std::string xmi("FORM\0\0\0\x98" "XMIDEVNT\0\0\0\x8c", 20);
+    xmi.append("\xc0\x05\xc0\x06\xf0\x81\0", 7);
+    xmi += payload;
+    xmi.append("\xc0\x07\xff\x2f\0", 5);
+
+    std::string expected("MThd\0\0\0\x06\0\0\0\x01\0\x3c"
+                         "MTrk\0\0\0\x90", 22);
+    expected.append("\0\xc0\x05\0\x06\0\xf0\x81\0", 9);
+    expected += payload;
+    expected.append("\0\xc0\x07\0\xff\x2f\0", 7);
+    std::istringstream input(xmi, std::ios::binary);
+    eastwood::XmiFile file(input);
+    std::ostringstream output(std::ios::binary);
+    return file.retrieve(0, output) == static_cast<int32_t>(expected.size()) &&
+           output.view() == expected;
+}
+
 } // namespace
 
 int main()
@@ -182,6 +205,10 @@ int main()
     }
     if (!exportsMultipleTracksIndependently()) {
         std::cerr << "XMI directory did not export both tracks independently\n";
+        return 1;
+    }
+    if (!exportsLongSystemEvent()) {
+        std::cerr << "MIDI system payload or running status changed\n";
         return 1;
     }
     if (!noteDurationAtVlqBoundary()) {
