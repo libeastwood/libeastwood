@@ -10,6 +10,7 @@
 #include "eastwood/Log.h"
 
 #include "eastwood/Exception.h"
+#include "eastwood/GraphicsCompression.h"
 #include "eastwood/ShpFile.h"
 
 namespace eastwood {
@@ -49,6 +50,73 @@ ShpFile::ShpFile(std::istream &stream, Palette palette, ShpFormat format) :
 
 ShpFile::~ShpFile()
 {
+}
+
+bool ShpFile::saveDuneSHP(std::ostream& output, std::span<const Surface> frames)
+{
+    // The first wide offset must have a zero high word so existing
+    // readers can distinguish it from a 16-bit directory.
+    constexpr std::size_t maxWord = std::numeric_limits<uint16_t>::max();
+    if (frames.empty() || frames.size() > maxWord / 4 - 1)
+        throw Exception(LOG_ERROR, "saveDuneSHP", "Unsupported Dune II SHP frame count");
+    if (!output)
+        return false;
+
+    struct EncodedFrame {
+        std::array<char, duneFrameHeaderBytes> header;
+        std::vector<uint8_t> pixels;
+    };
+    const auto appendLE = [](auto& destination, uint32_t value, unsigned count) {
+        for (unsigned i = 0; i < count; ++i)
+            destination.push_back(static_cast<char>((value >> (8 * i)) & 0xff));
+    };
+
+    std::vector<EncodedFrame> encoded;
+    encoded.reserve(frames.size());
+    std::vector<char> index;
+    index.reserve(2 + 4 * (frames.size() + 1));
+    appendLE(index, frames.size(), 2);
+    uint64_t offset = 2 + 4 * (frames.size() + 1);
+    for (const auto& frame : frames) {
+        if (frame.bpp() != 8 || frame.width() <= 0 || frame.width() > maxWord ||
+            frame.height() <= 0 || frame.height() > 255 || frame.pixels().empty())
+            throw Exception(LOG_ERROR, "saveDuneSHP", "Unsupported Dune II SHP frame geometry");
+        auto format2 = encodeFormat2(frame.pixels());
+        if (format2.size() > maxWord)
+            throw Exception(LOG_ERROR, "saveDuneSHP", "Dune II SHP Format2 stream is too large");
+        auto format80 = encodeFormat80(format2);
+        const auto innerSize = format2.size();
+        const bool compressed = format80.size() < innerSize;
+        auto pixels = compressed ? std::move(format80) : std::move(format2);
+        const auto frameBytes = duneFrameHeaderBytes + pixels.size();
+        if (frameBytes > maxWord || offset + frameBytes > std::numeric_limits<uint32_t>::max())
+            throw Exception(LOG_ERROR, "saveDuneSHP", "Dune II SHP file or frame is too large");
+        appendLE(index, static_cast<uint32_t>(offset - 2), 4);
+        offset += frameBytes;
+
+        EncodedFrame entry{{}, std::move(pixels)};
+        const auto put = [&](std::size_t position, uint32_t value, unsigned count) {
+            for (unsigned i = 0; i < count; ++i)
+                entry.header[position + i] = static_cast<char>((value >> (8 * i)) & 0xff);
+        };
+        put(0, compressed ? 0 : 2, 2);
+        put(2, frame.height(), 1); // Slices.
+        put(3, frame.width(), 2);
+        put(5, frame.height(), 1);
+        put(6, frameBytes, 2);
+        put(8, innerSize, 2);
+        encoded.push_back(std::move(entry));
+    }
+    appendLE(index, static_cast<uint32_t>(offset - 2), 4);
+
+    if (!output.write(index.data(), index.size()))
+        return false;
+    for (const auto& frame : encoded) {
+        if (!output.write(frame.header.data(), frame.header.size()) ||
+            !output.write(reinterpret_cast<const char*>(frame.pixels.data()), frame.pixels.size()))
+            return false;
+    }
+    return true;
 }
 
 void ShpFile::readDuneIndex()

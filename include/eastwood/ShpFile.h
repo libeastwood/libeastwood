@@ -2,6 +2,7 @@
 #define EASTWOOD_SHPFILE_H
 
 #include <istream>
+#include <span>
 #include <vector>
 
 #include "eastwood/Decode.h"
@@ -70,6 +71,10 @@ class ShpFile : public Decode
 	Surface getSurfaceArray(const uint8_t tilesX, const uint8_t tilesY, const uint32_t *tiles);
 
 	auto size() const noexcept { return _size; }
+
+    // Write indexed frames using the 32-bit Dune II SHP directory.
+    // Palettes are external. Invalid frames throw; stream write failure returns false.
+    static bool saveDuneSHP(std::ostream& output, std::span<const Surface> frames);
 
     private:
 	void readDuneIndex();
