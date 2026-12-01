@@ -130,14 +130,31 @@ bool matchesCnCFrame(const char* path)
     if (!input)
         return false;
     eastwood::ShpFile sprite(input, eastwood::Palette{}, eastwood::SHP_CNC);
-    const auto first = sprite.getSurface(0);
-    if (sprite.size() != 165 || first.width() != 50 || first.height() != 39 ||
-        first.bpp() != 8 || first.pixels().size() != 50 * 39)
+    if (sprite.size() != 165)
         return false;
-    uint64_t pixelHash = 14695981039346656037ULL;
-    for (const auto pixel : first.pixels())
-        pixelHash = (pixelHash ^ pixel) * 1099511628211ULL;
-    return pixelHash == 0x49c50cd9b56258bfULL;
+    struct Keyframe {
+        uint16_t index;
+        uint64_t hash;
+    };
+    constexpr Keyframe keyframes[] = {
+        { 0, 0x49c50cd9b56258bfULL },
+        { 14, 0xbbf69b6a9cd2015bULL },
+        { 75, 0x21735217ec7eb31aULL },
+        { 120, 0x60eaecbd7be77733ULL },
+        { 160, 0xcf2de36ddc3ab916ULL },
+    };
+    for (const auto& key : keyframes) {
+        const auto frame = sprite.getSurface(key.index);
+        if (frame.width() != 50 || frame.height() != 39 ||
+            frame.bpp() != 8 || frame.pixels().size() != 50 * 39)
+            return false;
+        uint64_t pixelHash = 14695981039346656037ULL;
+        for (const auto pixel : frame.pixels())
+            pixelHash = (pixelHash ^ pixel) * 1099511628211ULL;
+        if (pixelHash != key.hash)
+            return false;
+    }
+    return true;
 }
 
 } // namespace

@@ -354,9 +354,12 @@ void ShpFile::decodeCnC(uint16_t fileIndex, uint8_t* imageOut)
     std::vector<uint8_t> source;
     
     switch (_index.at(fileIndex).imgFormat) {
-        case 0x80:
-            decode80(imageOut, 0);
+        case 0x80: {
+            const std::span pixels(imageOut, static_cast<std::size_t>(_width) * _height);
+            if (decode80Size(_stream, pixels) != pixels.size())
+                throw Exception(LOG_ERROR, "ShpFile", "Incorrect C&C SHP keyframe size");
             break;
+        }
         case 0x40:{
             uint32_t refimage = getCnCIndex(_index.at(fileIndex).refOffset);
             decodeCnC(refimage, imageOut);
