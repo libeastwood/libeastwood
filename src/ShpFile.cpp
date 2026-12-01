@@ -14,6 +14,17 @@
 
 namespace eastwood {
 
+namespace {
+
+constexpr std::size_t duneFrameHeaderBytes = 10;
+
+uint16_t littleWord(std::span<const unsigned char> bytes, std::size_t offset)
+{
+    return static_cast<uint16_t>(bytes[offset] | (uint16_t{bytes[offset + 1]} << 8));
+}
+
+} // namespace
+
 static inline uint32_t getIndex(const uint32_t x) {
     return (x & (TILE_NORMAL-1));
 }
@@ -43,7 +54,6 @@ ShpFile::~ShpFile()
 void ShpFile::readDuneIndex()
 {
     const auto fileSize = streamSize();
-    constexpr int frameHeaderSize = 10;
     if (fileSize < 6)
         throw Exception(LOG_ERROR, __FUNCTION__, "Incomplete SHP index");
 
@@ -73,7 +83,7 @@ void ShpFile::readDuneIndex()
     for (auto &frame : _index)
     {
         const auto start = readOffset();
-        if (!_stream || start < headerSize || start + frameHeaderSize > static_cast<uint64_t>(fileSize))
+        if (!_stream || start < headerSize || start + duneFrameHeaderBytes > static_cast<uint64_t>(fileSize))
             throw Exception(LOG_ERROR, __FUNCTION__, "Invalid SHP frame offset");
         frame.startOffset = static_cast<uint32_t>(start);
         boundaries.push_back(frame.startOffset);
@@ -89,7 +99,7 @@ void ShpFile::readDuneIndex()
     for (auto &frame : _index)
     {
         const auto next = std::upper_bound(boundaries.begin(), boundaries.end(), frame.startOffset);
-        if (next == boundaries.end() || *next - frame.startOffset < frameHeaderSize)
+        if (next == boundaries.end() || *next - frame.startOffset < duneFrameHeaderBytes)
             throw Exception(LOG_ERROR, __FUNCTION__, "Incomplete SHP frame");
         frame.endOffset = *next - 1;
     }
@@ -105,12 +115,9 @@ void ShpFile::readCnCIndex()
     if (!_stream.read(reinterpret_cast<char*>(header.data()), header.size()))
         throw Exception(LOG_ERROR, "ShpFile", "Incomplete C&C SHP header");
 
-    const auto headerWord = [&](std::size_t offset) {
-        return static_cast<uint16_t>(header[offset] | (uint16_t{header[offset + 1]} << 8));
-    };
-    _size = headerWord(0);
-    _width = headerWord(6);
-    _height = headerWord(8);
+    _size = littleWord(header, 0);
+    _width = littleWord(header, 6);
+    _height = littleWord(header, 8);
     if (_size == 0)
         throw Exception(LOG_ERROR, "ShpFile", "There are no files in this SHP-File!");
 
@@ -261,43 +268,43 @@ Surface ShpFile::decodeDune(uint16_t fileIndex)
     std::vector<uint8_t> decodeDestination;
 
     _stream.seekg(_index.at(fileIndex).startOffset, std::ios::beg);
-    auto flags = readU16LE();
+    std::array<unsigned char, duneFrameHeaderBytes> header;
+    if (!_stream.read(reinterpret_cast<char*>(header.data()), header.size()))
+        throw Exception(LOG_ERROR, "ShpFile", "Incomplete Dune II SHP frame header");
 
-    GNUC_ATTRIBUTE(unused) auto slices = _stream.get();
-    auto width = readU16LE();
-    auto height = _stream.get();
+    constexpr uint16_t hasPaletteRemap = 1;
+    constexpr uint16_t storedWithoutFormat80 = 2;
+    const auto flags = littleWord(header, 0);
+    if (flags & ~(hasPaletteRemap | storedWithoutFormat80))
+        throw Exception(LOG_ERROR, __FUNCTION__, "Type %d in SHP-Files not supported!", flags);
 
-    GNUC_ATTRIBUTE(unused) auto fileSize = readU16LE();
-    /* size and also checksum */
-    auto imageSize = readU16LE();
+    const auto width = littleWord(header, 3);
+    const auto height = header[5];
+    const auto imageSize = littleWord(header, 8); // Format2 stream size.
     const auto imageOutSize = static_cast<std::size_t>(width) * height;
     auto pixels = std::make_unique_for_overwrite<uint8_t[]>(imageOutSize);
     const std::span imageOut(pixels.get(), imageOutSize);
 
-    const auto decodeStored = [&] {
-        // If the packed length equals the pixel count, this frame may
-        // already be a sequence of literal pixels. Read it once into the
-        // final surface buffer; zero bytes still require Format2 decoding.
-        if (imageSize != 0 && imageSize == imageOutSize) {
-            const auto start = _stream.tellg();
-            if (!_stream.read(reinterpret_cast<char*>(imageOut.data()), imageSize))
-                throw Exception(LOG_ERROR, "ShpFile", "Incomplete SHP frame data");
-            if (!std::memchr(imageOut.data(), 0, imageSize))
-                return;
-            _stream.seekg(start);
-        }
-        decodeDestination.resize(imageSize);
-        if (!_stream.read(reinterpret_cast<char*>(decodeDestination.data()), imageSize))
+    const auto readStored = [&](std::span<uint8_t> buffer) {
+        if (!_stream.read(reinterpret_cast<char*>(buffer.data()), buffer.size()))
             throw Exception(LOG_ERROR, "ShpFile", "Incomplete SHP frame data");
+    };
+    const auto decodeStored = [&] {
+        // A same-sized payload without zero bytes is already literal.
+        // If it contains Format2 runs, keep a copy while writing the image.
+        if (imageSize != 0 && imageSize == imageOut.size()) {
+            readStored(imageOut);
+            if (!std::memchr(imageOut.data(), 0, imageOut.size()))
+                return;
+            decodeDestination.assign(imageOut.begin(), imageOut.end());
+        } else {
+            decodeDestination.resize(imageSize);
+            readStored(decodeDestination);
+        }
         decodeDuneFormat2(decodeDestination, imageOut);
     };
 
-    LOG_DEBUG("File Nr.: %d (Size: %dx%d)",fileIndex,width,height);
-
-    constexpr uint16_t hasPaletteRemap = 1;
-    constexpr uint16_t storedWithoutFormat80 = 2;
-    if (flags & ~(hasPaletteRemap | storedWithoutFormat80))
-        throw Exception(LOG_ERROR, __FUNCTION__, "Type %d in SHP-Files not supported!", flags);
+    LOG_DEBUG("File Nr.: %d (Size: %dx%d)", fileIndex, width, height);
 
     std::array<uint8_t, 16> palOffsets;
     if ((flags & hasPaletteRemap) &&
