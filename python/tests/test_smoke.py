@@ -338,6 +338,21 @@ class SmokeTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             Surface.fromPixels(1, 1, 24, bytes(3)).savePCX()
 
+    def test_pcx_writer_run_limits_padding_and_row_boundaries(self):
+        palette = PalFile(bytes(768), full_rgb=True).getPalette()
+        for width, pixels, expected in (
+            (1, bytes(2), "c2 00 c2 00"),
+            (63, bytes(63), "ff 00 00"),
+            (65, bytes([7]) * 3 + bytes(62), "c3 07 ff 00"),
+            (64, bytes([193]) * 64, "ff c1 c1 c1"),
+            (2, bytes([192, 191, 191, 192]), "c1 c0 bf bf c1 c0"),
+        ):
+            with self.subTest(width=width, expected=expected):
+                surface = Surface.fromPixels(width, len(pixels) // width, 8, pixels, palette)
+                encoded = surface.savePCX()
+                self.assertEqual(encoded[128:-769], bytes.fromhex(expected))
+                self.assertEqual(PcxFile(encoded).getSurface().getPixels(), pixels)
+
     def test_pcx_cli_conversion_scaling_and_pak_source(self):
         rgb = bytes(range(256)) * 3
         palette = PalFile(rgb, full_rgb=True).getPalette()

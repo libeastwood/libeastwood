@@ -1,6 +1,6 @@
 #include <array>
 #include <limits>
-#include <vector>
+#include <memory>
 
 #include "eastwood/PcxFile.h"
 #include "eastwood/StdDef.h"
@@ -122,24 +122,33 @@ bool PcxFile::savePCX(std::ostream& output, const Surface& picture)
     if (!output.write(header.data(), header.size()))
         return false;
 
-    std::vector<char> encoded;
-    encoded.reserve(2 * lineBytes);
+    // Every pixel needs at most two bytes. Reuse the scratch row without
+    // growing a vector or checking for a pad byte inside the pixel loop.
+    const auto encoded = std::make_unique_for_overwrite<char[]>(2 * lineBytes);
+    const bool padded = width % 2 != 0;
     for (int y = 0; y < height; ++y) {
-        encoded.clear();
+        auto* next = encoded.get();
         const auto pixels = picture.row(y);
-        const auto at = [&](unsigned x) { return x < pixels.size() ? pixels[x] : uint8_t{0}; };
-        for (unsigned x = 0; x < lineBytes;) {
-            const auto value = at(x++);
+        bool writePad = padded;
+        for (std::size_t x = 0; x < pixels.size();) {
+            const auto value = pixels[x++];
             unsigned run = 1;
-            while (x < lineBytes && run < 63 && at(x) == value) {
+            while (x < pixels.size() && run < 63 && pixels[x] == value) {
                 ++run;
                 ++x;
             }
+            // The zero pad belongs to the final run when it fits.
+            if (writePad && x == pixels.size() && value == 0 && run < 63) {
+                ++run;
+                writePad = false;
+            }
             if (run > 1 || value >= 0xc0)
-                encoded.push_back(static_cast<char>(0xc0 | run));
-            encoded.push_back(static_cast<char>(value));
+                *next++ = static_cast<char>(0xc0 | run);
+            *next++ = static_cast<char>(value);
         }
-        if (!output.write(encoded.data(), encoded.size()))
+        if (writePad)
+            *next++ = 0;
+        if (!output.write(encoded.get(), next - encoded.get()))
             return false;
     }
     if (!output.put(PALETTE_MARKER))
