@@ -14,6 +14,7 @@ Python3_add_library(pyeastwood MODULE WITH_SOABI
     src/pysurface.cpp
     src/pytmpfile.cpp
     src/pyvocfile.cpp
+    src/pyvqpfile.cpp
     src/pywsafile.cpp
 )
 target_include_directories(pyeastwood PRIVATE "${LIBEASTWOOD_SOURCE_DIR}/include")

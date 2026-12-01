@@ -17,6 +17,7 @@
 #include "pysurface.h"
 #include "pytmpfile.h"
 #include "pyvocfile.h"
+#include "pyvqpfile.h"
 #include "pywsafile.h"
 
 using namespace eastwood;
@@ -46,7 +47,7 @@ PyInit_pyeastwood()
         &AudFile_Type, &CpsFile_Type, &EmcFile_Type, &IcnFile_Type, &MapFile_Type,
         &PakFile_Type, &Palette_Type, &PalFile_Type, &ShpFile_Type,
         &Sound_Type, &StringFile_Type, &Surface_Type, &TmpFile_Type, &VocFile_Type,
-        &WsaFile_Type
+        &VqpFile_Type, &WsaFile_Type
     };
     for (auto *type : types) {
         if (PyModule_AddType(module, type) < 0) {
