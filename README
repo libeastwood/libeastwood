@@ -38,6 +38,7 @@ The library currently supports the following:
 ** writing to WAV format
 ** sample rate conversion using Secret Rabbit Code (aka libsamplerate)
 * Other:
+** reading regular files from primary ISO 9660 CD images (C++ and Python IsoFile)
 ** reading of text string format used by Dune 2 (ie. CREDITS.ENG, TEXT.ENG etc.)
 ** assembly & disassembly of EMC "script" format
 ** reading of FNT format for font rendering

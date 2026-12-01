@@ -12,7 +12,7 @@ import tempfile
 import unittest
 import wave
 
-from pyeastwood import AudFile, FMT_U8, TmpFile, VqpFile, __version__
+from pyeastwood import AudFile, FMT_U8, IsoFile, TmpFile, VqpFile, __version__
 from pyeastwood import CpsFile, EmcFile, FMT_S16LE, FMT_S8, FMT_U16BE, FMT_U16LE, Hq4X, I_LINEAR, IcnFile, MapFile, MISSION_DESCRIPTION, Mmpx2X, Scale2X, PakFile, PalFile, ShpFile, StringFile, SuperXbr2X, Surface, VocFile, WsaFile
 
 CLI = Path(__file__).resolve().parents[1] / "eastwood.py"
@@ -901,6 +901,76 @@ class SmokeTest(unittest.TestCase):
         self.assertIn("tile map index out of range", bad_index.stderr)
         with self.assertRaisesRegex(ValueError, "16-bit words"):
             MapFile(b"\x01")
+
+    @staticmethod
+    def make_iso():
+        sector = 2048
+        image = bytearray(25 * sector)
+
+        def both(value, width):
+            return value.to_bytes(width, "little") + value.to_bytes(width, "big")
+
+        def record(block, size, flags, name):
+            length = 33 + len(name) + (len(name) % 2 == 0)
+            entry = bytearray(length)
+            entry[0] = length
+            entry[2:10] = both(block, 4)
+            entry[10:18] = both(size, 4)
+            entry[18:25] = bytes((96, 10, 31, 12, 0, 0, 0))
+            entry[25] = flags
+            entry[28:32] = both(1, 2)
+            entry[32] = len(name)
+            entry[33:33 + len(name)] = name
+            return entry
+
+        def write(block, data):
+            image[block * sector:block * sector + len(data)] = data
+
+        primary = bytearray(sector)
+        primary[:7] = b"\x01CD001\x01"
+        primary[8:40] = b"LIBEASTWOOD".ljust(32)
+        primary[40:72] = b"EASTWOOD_TEST".ljust(32)
+        primary[80:88] = both(25, 4)
+        primary[120:124] = both(1, 2)
+        primary[124:128] = both(1, 2)
+        primary[128:132] = both(sector, 2)
+        primary[132:140] = both(22, 4)
+        primary[140:144] = struct.pack("<I", 22)
+        primary[148:152] = struct.pack(">I", 23)
+        primary[156:190] = record(19, sector, 2, b"\x00")
+        primary[881] = 1
+        write(16, b"\x00CD001\x01")  # A boot descriptor precedes the primary one.
+        write(17, primary)
+        write(18, b"\xffCD001\x01")
+        payload = b"Westwood\x00\xff\n"
+        write(19, b"".join((
+            record(19, sector, 2, b"\x00"), record(19, sector, 2, b"\x01"),
+            record(20, sector, 2, b"DATA"), record(24, 0, 0, b"EMPTY.;1"),
+        )))
+        write(20, b"".join((
+            record(20, sector, 2, b"\x00"), record(19, sector, 2, b"\x01"),
+            record(21, len(payload), 0, b"TEST.BIN;1"),
+        )))
+        write(21, payload)
+        for block, order in ((22, "<"), (23, ">")):
+            write(block, struct.pack(order + "BBIH", 1, 0, 19, 1) + b"\0\0" +
+                  struct.pack(order + "BBIH", 4, 0, 20, 1) + b"DATA")
+        return image, payload
+
+    def test_iso_lists_and_reads_primary_tree(self):
+        image, payload = self.make_iso()
+        path = self.directory / "Westwood ø.iso"
+        path.write_bytes(image)
+        iso = IsoFile(path)
+        self.assertEqual(iso.names(), ["DATA/TEST.BIN", "EMPTY"])
+        self.assertEqual(iso.read("EMPTY"), b"")
+        self.assertEqual(iso.read("DATA/TEST.BIN"), payload)
+        self.assertEqual(iso.read("DATA/TEST.BIN"), payload)
+        with self.assertRaises(KeyError):
+            iso.read("missing")
+        with self.assertRaises(ValueError):
+            iso.__init__(self.directory / "not-present.iso")
+        self.assertEqual(iso.read("DATA/TEST.BIN"), payload)
 
     def test_vqp_triangular_and_full_tables(self):
         packed = struct.pack("<I", 2) + bytes(

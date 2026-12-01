@@ -17,6 +17,7 @@ SET( LIBEASTWOOD_SRCS
   FntFile.cpp
   GraphicsCompression.cpp
   IcnFile.cpp
+  IsoFile.cpp
   IffFile.cpp
   IniFile.cpp
   MapFile.cpp
