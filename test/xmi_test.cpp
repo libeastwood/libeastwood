@@ -115,4 +115,19 @@ int main()
         std::cerr << "MIDI export did not report a failed stream write\n";
         return 1;
     }
+
+    // Old callers can copy-construct XmiFile. A copy must still export the
+    // same bytes after the original has gone out of scope.
+    std::istringstream copyInput(std::string(xmi, sizeof(xmi) - 1), std::ios::binary);
+    const auto copyAfterOriginalDies = [&] {
+        const eastwood::XmiFile original(copyInput);
+        return eastwood::XmiFile(original);
+    };
+    auto copy = copyAfterOriginalDies();
+    std::ostringstream copiedOutput(std::ios::binary);
+    if (copy.number_of_tracks() != 1 || copy.retrieve(0, copiedOutput) != bytes ||
+        copiedOutput.view() != output.view()) {
+        std::cerr << "Copied XMI lost events when the original was destroyed\n";
+        return 1;
+    }
 }

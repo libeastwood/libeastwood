@@ -236,6 +236,9 @@ class IffFile
 
 	uint32_t getLevels() const noexcept { return _formChunk.size(); }
 
+    private:
+        friend class XmiFile;
+
 };
 
 

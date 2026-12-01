@@ -80,29 +80,60 @@ struct midi_event
 
 };
 
+namespace {
+
+void freeEvents(midi_event* event) noexcept
+{
+    while (event) {
+        auto* next = event->next;
+        delete event;
+        event = next;
+    }
+}
+
+struct EventOwner {
+    EventOwner(const std::vector<midi_event*>& tracks, midi_event* pending)
+        : tracks(tracks), pending(pending) {}
+
+    ~EventOwner()
+    {
+        freeEvents(pending);
+        for (auto* track : tracks)
+            freeEvents(track);
+    }
+
+    EventOwner(const EventOwner&) = delete;
+    EventOwner& operator=(const EventOwner&) = delete;
+
+    const std::vector<midi_event*> tracks;
+    midi_event* const pending;
+};
+
+}
+
 // Constructor
 XmiFile::XmiFile(std::istream &source) :
     info(), _iff(source), _events(), timing(), list(nullptr), current(nullptr)
 {
     try {
         extractTracks();
+        auto events = std::make_shared<EventOwner>(_events, list);
+        // Parsing is complete. Reuse the IFF current-chunk control block
+        // slot for the events, without pretending there is a current chunk.
+        // Even code compiled against the old header copies this shared_ptr
+        // along with the raw track pointers, so existing copies stay valid.
+        _iff._chunk = IffChunk(std::move(events), nullptr);
     } catch (...) {
         clearEvents();
         throw;
     }
 }
 
-XmiFile::~XmiFile()
-{
-}
+XmiFile::~XmiFile() = default;
 
 std::vector<std::string> XmiFile::decodeMidi(std::istream& source)
 {
     XmiFile file(source);
-    // Existing XmiFile binaries may have copied the shallow event pointers.
-    // Keep their destructor policy; this non-escaping conversion owns its lists.
-    const auto clear = [](XmiFile* value) { value->clearEvents(); };
-    const std::unique_ptr<XmiFile, decltype(clear)> cleanup(&file, clear);
     std::vector<std::string> tracks;
     tracks.reserve(static_cast<std::size_t>(file.number_of_tracks()));
     for (int32_t index = 0; index < file.number_of_tracks(); ++index) {
@@ -117,16 +148,10 @@ std::vector<std::string> XmiFile::decodeMidi(std::istream& source)
 
 void XmiFile::clearEvents() noexcept
 {
-    const auto freeList = [](midi_event* event) {
-        while (event) {
-            auto* next = event->next;
-            delete event;
-            event = next;
-        }
-    };
-    freeList(list);
+    // Constructor failure before the shared owner takes over.
+    freeEvents(list);
     for (auto* track : _events)
-        freeList(track);
+        freeEvents(track);
 }
 
 int32_t XmiFile::retrieve(uint32_t track, std::ostream &dest)
