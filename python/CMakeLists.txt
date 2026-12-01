@@ -9,6 +9,7 @@ Python3_add_library(pyeastwood MODULE WITH_SOABI
     src/pypakfile.cpp
     src/pypalette.cpp
     src/pypalfile.cpp
+    src/pypcxfile.cpp
     src/pyshpfile.cpp
     src/pysound.cpp
     src/pystringfile.cpp
