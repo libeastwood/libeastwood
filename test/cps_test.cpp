@@ -96,4 +96,9 @@ int main()
     eastwood::CpsFile compressedImage(compressed);
     if (!verifyImage(compressedImage.getSurface(), 12, 68, 252, true))
         return 1;
+
+    std::istringstream overridden(makeCps(true, true), std::ios::binary);
+    eastwood::CpsFile overriddenImage(overridden, external);
+    if (!verifyImage(overriddenImage.getSurface(), 20, 28, 36, true))
+        return 1;
 }

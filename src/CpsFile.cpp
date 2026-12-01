@@ -1,6 +1,5 @@
-#include <iostream>
-#include <string>
-#include <vector>
+#include <array>
+#include <istream>
 
 #include "eastwood/StdDef.h"
 
@@ -11,44 +10,67 @@
 
 namespace eastwood {
 
+namespace {
+
+constexpr std::streamsize fileSizeFieldBytes = 2;
+constexpr std::size_t headerBytes = 10;
+constexpr uint16_t embeddedPaletteBytes = 256 * 3;
+
+} // namespace
+
 CpsFile::CpsFile(std::istream &stream, Palette palette) :
     Decode(stream, 320, 200, palette), _format(UNCOMPRESSED)
 {
-    const auto declaredSize = readU16LE();
-    if(static_cast<uint16_t>(declaredSize + _stream.gcount()) != streamSize())
-	throw(Exception(LOG_ERROR, __FUNCTION__, "Invalid file size"));
-
-    _format = static_cast<compressionFormat>(readU16LE());
-    switch(_format) {
-	case UNCOMPRESSED:
-	case FORMAT_80:
-	    break;
-	case FORMAT_LBM:
-	    throw(Exception(LOG_ERROR, __FUNCTION__, "LBM format support not implemented"));
-	default:
-	    throw(Exception(LOG_ERROR, __FUNCTION__, "Format not supported: %x", _format));
-    }
-
-    const auto imageSize = readU16LE();
-    if(imageSize + readU16LE() != _width*_height)
-	throw(Exception(LOG_ERROR, __FUNCTION__, "Invalid image size"));
-
-    if(readU16LE() == 768){
-	LOG_DEBUG("%s", "CPS has embedded palette");
-	if(palette)
-	    _stream.ignore(768);
-	else {
-    	    PalFile pal(_stream);
-    	    _palette = pal.getPalette();
-	}
-    }
-    else if(!_palette)
-	throw(Exception(LOG_ERROR, __FUNCTION__, "No palette provided as argument or embedded in CPS"));
+    readHeader();
 }
 
-CpsFile::~CpsFile()
-{	
+void CpsFile::readHeader()
+{
+    std::array<unsigned char, headerBytes> header;
+    if (!_stream.read(reinterpret_cast<char *>(header.data()), header.size()))
+        throw Exception(LOG_ERROR, "CpsFile", "Invalid file size");
+
+    const auto wordAt = [&](std::size_t offset) {
+        return static_cast<uint16_t>(header[offset] | (uint16_t{header[offset + 1]} << 8));
+    };
+    // The stored size excludes the size word itself.
+    const auto fileBytes = static_cast<std::streamsize>(wordAt(0)) + fileSizeFieldBytes;
+    if (fileBytes != streamSize())
+        throw Exception(LOG_ERROR, "CpsFile", "Invalid file size");
+
+    const auto compression = wordAt(2);
+    switch (compression) {
+        case UNCOMPRESSED:
+        case FORMAT_80:
+            _format = static_cast<compressionFormat>(compression);
+            break;
+        case FORMAT_LBM:
+            throw Exception(LOG_ERROR, "CpsFile", "LBM format support not implemented");
+        default:
+            throw Exception(LOG_ERROR, "CpsFile", "Format not supported: %x",
+                            static_cast<unsigned>(compression));
+    }
+
+    const auto imageBytes = uint32_t{wordAt(4)} | (uint32_t{wordAt(6)} << 16);
+    if (imageBytes != uint32_t{_width} * _height)
+        throw Exception(LOG_ERROR, "CpsFile", "Invalid image size");
+
+    const auto paletteBytes = wordAt(8);
+    if (paletteBytes == embeddedPaletteBytes) {
+        LOG_DEBUG("%s", "CPS has embedded palette");
+        if (_palette) {
+            if (_stream.ignore(paletteBytes).gcount() != paletteBytes)
+                throw Exception(LOG_ERROR, "CpsFile", "Incomplete CPS palette");
+        } else {
+            PalFile paletteFile(_stream);
+            _palette = paletteFile.getPalette();
+        }
+    } else if (!_palette) {
+        throw Exception(LOG_ERROR, "CpsFile", "No palette provided as argument or embedded in CPS");
+    }
 }
+
+CpsFile::~CpsFile() = default;
 
 Surface CpsFile::getSurface()
 {
