@@ -42,16 +42,20 @@ namespace eastwood {
 
 namespace {
 
-void writeU16BE(std::ostream &stream, uint16_t value)
-{
-    const uint16_t bytes = htobe16(value);
-    stream.write(reinterpret_cast<const char*>(&bytes), sizeof(bytes));
-}
+constexpr std::size_t midiHeaderBytes = 22; // 14 for MThd, 8 for MTrk.
 
-void writeU32BE(std::ostream &stream, uint32_t value)
+std::array<char, midiHeaderBytes> makeMidiHeader(uint16_t division, uint32_t trackBytes)
 {
-    const uint32_t bytes = htobe32(value);
-    stream.write(reinterpret_cast<const char*>(&bytes), sizeof(bytes));
+    std::array<char, midiHeaderBytes> header{
+        'M', 'T', 'h', 'd', 0, 0, 0, 6, // MThd and its payload length.
+        0, 0, 0, 1, 0, 0,             // Format 0, one track, division.
+        'M', 'T', 'r', 'k', 0, 0, 0, 0, // MTrk and its payload length.
+    };
+    header[12] = static_cast<char>(division >> 8);
+    header[13] = static_cast<char>(division & 0xff);
+    for (unsigned pos = 0; pos < 4; ++pos)
+        header[18 + pos] = static_cast<char>((trackBytes >> (24 - pos * 8)) & 0xff);
+    return header;
 }
 
 } // namespace
@@ -100,20 +104,14 @@ int32_t XmiFile::retrieve(uint32_t track, std::ostream &dest)
     payload.exceptions(std::ios::badbit | std::ios::failbit);
     writeTrackEvents(payload, _events[track]);
     const auto bytes = payload.view();
-    constexpr int32_t headerBytes = 22; // 14 for MThd, 8 for MTrk.
-    if (bytes.size() > std::numeric_limits<int32_t>::max() - headerBytes)
+    if (bytes.size() > std::numeric_limits<int32_t>::max() - midiHeaderBytes)
         throw(Exception(LOG_ERROR, __FUNCTION__, "MIDI track is too large"));
 
-    dest.write("MThd", 4);
-    writeU32BE(dest, 6);
-    writeU16BE(dest, 0);
-    writeU16BE(dest, 1);
-    writeU16BE(dest, static_cast<uint16_t>(timing[track]));
-
-    dest.write("MTrk", 4);
-    writeU32BE(dest, static_cast<uint32_t>(bytes.size()));
+    const auto header = makeMidiHeader(static_cast<uint16_t>(timing[track]),
+                                       static_cast<uint32_t>(bytes.size()));
+    dest.write(header.data(), header.size());
     dest.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-    return dest ? headerBytes + static_cast<int32_t>(bytes.size()) : -1;
+    return dest ? static_cast<int32_t>(header.size() + bytes.size()) : -1;
 }
 
 // Sets current to the new event and updates list

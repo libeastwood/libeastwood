@@ -13,6 +13,7 @@ namespace {
 class NonSeekableOutput : public std::streambuf {
 public:
     std::string bytes;
+    std::size_t writeCalls = 0;
 
 private:
     int_type overflow(int_type value) override
@@ -24,6 +25,7 @@ private:
 
     std::streamsize xsputn(const char *data, std::streamsize count) override
     {
+        ++writeCalls;
         bytes.append(data, static_cast<std::size_t>(count));
         return count;
     }
@@ -56,6 +58,12 @@ bool failedWritesAreReported(eastwood::XmiFile &file, std::string_view midi)
         limited.bytes != midi.substr(0, limit))
         return false;
     if (file.retrieve(0, output) != -1 || limited.bytes.size() != limit)
+        return false;
+
+    LimitedOutput shortHeader(13);
+    std::ostream partial(&shortHeader);
+    if (file.retrieve(0, partial) != -1 || !partial.bad() ||
+        shortHeader.bytes != midi.substr(0, 13))
         return false;
 
     LimitedOutput blocked(0);
@@ -164,7 +172,7 @@ int main()
     NonSeekableOutput buffer;
     std::ostream pipe(&buffer);
     pipe.exceptions(std::ios::failbit | std::ios::badbit);
-    if (file.retrieve(0, pipe) != bytes || buffer.bytes != output.str()) {
+    if (file.retrieve(0, pipe) != bytes || buffer.bytes != output.str() || buffer.writeCalls != 2) {
         std::cerr << "MIDI bytes changed when writing to a non-seekable stream\n";
         return 1;
     }
