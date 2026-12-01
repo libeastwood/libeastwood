@@ -3,6 +3,13 @@
 #add_executable(testy test.cpp)
 #target_link_libraries(testy eastwood)
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_READELF)
+    add_test(NAME linux-shared-library-soname
+        COMMAND "${CMAKE_COMMAND}" "-DREADELF=${CMAKE_READELF}"
+            "-DLIBRARY=$<TARGET_FILE:eastwood>"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/check-soname.cmake")
+endif()
+
 add_executable(eastwood-bmp-test bmp_test.cpp)
 target_link_libraries(eastwood-bmp-test PRIVATE eastwood)
 add_test(NAME bmp-indexed COMMAND eastwood-bmp-test)

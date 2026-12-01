@@ -35,6 +35,12 @@ prefix to CMAKE_PREFIX_PATH, calling find_package(LibEastwood 1.0 CONFIG
 REQUIRED), and linking LibEastwood::LibEastwood. No pkg-config or module path
 is needed. The selected version is available as LibEastwood_VERSION.
 
+On Linux, the shared library's loader name (ELF SONAME) remains
+libeastwood.so.1.0.0 for this ABI, independently of the CMake project
+version. Do not change it for ABI-compatible updates: already linked
+executables record that exact name. The CMake and pkg-config package
+versions describe the release, not the loader name.
+
 The older MODULE mode remains available. Point CMAKE_MODULE_PATH at the
 installed share/cmake/Modules directory (under the configured data directory
 if overridden). LIBEASTWOOD_INCLUDE_DIRS and LIBEASTWOOD_LIBRARIES remain
