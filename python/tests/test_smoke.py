@@ -12,7 +12,7 @@ import tempfile
 import unittest
 import wave
 
-from pyeastwood import AudFile, FMT_U8, TmpFile, __version__
+from pyeastwood import AudFile, FMT_U8, TmpFile, VqpFile, __version__
 from pyeastwood import CpsFile, EmcFile, FMT_S16LE, FMT_S8, FMT_U16BE, FMT_U16LE, Hq4X, I_LINEAR, IcnFile, MapFile, MISSION_DESCRIPTION, Mmpx2X, Scale2X, PakFile, PalFile, ShpFile, StringFile, SuperXbr2X, Surface, VocFile, WsaFile
 
 CLI = Path(__file__).resolve().parents[1] / "eastwood.py"
@@ -891,6 +891,51 @@ class SmokeTest(unittest.TestCase):
         self.assertIn("tile map index out of range", bad_index.stderr)
         with self.assertRaisesRegex(ValueError, "16-bit words"):
             MapFile(b"\x01")
+
+    def test_vqp_triangular_and_full_tables(self):
+        packed = struct.pack("<I", 2) + bytes(
+            (13 * high + 7 * low + table) % 256
+            for table in range(2) for high in range(256) for low in range(high + 1)
+        )
+        vqp = VqpFile(packed)
+        self.assertEqual(len(vqp), 2)
+        for table in range(2):
+            self.assertEqual(
+                bytes(vqp.getAverage(a, b, table) for a in range(256) for b in range(256)),
+                bytes((max(a, b) * 13 + min(a, b) * 7 + table) % 256
+                      for a in range(256) for b in range(256)),
+            )
+
+        raw = bytearray((3 * a + 5 * b) % 256 for a in range(256) for b in range(256))
+        full = VqpFile(memoryview(raw))
+        raw[3 * 256 + 5] = 99
+        self.assertEqual(len(full), 1)
+        self.assertEqual((full.getAverage(3, 5), full.getAverage(5, 3)), (34, 30))
+        with self.assertRaises(ValueError):
+            full.__init__(packed[:-1])
+        self.assertEqual(full.getAverage(3, 5), 34)
+        full.__init__(raw)
+        self.assertEqual(full.getAverage(3, 5), 99)
+        for table in (-1, 1):
+            with self.assertRaises(IndexError):
+                full.getAverage(0, 0, table)
+        for first, second in ((-1, 0), (0, 256)):
+            with self.assertRaises(ValueError):
+                full.getAverage(first, second)
+
+    def test_vqp_generates_from_palette(self):
+        levels = [min(value, 63) for value in range(256)]
+        grayscale = PalFile(bytes(value for value in levels for _ in range(3))).getPalette()
+        generated = VqpFile.fromPalette(grayscale)
+        self.assertEqual(len(generated), 1)
+        self.assertEqual(
+            bytes(generated.getAverage(a, b) for a in range(256) for b in range(256)),
+            bytes((a + b) // 2 for a in levels for b in levels),
+        )
+        tied = PalFile(bytes(768)).getPalette()
+        self.assertEqual(VqpFile.fromPalette(tied).getAverage(200, 51), 0)
+        with self.assertRaises(TypeError):
+            VqpFile.fromPalette(bytes(768))
 
     @staticmethod
     def make_tmp(red_alert):

@@ -19,7 +19,7 @@ The library currently supports the following:
    and also (untested) WSA 2 format used by later Westwood games)
 ** writing of original Dune II WSA with an external palette (C++ WsaFile::saveDuneWSA; Python WsaFile.saveDuneWSA)
 ** reading and writing of PAL palette format
-** reading and generating VQP palette blend tables (C++ VqpFile)
+** reading and generating VQP palette blend tables (C++ and Python VqpFile)
 ** reading Tiberian Dawn and Red Alert TMP tile sets (C++ and Python TmpFile)
 ** reading and writing of 256-color PCX (C++ PcxFile::savePCX)
 ** writing to BMP format

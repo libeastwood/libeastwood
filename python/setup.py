@@ -45,6 +45,7 @@ c_files = [
         'pysurface.cpp',
         'pytmpfile.cpp',
         'pyvocfile.cpp',
+        'pyvqpfile.cpp',
         'pywsafile.cpp'
         ]
 c_files = [os.path.join("src", name) for name in c_files]
