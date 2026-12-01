@@ -9,7 +9,7 @@
 
 namespace eastwood {
 
-// Decode Westwood AUD files with 16-bit IMA ADPCM samples.
+// Decode Westwood AUD files with mono 8-bit SND1 or 16-bit IMA ADPCM samples.
 class AudFile {
 public:
     explicit AudFile(std::istream& input);
@@ -18,6 +18,7 @@ public:
 private:
     uint16_t _frequency;
     uint8_t _channels;
+    uint8_t _sampleBits;
     std::vector<uint8_t> _pcm;
 };
 
