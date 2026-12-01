@@ -6,6 +6,7 @@
 #include <string_view>
 
 #include "eastwood/IniFile.h"
+#include "pybuffer.h"
 #include "pyinputstream.h"
 
 namespace {
@@ -47,10 +48,7 @@ int iniInit(PyObject* object, PyObject* args, PyObject* keywords)
         PyErr_SetString(PyExc_TypeError, "IniFile does not take keyword arguments");
         return -1;
     }
-    struct Buffer {
-        Py_buffer view{};
-        ~Buffer() { if (view.obj) PyBuffer_Release(&view); }
-    } data;
+    pyEastwood::Buffer data;
     if (!PyArg_ParseTuple(args, "y*:IniFile", &data.view))
         return -1;
     auto* self = reinterpret_cast<Py_IniFile*>(object);

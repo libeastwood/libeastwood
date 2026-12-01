@@ -7,6 +7,7 @@
 
 #include "eastwood/Exception.h"
 #include "eastwood/XmiFile.h"
+#include "pybuffer.h"
 #include "pyinputstream.h"
 
 namespace {
@@ -42,10 +43,7 @@ int xmiInit(PyObject* object, PyObject* args, PyObject* keywords)
         PyErr_SetString(PyExc_TypeError, "XmiFile does not take keyword arguments");
         return -1;
     }
-    struct Buffer {
-        Py_buffer view{};
-        ~Buffer() { if (view.obj) PyBuffer_Release(&view); }
-    } buffer;
+    pyEastwood::Buffer buffer;
     if (!PyArg_ParseTuple(args, "y*:XmiFile", &buffer.view))
         return -1;
     auto* self = reinterpret_cast<Py_XmiFile*>(object);

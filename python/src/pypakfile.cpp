@@ -9,6 +9,7 @@
 #include "eastwood/Exception.h"
 
 #include "pyeastwood.h"
+#include "pybuffer.h"
 #include "pypakfile.h"
 
 
@@ -332,40 +333,24 @@ needed before the file on disk reflects the data written.\n\
 static PyObject *
 PakFile_write(Py_PakFile *self, PyObject *args)
 {
-    PyObject *ret = nullptr;
-    Py_buffer pbuf;
-    char *buf;
-    Py_ssize_t len;
-
-    if (!PyArg_ParseTuple(args, "y*:write", &pbuf))
-	return nullptr;
-    buf = (char*)pbuf.buf;
-    len = pbuf.len;
-
-    if(!self->pakFile->is_open()) {
-	PyErr_SetString(PyExc_ValueError,
-		"I/O operation on closed file");
-	goto cleanup;
-    } else if(!(self->mode & std::ios_base::out) || self->pakFile->eof() || !self->pakFile->good()) {
-	PyErr_SetString(PyExc_IOError,
-		"file is not ready for writing");
-	goto cleanup;
+    pyEastwood::Buffer data;
+    if (!PyArg_ParseTuple(args, "y*:write", &data.view))
+        return nullptr;
+    if (!self->pakFile->is_open()) {
+        PyErr_SetString(PyExc_ValueError, "I/O operation on closed file");
+        return nullptr;
+    }
+    if (!(self->mode & std::ios_base::out) || self->pakFile->eof() || !self->pakFile->good()) {
+        PyErr_SetString(PyExc_IOError, "file is not ready for writing");
+        return nullptr;
     }
 
-    try {
-        if (self->pakFile->write(buf, len)) {
-            Py_INCREF(Py_None);
-            ret = Py_None;
-        } else
-            PyErr_SetString(PyExc_OSError, "could not write PAK member");
-    } catch (...) {
-        PyBuffer_Release(&pbuf);
-        throw;
+    const auto bytes = data.text();
+    if (!self->pakFile->write(bytes.data(), static_cast<std::streamsize>(bytes.size()))) {
+        PyErr_SetString(PyExc_OSError, "could not write PAK member");
+        return nullptr;
     }
-
-cleanup:
-    PyBuffer_Release(&pbuf);
-    return ret;
+    Py_RETURN_NONE;
 }
 
 static PyObject *

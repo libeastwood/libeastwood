@@ -1,6 +1,7 @@
 #include <memory>
 #include <stdexcept>
 #include "pyeastwood.h"
+#include "pybuffer.h"
 #include "pyinputstream.h"
 #include "pyframewriter.h"
 #include <structmember.h>
@@ -25,10 +26,7 @@ Creates a ShpFile from data using palette specified.\n\
 static int
 ShpFile_init(Py_ShpFile *self, PyObject *args)
 {
-    struct Buffer {
-        Py_buffer view{};
-        ~Buffer() { if (view.obj) PyBuffer_Release(&view); }
-    } data;
+    pyEastwood::Buffer data;
     PyObject *palObject = nullptr;
     if (!PyArg_ParseTuple(args, "y*O", &data.view, &palObject))
         return -1;

@@ -6,6 +6,7 @@
 
 #include "eastwood/Exception.h"
 #include "eastwood/VqpFile.h"
+#include "pybuffer.h"
 #include "pyinputstream.h"
 #include "pypalette.h"
 
@@ -48,10 +49,7 @@ int vqpInit(PyObject* object, PyObject* args, PyObject* keywords)
         PyErr_SetString(PyExc_TypeError, "VqpFile does not take keyword arguments");
         return -1;
     }
-    struct Buffer {
-        Py_buffer view{};
-        ~Buffer() { if (view.obj) PyBuffer_Release(&view); }
-    } data;
+    pyEastwood::Buffer data;
     if (!PyArg_ParseTuple(args, "y*:VqpFile", &data.view))
         return -1;
 

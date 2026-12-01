@@ -10,6 +10,7 @@
 #include <spanstream>
 #endif
 #include "pyeastwood.h"
+#include "pybuffer.h"
 #include <structmember.h>
 
 #include "eastwood/StdDef.h"
@@ -243,10 +244,7 @@ PyDoc_STRVAR(Surface_fromPixels__doc__,
 static PyObject*
 Surface_fromPixels(PyObject*, PyObject* args, PyObject* kwargs)
 {
-    struct Buffer {
-        Py_buffer view{};
-        ~Buffer() { if (view.obj) PyBuffer_Release(&view); }
-    } data;
+    pyEastwood::Buffer data;
     static char widthName[] = "width";
     static char heightName[] = "height";
     static char bppName[] = "bpp";

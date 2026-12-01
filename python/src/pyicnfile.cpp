@@ -1,6 +1,7 @@
 #include <memory>
 #include <stdexcept>
 #include "pyeastwood.h"
+#include "pybuffer.h"
 #include <structmember.h>
 
 #include "eastwood/StdDef.h"
@@ -25,10 +26,7 @@ Creates an IcnFile from data with an optional palette and tile map.\n\
 static int
 IcnFile_init(Py_IcnFile *self, PyObject *args)
 {
-    struct Buffer {
-        Py_buffer view{};
-        ~Buffer() { if (view.obj) PyBuffer_Release(&view); }
-    } data;
+    pyEastwood::Buffer data;
     PyObject *palObject = nullptr;
     PyObject *mapObject = nullptr;
     if (!PyArg_ParseTuple(args, "y*|OO", &data.view, &palObject, &mapObject))

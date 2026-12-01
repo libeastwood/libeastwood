@@ -60,6 +60,34 @@ class SmokeTest(unittest.TestCase):
         result = self.run_cli("--version")
         self.assertEqual(result.stdout.strip().split()[-1], __version__)
 
+    def test_input_buffers_release_after_success_and_failure(self):
+        data = bytearray(768)
+        palette = PalFile(data).getPalette()
+        data.clear()
+        self.assertEqual(len(palette), 256)
+
+        data = bytearray(b"sample")
+        with self.assertRaises(TypeError):
+            EmcFile(data, "not-one-character")
+        data.clear()   # The argument parser acquired the first argument before the second failed.
+
+        data = bytearray(b"short")
+        with self.assertRaises(ValueError):
+            PalFile(data)
+        data.clear()   # The decoder raises after taking its snapshot.
+
+        archive = PakFile(str(self.directory / "input-buffer.pak"), create=True)
+        data = bytearray(b"payload")
+        with self.assertRaises(ValueError):
+            archive.write(data)
+        archive.open("DATA", "w")
+        archive.write(data)
+        data.clear()
+        archive.close()
+        archive.open("DATA")
+        self.assertEqual(archive.read(), b"payload")
+        archive.close()
+
     def test_ini_edits_keep_comments_and_roundtrip(self):
         source = bytearray(b"; audio config\r\nmode = stereo\n\r\n[Sound]\n"
                            b"  volume = 40  ; percent\r\n"

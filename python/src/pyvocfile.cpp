@@ -1,6 +1,7 @@
 #include <memory>
 #include <stdexcept>
 #include "pyeastwood.h"
+#include "pybuffer.h"
 #include "pyinputstream.h"
 
 #include "eastwood/StdDef.h"
@@ -33,10 +34,7 @@ Creates a VocFile from data.\n\
 static int
 VocFile_init(Py_VocFile *self, PyObject *args)
 {
-    struct Buffer {
-        Py_buffer view{};
-        ~Buffer() { if (view.obj) PyBuffer_Release(&view); }
-    } data;
+    pyEastwood::Buffer data;
     if (!PyArg_ParseTuple(args, "y*", &data.view))
         return -1;
 
