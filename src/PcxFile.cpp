@@ -1,4 +1,6 @@
+#include <array>
 #include <limits>
+#include <vector>
 
 #include "eastwood/PcxFile.h"
 #include "eastwood/StdDef.h"
@@ -10,6 +12,7 @@ namespace eastwood {
 
 const uint8_t ZSOFT_SIG = 0x0A;    //zsoft pcx format signature
 constexpr int OFFSET = 128;
+constexpr int LINE_BYTES_OFFSET = 66;
 constexpr int PALETTE_BYTES = 768;
 constexpr int PALETTE_MARKER = 0x0c;
 
@@ -61,7 +64,7 @@ Decode(stream, 0, 0), _format(V30_STD)
         height > std::numeric_limits<uint16_t>::max())
         throw Exception(LOG_ERROR, "PcxFile", "Invalid PCX dimensions or scan line length");
     _height = height;
-    _width = linebytes;
+    _width = width;
 
     _stream.seekg(paletteMarkerOffset(streamSize()), std::ios_base::beg);
     if (_stream.get() != PALETTE_MARKER)
@@ -75,10 +78,73 @@ Decode(stream, 0, 0), _format(V30_STD)
 Surface PcxFile::getSurface()
 {
     const auto encodedBytes = paletteMarkerOffset(streamSize()) - OFFSET;
+    // Keep logical dimensions separate from the padded row length without
+    // changing the installed PcxFile object layout.
+    _stream.seekg(LINE_BYTES_OFFSET, std::ios::beg);
+    const auto lineBytes = readU16LE();
+    if (!_stream || lineBytes < _width)
+        throw Exception(LOG_ERROR, "PcxFile", "Invalid PCX scan line length");
     Surface pic(_width, _height, 8, _palette);
     _stream.seekg(OFFSET, std::ios_base::beg);
-    decodeRLE(pic, encodedBytes);
+    decodeRLE(pic, encodedBytes, lineBytes);
     return pic;
+}
+
+bool PcxFile::savePCX(std::ostream& output, const Surface& picture)
+{
+    constexpr auto maxWord = std::numeric_limits<uint16_t>::max();
+    const auto width = picture.width();
+    const auto height = picture.height();
+    auto palette = picture.palette();
+    if (picture.bpp() != 8 || width <= 0 || width >= maxWord ||
+        height <= 0 || height > maxWord || palette.size() != 256)
+        throw Exception(LOG_ERROR, "savePCX", "PCX requires an 8-bit indexed surface with 256 palette colors");
+    if (!output)
+        return false;
+
+    const auto lineBytes = static_cast<unsigned>((width + 1) & ~1);
+    std::array<char, OFFSET> header{};
+    const auto putLE = [&](std::size_t pos, uint16_t value) {
+        header[pos] = static_cast<char>(value & 0xff);
+        header[pos + 1] = static_cast<char>(value >> 8);
+    };
+    header[0] = ZSOFT_SIG;
+    header[1] = V30_STD;
+    header[2] = 1; // RLE.
+    header[3] = 8;
+    putLE(8, width - 1);
+    putLE(10, height - 1);
+    putLE(12, width);
+    putLE(14, height);
+    header[65] = 1; // One plane of indexed pixels.
+    putLE(LINE_BYTES_OFFSET, lineBytes);
+    putLE(68, 1); // Color palette.
+    if (!output.write(header.data(), header.size()))
+        return false;
+
+    std::vector<char> encoded;
+    encoded.reserve(2 * lineBytes);
+    for (int y = 0; y < height; ++y) {
+        encoded.clear();
+        const auto pixels = picture.row(y);
+        const auto at = [&](unsigned x) { return x < pixels.size() ? pixels[x] : uint8_t{0}; };
+        for (unsigned x = 0; x < lineBytes;) {
+            const auto value = at(x++);
+            unsigned run = 1;
+            while (x < lineBytes && run < 63 && at(x) == value) {
+                ++run;
+                ++x;
+            }
+            if (run > 1 || value >= 0xc0)
+                encoded.push_back(static_cast<char>(0xc0 | run));
+            encoded.push_back(static_cast<char>(value));
+        }
+        if (!output.write(encoded.data(), encoded.size()))
+            return false;
+    }
+    if (!output.put(PALETTE_MARKER))
+        return false;
+    return palette.savePAL(output, true);
 }
 
 PcxFile::~PcxFile() {

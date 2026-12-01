@@ -90,6 +90,11 @@ void Decode::decodeRLE(uint8_t *image_out)
 
 void Decode::decodeRLE(uint8_t *image_out, std::streamsize encodedBytes)
 {
+    decodeRLE(image_out, encodedBytes, _width);
+}
+
+void Decode::decodeRLE(uint8_t* image_out, std::streamsize encodedBytes, uint16_t lineBytes)
+{
     const auto readByte = [&]() {
         if (encodedBytes <= 0)
             throw Exception(LOG_ERROR, "decodeRLE", "Incomplete PCX scan line");
@@ -101,7 +106,8 @@ void Decode::decodeRLE(uint8_t *image_out, std::streamsize encodedBytes)
     };
 
     for (unsigned y = 0; y < _height; ++y) {
-        unsigned remaining = _width;
+        unsigned remaining = lineBytes;
+        unsigned visible = _width;
         while (remaining) {
             auto pixel = readByte();
             unsigned count = 1;
@@ -111,8 +117,10 @@ void Decode::decodeRLE(uint8_t *image_out, std::streamsize encodedBytes)
                     throw Exception(LOG_ERROR, "decodeRLE", "Invalid PCX scan line run length");
                 pixel = readByte();
             }
-            std::fill_n(image_out, count, pixel);
-            image_out += count;
+            const auto writeCount = std::min(visible, count);
+            std::fill_n(image_out, writeCount, pixel);
+            image_out += writeCount;
+            visible -= writeCount;
             remaining -= count;
         }
     }
