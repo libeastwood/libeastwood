@@ -21,6 +21,7 @@
 
 #include "eastwood/XmiFile.h"
 
+#include <algorithm>
 #include <array>
 #include <limits>
 #include <sstream>
@@ -181,19 +182,29 @@ static uint32_t readXmiDelta(std::istream &chunk)
     return delta;
 }
 
-void XmiFile::putVLQ(std::ostream &dest, uint32_t value)
+namespace {
+
+char* appendMidiVlq(char* destination, uint32_t value)
 {
     // A MIDI VLQ is at most four 7-bit groups.
     if (value > 0x0fffffff)
-        throw(Exception(LOG_ERROR, __FUNCTION__, "MIDI variable-length value is too large"));
+        throw Exception(LOG_ERROR, "putVLQ", "MIDI variable-length value is too large");
 
-    std::array<unsigned char, 4> bytes;
-    auto *first = bytes.data() + bytes.size();
-    *--first = static_cast<unsigned char>(value & 0x7f);
+    std::array<char, 4> bytes;
+    auto* first = bytes.data() + bytes.size();
+    *--first = static_cast<char>(value & 0x7f);
     while ((value >>= 7) != 0)
-        *--first = static_cast<unsigned char>((value & 0x7f) | 0x80);
+        *--first = static_cast<char>((value & 0x7f) | 0x80);
+    return std::copy(first, bytes.data() + bytes.size(), destination);
+}
 
-    dest.write(reinterpret_cast<const char*>(first), bytes.data() + bytes.size() - first);
+} // namespace
+
+void XmiFile::putVLQ(std::ostream &dest, uint32_t value)
+{
+    std::array<char, 4> bytes;
+    const auto* end = appendMidiVlq(bytes.data(), value);
+    dest.write(bytes.data(), end - bytes.data());
 }
 
 // Size 1 and 2 are ordinary event payloads; size 3 adds XMI duration.
@@ -308,41 +319,47 @@ void XmiFile::writeTrackEvents(std::ostream &dest, const midi_event *first)
     uint8_t lastStatus = 0;
     bool end = false;
     for (auto *event = first; event && !end; event = event->next) {
-        putVLQ(dest, static_cast<uint32_t>(event->time - time));
+        // At most four delta bytes, a status byte, a meta type and
+        // four length bytes. Large payloads are written directly below.
+        std::array<char, 10> prefix;
+        auto* next = appendMidiVlq(prefix.data(), static_cast<uint32_t>(event->time - time));
         time = event->time;
         if (event->status != lastStatus || event->status >= EV_SYSEX)
-            dest.put(event->status);
+            *next++ = static_cast<char>(event->status);
         lastStatus = event->status;
 
-        switch (event->status & 0xf0) {
+        const auto kind = event->status & 0xf0;
+        switch (kind) {
         case EV_NOTE_OFF:
         case EV_NOTE_ON:
         case EV_POLY_PRESS:
         case EV_CONTROL:
         case EV_PITCH:
-            dest.put(event->data[0]);
-            dest.put(event->data[1]);
+            *next++ = static_cast<char>(event->data[0]);
+            *next++ = static_cast<char>(event->data[1]);
             break;
 
         case EV_PROG:
         case EV_CHAN_PRES:
-            dest.put(event->data[0]);
+            *next++ = static_cast<char>(event->data[0]);
             break;
 
         case EV_SYSEX:
             if (event->status == EV_META) {
                 end = event->data[0] == META_EOT;
-                dest.put(event->data[0]);
+                *next++ = static_cast<char>(event->data[0]);
             }
-            putVLQ(dest, static_cast<uint32_t>(event->buffer.size()));
-            if (!event->buffer.empty())
-                dest.write(reinterpret_cast<const char*>(event->buffer.data()),
-                           static_cast<std::streamsize>(event->buffer.size()));
+            next = appendMidiVlq(next, static_cast<uint32_t>(event->buffer.size()));
             break;
 
         default:
             break;
         }
+
+        dest.write(prefix.data(), next - prefix.data());
+        if (kind == EV_SYSEX && !event->buffer.empty())
+            dest.write(reinterpret_cast<const char*>(event->buffer.data()),
+                       static_cast<std::streamsize>(event->buffer.size()));
     }
 }
 
