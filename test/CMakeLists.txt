@@ -92,7 +92,7 @@ add_test(NAME superxbr-rgb COMMAND eastwood-superxbr-test)
 
 add_executable(eastwood-shp-test shp_test.cpp)
 target_link_libraries(eastwood-shp-test PRIVATE eastwood)
-add_test(NAME shp-shared-frames COMMAND eastwood-shp-test)
+add_test(NAME shp-shared-frames COMMAND eastwood-shp-test "${CMAKE_CURRENT_SOURCE_DIR}/einstein.shp")
 
 add_executable(eastwood-scale2x-test scale2x_test.cpp)
 target_link_libraries(eastwood-scale2x-test PRIVATE eastwood)

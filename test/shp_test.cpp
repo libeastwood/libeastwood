@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <fstream>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -123,10 +124,31 @@ bool matchesFrame(const eastwood::Surface& surface, const Pixels& expected)
     return true;
 }
 
+bool matchesCnCFrame(const char* path)
+{
+    std::ifstream input(path, std::ios::binary);
+    if (!input)
+        return false;
+    eastwood::ShpFile sprite(input, eastwood::Palette{}, eastwood::SHP_CNC);
+    const auto first = sprite.getSurface(0);
+    if (sprite.size() != 165 || first.width() != 50 || first.height() != 39 ||
+        first.bpp() != 8 || first.pixels().size() != 50 * 39)
+        return false;
+    uint64_t pixelHash = 14695981039346656037ULL;
+    for (const auto pixel : first.pixels())
+        pixelHash = (pixelHash ^ pixel) * 1099511628211ULL;
+    return pixelHash == 0x49c50cd9b56258bfULL;
+}
+
 } // namespace
 
-int main()
+int main(int argc, char** argv)
 {
+    if (argc == 2 && !matchesCnCFrame(argv[1])) {
+        std::cerr << "Unexpected pixels in C&C SHP keyframe\n";
+        return 1;
+    }
+
     constexpr Pixels first{1, 2, 3, 4}, second{5, 0, 2, 8};
     constexpr Pixels expectedSecond{5, 0, 0, 8};
     std::istringstream input(makeShp(first, second), std::ios::binary);

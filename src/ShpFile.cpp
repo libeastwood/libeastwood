@@ -203,22 +203,19 @@ void remapDunePalette(const std::array<uint8_t, 16>& palette, std::span<uint8_t>
 
 Surface ShpFile::getSurface(uint16_t fileIndex)
 {
-    uint8_t* imageOut = NULL;
-    switch(_format){
-    case SHP_DUNE2:
-        LOG_DEBUG("Decoding Dune2 format");
-        return decodeDune(fileIndex);
-        break;
-    case SHP_CNC:
-        imageOut = new uint8_t[_width * _height];
-        LOG_DEBUG("Decoding CnC format");
-        decodeCnC(fileIndex, imageOut);
-        return Surface(imageOut, _width, _height, 8, _palette);
-        break;
-    default:
-        LOG_DEBUG("Format not currently handled");
-        throw(Exception(LOG_ERROR, "ShpFile", "Specified format not currently handled"));
-        break;
+    switch (_format) {
+        case SHP_DUNE2:
+            LOG_DEBUG("Decoding Dune2 format");
+            return decodeDune(fileIndex);
+        case SHP_CNC: {
+            LOG_DEBUG("Decoding CnC format");
+            Surface image(_width, _height, 8, _palette);
+            decodeCnC(fileIndex, image.pixels().data());
+            return image;
+        }
+        default:
+            LOG_DEBUG("Format not currently handled");
+            throw Exception(LOG_ERROR, "ShpFile", "Specified format not currently handled");
     }
 }
 
