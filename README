@@ -13,7 +13,7 @@ The library currently supports the following:
 ** reading and writing of PAK format
 * Graphics:
 ** reading of ICN + MAP format
-** reading of CPS format 
+** reading and writing of CPS format (C++ CpsFile::saveCPS)
 ** reading of SHP format (for both formats used by Dune 2 demo & other versions)
 ** reading of WSA format (for both formats used by Dune 2 demo & other versions
    and also (untested) WSA 2 format used by later Westwood games)

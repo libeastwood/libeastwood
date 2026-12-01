@@ -1,10 +1,12 @@
 #include <array>
 #include <istream>
+#include <ostream>
 
 #include "eastwood/StdDef.h"
 
 #include "eastwood/CpsFile.h"
 #include "eastwood/Exception.h"
+#include "eastwood/GraphicsCompression.h"
 #include "eastwood/Log.h"
 #include "eastwood/PalFile.h"
 
@@ -14,12 +16,15 @@ namespace {
 
 constexpr std::streamsize fileSizeFieldBytes = 2;
 constexpr std::size_t headerBytes = 10;
-constexpr uint16_t embeddedPaletteBytes = 256 * 3;
+constexpr uint16_t width = 320;
+constexpr uint16_t height = 200;
+constexpr uint16_t paletteColors = 256;
+constexpr uint16_t embeddedPaletteBytes = paletteColors * 3;
 
 } // namespace
 
 CpsFile::CpsFile(std::istream &stream, Palette palette) :
-    Decode(stream, 320, 200, palette), _format(UNCOMPRESSED)
+    Decode(stream, width, height, palette), _format(UNCOMPRESSED)
 {
     readHeader();
 }
@@ -93,6 +98,42 @@ Surface CpsFile::getSurface()
             throw Exception(LOG_ERROR, __FUNCTION__, "Unknown format");
     }
     return picture;
+}
+
+bool CpsFile::saveCPS(std::ostream& output, const Surface& picture, bool embedPalette)
+{
+    const auto pixels = picture.pixels();
+    if (picture.width() != width || picture.height() != height || picture.bpp() != 8 ||
+        pixels.size() != std::size_t{width} * height)
+        throw Exception(LOG_ERROR, "saveCPS", "CPS requires a 320x200 indexed surface");
+
+    auto palette = embedPalette ? picture.palette() : Palette(0);
+    if (embedPalette && palette.size() != paletteColors)
+        throw Exception(LOG_ERROR, "saveCPS", "CPS requires 256 embedded palette colors");
+    if (!output)
+        return false;
+
+    const auto compressed = encodeFormat80(pixels);
+    const bool useCompression = compressed.size() < pixels.size();
+    const auto payload = useCompression ? std::span<const uint8_t>(compressed) : pixels;
+    const auto paletteBytes = embedPalette ? embeddedPaletteBytes : 0;
+    // Even the uncompressed file with a palette fits in the 16-bit size field.
+    const auto fileSize = headerBytes - fileSizeFieldBytes + paletteBytes + payload.size();
+
+    std::array<char, headerBytes> header{};
+    const auto putWord = [&](std::size_t offset, uint16_t value) {
+        header[offset] = static_cast<char>(value & 0xff);
+        header[offset + 1] = static_cast<char>(value >> 8);
+    };
+    putWord(0, static_cast<uint16_t>(fileSize));
+    putWord(2, useCompression ? FORMAT_80 : UNCOMPRESSED);
+    putWord(4, static_cast<uint16_t>(pixels.size())); // Low word of the 32-bit size.
+    putWord(8, paletteBytes);
+    if (!output.write(header.data(), header.size()))
+        return false;
+    if (embedPalette && !palette.savePAL(output))
+        return false;
+    return static_cast<bool>(output.write(reinterpret_cast<const char*>(payload.data()), payload.size()));
 }
 
 }

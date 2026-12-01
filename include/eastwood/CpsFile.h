@@ -21,6 +21,12 @@ class CpsFile : public Decode
 	Surface getSurface();
     Palette getPalette() { return _palette; }
 
+    // Export a 320×200 indexed surface, using Format80 only when smaller.
+    // A 256-color embedded palette is quantized to VGA's six bits per channel.
+    // When embedPalette is false, readers must supply the palette separately.
+    // Invalid surfaces throw; failure to write returns false unless the stream throws.
+    static bool saveCPS(std::ostream& output, const Surface& picture, bool embedPalette = true);
+
     private:
 	void readHeader();
 	compressionFormat _format;
