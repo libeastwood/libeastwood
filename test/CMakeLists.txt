@@ -113,3 +113,7 @@ add_test(NAME graphics-payload-encoding COMMAND eastwood-graphics-compression-te
 add_executable(eastwood-vqp-test vqp_test.cpp)
 target_link_libraries(eastwood-vqp-test PRIVATE eastwood)
 add_test(NAME vqp-palette-blends COMMAND eastwood-vqp-test)
+
+add_executable(eastwood-tmp-test tmp_test.cpp)
+target_link_libraries(eastwood-tmp-test PRIVATE eastwood)
+add_test(NAME tmp-terrain-tiles COMMAND eastwood-tmp-test)

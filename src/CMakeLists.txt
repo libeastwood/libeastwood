@@ -27,6 +27,7 @@ SET( LIBEASTWOOD_SRCS
   Sound.cpp
   StringFile.cpp
   Surface.cpp
+  TmpFile.cpp
   VocFile.cpp
   VqpFile.cpp
   WsaFile.cpp
