@@ -3,6 +3,7 @@ INCLUDE_DIRECTORIES(${LIBEASTWOOD_SOURCE_DIR}/include)
 
 SET( LIBEASTWOOD_SRCS
   AdlFile.cpp
+  AudFile.cpp
   #  ArchiveManager.cpp
   #BlowFish.cpp
   CpsFile.cpp
