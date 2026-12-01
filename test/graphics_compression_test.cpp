@@ -1,19 +1,22 @@
 #include <eastwood/Decode.h>
 #include <eastwood/GraphicsCompression.h>
 #include <eastwood/ShpFile.h>
+#include <eastwood/WsaFile.h>
 
 #include <algorithm>
 #include <array>
 #include <iostream>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 namespace {
 
-class Format80Decoder : public eastwood::Decode {
+class CompressionDecoder : public eastwood::Decode {
 public:
     using eastwood::Decode::decode80Size;
+    using eastwood::Decode::decode40;
 };
 
 std::string asString(std::span<const uint8_t> bytes)
@@ -57,6 +60,86 @@ bool matchesFormat2()
            std::ranges::equal(image.pixels(), pixels);
 }
 
+bool matchesFormat40()
+{
+    const std::vector<uint8_t> previous(33500, 0x5a);
+    auto next = previous;
+    const auto xorPixel = [&](std::size_t pos, uint8_t value) { next[pos] ^= value; };
+    xorPixel(1, 0x07);
+    for (std::size_t i = 2; i != 6; ++i)
+        xorPixel(i, 0x06);
+    for (std::size_t i = 33006; i != 33266; ++i)
+        xorPixel(i, 0x32);
+    for (std::size_t i = 0; i < 128; ++i)
+        xorPixel(33266 + i, static_cast<uint8_t>(i + 1));
+
+    std::vector<uint8_t> expected{
+        0x81, 0x01, 0x07, 0x00, 0x04, 0x06, // Short skip, copy, fill.
+        0x80, 0xff, 0x7f, 0x80, 0xe9, 0x00, // A split 33,000-pixel skip.
+        0x80, 0x04, 0xc1, 0x32,             // Extended 260-pixel fill.
+        0x80, 0x80, 0x80,                   // Extended 128-pixel copy.
+    };
+    for (unsigned value = 1; value <= 128; ++value)
+        expected.push_back(static_cast<uint8_t>(value));
+    expected.insert(expected.end(), {0x80, 0, 0});
+
+    const auto delta = eastwood::encodeFormat40(previous, next);
+    const std::vector<uint8_t> stop{0x80, 0, 0};
+    if (delta != expected || eastwood::encodeFormat40({}, {}) != stop ||
+        eastwood::encodeFormat40(next, next) != stop)
+        return false;
+    auto decoded = previous;
+    if (CompressionDecoder::decode40(delta, decoded) != 33394 || decoded != next)
+        return false;
+    try {
+        auto invalid = eastwood::encodeFormat40({}, next);
+        (void)invalid;
+    } catch (const std::invalid_argument&) {
+        return true;
+    }
+    return false;
+}
+
+bool matchesGeneratedWsa()
+{
+    std::array<uint8_t, 16> start{}, first{}, second{};
+    first.fill(5);
+    second = first;
+    second[1] = 34;
+    second[12] = 128;
+    const auto packDelta = [](auto& from, auto& to) {
+        return eastwood::encodeFormat80(eastwood::encodeFormat40(from, to));
+    };
+    const auto data1 = packDelta(start, first);
+    const auto data2 = packDelta(first, second);
+
+    // Embedded-palette WSA header. Listed offsets exclude the palette bytes.
+    std::string bytes;
+    const auto little = [&](uint32_t value, unsigned size) {
+        for (unsigned i = 0; i < size; ++i)
+            bytes.push_back(static_cast<char>((value >> (i * 8)) & 0xff));
+    };
+    for (auto word : {2, 0, 0, 4, 4})
+        little(word, 2);
+    little(1024, 4);
+    constexpr unsigned firstOffset = 14 + 4 * 4;
+    little(firstOffset, 4);
+    little(firstOffset + data1.size(), 4);
+    little(firstOffset + data1.size() + data2.size(), 4);
+    little(0, 4);
+    bytes.append(768, '\0');
+    bytes += asString(data1);
+    bytes += asString(data2);
+
+    std::istringstream input(bytes, std::ios::binary);
+    const eastwood::WsaFile animation(input);
+    const auto firstDecoded = animation.getSurface(0);
+    const auto secondDecoded = animation.getSurface(1);
+    return animation.size() == 2 && firstDecoded.width() == 4 &&
+           firstDecoded.height() == 4 && std::ranges::equal(firstDecoded.pixels(), first) &&
+           std::ranges::equal(secondDecoded.pixels(), second);
+}
+
 bool checkFormat80(std::span<const uint8_t> input, std::span<const uint8_t> expected)
 {
     const auto encoded = eastwood::encodeFormat80(input);
@@ -64,7 +147,7 @@ bool checkFormat80(std::span<const uint8_t> input, std::span<const uint8_t> expe
         return false;
     std::vector<uint8_t> output(input.size());
     std::istringstream stream(asString(encoded), std::ios::binary);
-    return Format80Decoder::decode80Size(stream, output, encoded.size()) == input.size() &&
+    return CompressionDecoder::decode80Size(stream, output, encoded.size()) == input.size() &&
            std::ranges::equal(output, input);
 }
 
@@ -89,7 +172,7 @@ bool matchesFormat80()
 
 int main()
 {
-    if (!matchesFormat2() || !matchesFormat80()) {
+    if (!matchesFormat2() || !matchesFormat40() || !matchesFormat80() || !matchesGeneratedWsa()) {
         std::cerr << "Graphics compression did not round-trip\n";
         return 1;
     }
