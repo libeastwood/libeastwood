@@ -5,6 +5,7 @@
 
 #include "eastwood/Decode.h"
 #include "eastwood/Exception.h"
+#include "eastwood/GraphicsCompression.h"
 
 enum fmtCmd {
     CMD_OFFSET_THRESHOLD	= 1<<1,
@@ -330,24 +331,13 @@ void Decode::decode2(const std::vector<uint8_t> &in, uint8_t *out)
     }
 }
 
-void Decode::encode2(const uint8_t *source, int len, int slices, std::ostream &dest) {
-    int count;
-
-    for(int i = 0; i < len; i++) {
-	count = 0;
-	uint8_t value = *source++;
-	dest.put(value);
-	if(value == 0) {
-	    count++;
-	    while(*source == 0)
-	    {
-		source++;
-		count++;
-		i++;
-	    }
-	    dest.put(count);
-	}
-    }
+void Decode::encode2(const uint8_t* source, int len, int /* slices */, std::ostream& destination)
+{
+    if (len <= 0)
+        return;
+    const auto bytes = encodeFormat2({source, static_cast<std::size_t>(len)});
+    destination.write(reinterpret_cast<const char*>(bytes.data()),
+                      static_cast<std::streamsize>(bytes.size()));
 }
 
 void Decode::encodeRLE(const uint8_t *source, int len, std::ostream &dest)
