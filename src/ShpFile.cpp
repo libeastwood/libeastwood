@@ -4,6 +4,7 @@
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <span>
 #include "eastwood/StdDef.h"
 
 #include "eastwood/Log.h"
@@ -157,6 +158,40 @@ void ShpFile::readCnCIndex()
     LOG_DEBUG("\nFMT20:%d\nFMT40:%d\nFMT80:%d", fmt20count, fmt40count, fmt80count);
 }
 
+namespace {
+
+void decodeDuneFormat2(std::span<const uint8_t> encoded, std::span<uint8_t> output)
+{
+    std::size_t read = 0;
+    std::size_t written = 0;
+    while (read < encoded.size()) {
+        const auto pixel = encoded[read++];
+        if (pixel != 0) {
+            if (written == output.size())
+                throw Exception(LOG_ERROR, "ShpFile", "Format2 data exceeds SHP image size");
+            output[written++] = pixel;
+            continue;
+        }
+
+        if (read == encoded.size())
+            throw Exception(LOG_ERROR, "ShpFile", "Incomplete SHP Format2 run");
+        const auto transparent = encoded[read++];
+        if (transparent == 0)
+            break; // End marker.
+        if (transparent > output.size() - written)
+            throw Exception(LOG_ERROR, "ShpFile", "Format2 run exceeds SHP image size");
+        std::fill_n(output.data() + written, transparent, uint8_t{0});
+        written += transparent;
+    }
+
+    // A stream may end before the last transparent pixel. Initialize the
+    // rest instead of exposing uninitialized bytes from the image buffer.
+    if (written < output.size())
+        std::ranges::fill(output.subspan(written), uint8_t{0});
+}
+
+} // namespace
+
 static void apply_pal_offsets(const std::array<uint8_t, 16>& offsets, uint8_t *data, uint16_t length)
 {
     for (uint16_t i = 0; i < length; i++)
@@ -256,7 +291,7 @@ Surface ShpFile::decodeDune(uint16_t fileIndex)
     auto imageSize = readU16LE();
     const auto imageOutSize = width * height;
     auto pixels = std::make_unique_for_overwrite<uint8_t[]>(imageOutSize);
-    auto* imageOut = pixels.get();
+    const std::span imageOut(pixels.get(), static_cast<std::size_t>(imageOutSize));
 
     const auto decodeStored = [&] {
         // If the packed length equals the pixel count, this frame may
@@ -264,16 +299,16 @@ Surface ShpFile::decodeDune(uint16_t fileIndex)
         // final surface buffer; zero bytes still require Format2 decoding.
         if (imageSize != 0 && imageSize == imageOutSize) {
             const auto start = _stream.tellg();
-            if (!_stream.read(reinterpret_cast<char*>(imageOut), imageSize))
+            if (!_stream.read(reinterpret_cast<char*>(imageOut.data()), imageSize))
                 throw Exception(LOG_ERROR, "ShpFile", "Incomplete SHP frame data");
-            if (!std::memchr(imageOut, 0, imageSize))
+            if (!std::memchr(imageOut.data(), 0, imageSize))
                 return;
             _stream.seekg(start);
         }
         decodeDestination.resize(imageSize);
         if (!_stream.read(reinterpret_cast<char*>(decodeDestination.data()), imageSize))
             throw Exception(LOG_ERROR, "ShpFile", "Incomplete SHP frame data");
-        decode2(decodeDestination, imageOut);
+        decodeDuneFormat2(decodeDestination, imageOut);
     };
 
     LOG_DEBUG("File Nr.: %d (Size: %dx%d)",fileIndex,width,height);
@@ -292,13 +327,14 @@ Surface ShpFile::decodeDune(uint16_t fileIndex)
         decodeStored();
     } else {
         decodeDestination.resize(imageSize);
-        if (decode80Size(_stream, decodeDestination) != imageSize)
+        const auto decodedBytes = decode80Size(_stream, decodeDestination);
+        if (decodedBytes != imageSize)
             LOG_WARNING("Checksum-Error in Shp-File: %d", flags);
-        decode2(decodeDestination, imageOut);
+        decodeDuneFormat2(std::span(decodeDestination).first(decodedBytes), imageOut);
     }
 
     if (flags & hasPaletteRemap)
-        apply_pal_offsets(palOffsets, imageOut, imageOutSize);
+        apply_pal_offsets(palOffsets, imageOut.data(), imageOutSize);
 
     return Surface(Surface::AdoptPixels{}, std::move(pixels), width, height, 8, _palette);
 }

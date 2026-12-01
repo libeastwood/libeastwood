@@ -40,14 +40,15 @@ std::string makeShp(const Pixels& first, const Pixels& second)
     return bytes;
 }
 
-std::string makeSingleShp(bool remap, bool compressed)
+std::string makeSingleShp(bool remap, bool compressed, bool earlyEnd = false)
 {
     std::string bytes;
     const auto word = [&](uint16_t value) {
         bytes.push_back(static_cast<char>(value & 0xff));
         bytes.push_back(static_cast<char>(value >> 8));
     };
-    const uint16_t frameBytes = 10 + (remap ? 16 : 0) + (compressed ? 6 : 4);
+    const uint16_t format2Bytes = earlyEnd ? 3 : 4;
+    const uint16_t frameBytes = 10 + (remap ? 16 : 0) + format2Bytes + (compressed ? 2 : 0);
     word(1); // Frame count.
     word(6); // Start of frame.
     word(6 + frameBytes);
@@ -56,13 +57,16 @@ std::string makeSingleShp(bool remap, bool compressed)
     word(2); // Width.
     bytes.push_back(2); // Height.
     word(frameBytes);
-    word(4); // Format2 stream size.
+    word(format2Bytes);
     if (remap)
         for (uint8_t i = 0; i < 16; ++i)
             bytes.push_back(static_cast<char>(32 + i));
     if (compressed)
-        bytes.push_back(static_cast<char>(0x84)); // Four Format80 literal bytes.
-    bytes.append("\x01\x02\x03\x04", 4);
+        bytes.push_back(static_cast<char>(0x80 | format2Bytes)); // Format80 literal bytes.
+    if (earlyEnd)
+        bytes.append("\x01\0\0", 3); // Pixel followed by the Format2 end marker.
+    else
+        bytes.append("\x01\x02\x03\x04", 4);
     if (compressed)
         bytes.push_back(static_cast<char>(0x80)); // Format80 terminator.
     return bytes;
@@ -109,6 +113,14 @@ int main()
                           << ", Format80=" << compressed << ")\n";
                 return 1;
             }
+        }
+    }
+    for (const bool compressed : {false, true}) {
+        std::istringstream input(makeSingleShp(false, compressed, true), std::ios::binary);
+        eastwood::ShpFile image(input, eastwood::Palette{});
+        if (!matchesFrame(image.getSurface(0), Pixels{1, 0, 0, 0})) {
+            std::cerr << "Unexpected SHP pixels after Format2 end marker\n";
+            return 1;
         }
     }
 }
