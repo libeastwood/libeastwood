@@ -143,6 +143,24 @@ class SmokeTest(unittest.TestCase):
             self.assertEqual(view.tobytes(), expected)
             view.release()
 
+    def test_cps_surface_export_roundtrip(self):
+        original = CpsFile((FIXTURES / "palette.cps").read_bytes()).getSurface()
+        encoded = original.saveCPS()
+        self.assertIsInstance(encoded, bytes)
+        self.assertEqual(struct.unpack_from("<H", encoded, 8)[0], 768)
+        embedded = CpsFile(encoded).getSurface()
+        self.assertEqual(embedded.getPixels(), original.getPixels())
+        self.assertEqual(embedded.saveBMP(), original.saveBMP())
+
+        palette = PalFile((FIXTURES / "temperat.pal").read_bytes()).getPalette()
+        encoded = original.saveCPS(embed_palette=False)
+        self.assertEqual(struct.unpack_from("<H", encoded, 8)[0], 0)
+        external = CpsFile(encoded, palette).getSurface()
+        self.assertEqual(external.getPixels(), original.getPixels())
+
+        with self.assertRaisesRegex(ValueError, "320x200 indexed surface"):
+            original.getScaled(Scale2X).saveCPS()
+
     def test_cps_interrupted_copy(self):
         shortened = (FIXTURES / "palette.cps").read_bytes()[:-1]
         with self.assertRaisesRegex(ValueError, "Invalid file size"):
