@@ -143,6 +143,39 @@ bool matchesTileGrid(eastwood::ShpFile& sprite)
            std::ranges::equal(viaArgs.pixels(), expected);
 }
 
+bool matchesReorderedCnCFrames()
+{
+    std::string bytes;
+    const auto writeLittle = [&](uint32_t value, unsigned width) {
+        for (unsigned i = 0; i < width; ++i)
+            bytes.push_back(static_cast<char>((value >> (8 * i)) & 0xff));
+    };
+    const auto entry = [&](uint32_t offset, uint8_t format) {
+        writeLittle((uint32_t{format} << 24) | offset, 4);
+        writeLittle(0, 4); // No offset-based reference.
+    };
+    writeLittle(3, 2);
+    writeLittle(0, 4);
+    writeLittle(2, 2);
+    writeLittle(2, 2);
+    writeLittle(0, 4);
+    constexpr uint32_t dataStart = 14 + 5 * 8;
+    entry(dataStart + 6, 0x80);
+    entry(dataStart + 12, 0x20);
+    entry(dataStart, 0x80);
+    entry(dataStart + 17, 0);
+    entry(0, 0);
+    bytes.append("\x84\x09\x0a\x0b\x0c\x80", 6); // Frame 2.
+    bytes.append("\x84\x01\x02\x03\x04\x80", 6); // Frame 0.
+    bytes.append("\x01\x07\x80\0\0", 5); // Frame 1: XOR pixel 0 with 7.
+
+    std::istringstream input(bytes, std::ios::binary);
+    eastwood::ShpFile sprite(input, eastwood::Palette{}, eastwood::SHP_CNC);
+    return matchesFrame(sprite.getSurface(1), Pixels{6, 2, 3, 4}) &&
+           matchesFrame(sprite.getSurface(2), Pixels{9, 10, 11, 12}) &&
+           matchesFrame(sprite.getSurface(0), Pixels{1, 2, 3, 4});
+}
+
 bool matchesCnCFrames(const char* path)
 {
     std::ifstream input(path, std::ios::binary);
@@ -192,6 +225,11 @@ bool matchesCnCFrames(const char* path)
 
 int main(int argc, char** argv)
 {
+    if (!matchesReorderedCnCFrames()) {
+        std::cerr << "Unexpected pixels in physically reordered C&C SHP frames\n";
+        return 1;
+    }
+
     if (argc == 2 && !matchesCnCFrames(argv[1])) {
         std::cerr << "Unexpected pixels in C&C SHP frame\n";
         return 1;
