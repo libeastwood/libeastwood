@@ -190,13 +190,16 @@ void decodeDuneFormat2(std::span<const uint8_t> encoded, std::span<uint8_t> outp
         std::ranges::fill(output.subspan(written), uint8_t{0});
 }
 
-} // namespace
-
-static void apply_pal_offsets(const std::array<uint8_t, 16>& offsets, uint8_t *data, uint16_t length)
+void remapDunePalette(const std::array<uint8_t, 16>& palette, std::span<uint8_t> pixels)
 {
-    for (uint16_t i = 0; i < length; i++)
-	data[i] = offsets[data[i]];
+    for (auto& pixel : pixels) {
+        if (pixel >= palette.size())
+            throw Exception(LOG_ERROR, "ShpFile", "Pixel is outside the SHP palette remap");
+        pixel = palette[pixel];
+    }
 }
+
+} // namespace
 
 Surface ShpFile::getSurface(uint16_t fileIndex)
 {
@@ -289,9 +292,9 @@ Surface ShpFile::decodeDune(uint16_t fileIndex)
     GNUC_ATTRIBUTE(unused) auto fileSize = readU16LE();
     /* size and also checksum */
     auto imageSize = readU16LE();
-    const auto imageOutSize = width * height;
+    const auto imageOutSize = static_cast<std::size_t>(width) * height;
     auto pixels = std::make_unique_for_overwrite<uint8_t[]>(imageOutSize);
-    const std::span imageOut(pixels.get(), static_cast<std::size_t>(imageOutSize));
+    const std::span imageOut(pixels.get(), imageOutSize);
 
     const auto decodeStored = [&] {
         // If the packed length equals the pixel count, this frame may
@@ -334,7 +337,7 @@ Surface ShpFile::decodeDune(uint16_t fileIndex)
     }
 
     if (flags & hasPaletteRemap)
-        apply_pal_offsets(palOffsets, imageOut.data(), imageOutSize);
+        remapDunePalette(palOffsets, imageOut);
 
     return Surface(Surface::AdoptPixels{}, std::move(pixels), width, height, 8, _palette);
 }
