@@ -20,6 +20,7 @@ The library currently supports the following:
 ** writing of original Dune II WSA with an external palette (C++ WsaFile::saveDuneWSA; Python WsaFile.saveDuneWSA)
 ** reading and writing of PAL palette format
 ** reading and generating VQP palette blend tables (C++ VqpFile)
+** reading Tiberian Dawn and Red Alert TMP tile sets (C++ TmpFile)
 ** reading and writing of 256-color PCX (C++ PcxFile::savePCX)
 ** writing to BMP format
 ** encoding raw Format2, Format40 and Format80 graphics payloads via eastwood/GraphicsCompression.h

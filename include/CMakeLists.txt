@@ -30,6 +30,7 @@ SET( LIBEASTWOOD_HEADERS
   eastwood/StdDef.h
   eastwood/StringFile.h
   eastwood/Surface.h
+  eastwood/TmpFile.h
   eastwood/VocFile.h
   eastwood/VqpFile.h
   eastwood/WsaFile.h
