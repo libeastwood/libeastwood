@@ -3,6 +3,7 @@
 #include "eastwood/ShpFile.h"
 #include "eastwood/Surface.h"
 
+#include "pyaudfile.h"
 #include "pycpsfile.h"
 #include "pyemcfile.h"
 #include "pyicnfile.h"
@@ -41,7 +42,7 @@ PyInit_pyeastwood()
         return nullptr;
 
     PyTypeObject *types[] = {
-        &CpsFile_Type, &EmcFile_Type, &IcnFile_Type, &MapFile_Type,
+        &AudFile_Type, &CpsFile_Type, &EmcFile_Type, &IcnFile_Type, &MapFile_Type,
         &PakFile_Type, &Palette_Type, &PalFile_Type, &ShpFile_Type,
         &Sound_Type, &StringFile_Type, &Surface_Type, &VocFile_Type,
         &WsaFile_Type

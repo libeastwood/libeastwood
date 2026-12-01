@@ -30,6 +30,7 @@ version_define = [('VERSION', '"%s"' % version)]
 
 modules = ['eastwood']
 c_files = [
+        'pyaudfile.cpp',
         'pycpsfile.cpp',
         'pyeastwood.cpp',
         'pyemcfile.cpp',
