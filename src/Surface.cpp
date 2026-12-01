@@ -241,6 +241,28 @@ void convertRgbRowNeon(char* output, const uint8_t* input, std::size_t pixels) n
 }
 #endif
 
+using RgbRowConverter = void (*)(char*, const uint8_t*, std::size_t) noexcept;
+
+void writeNarrowRgbRows(std::ostream& output, const uint8_t* pixels, uint16_t pitch,
+                  uint32_t padding, std::size_t width, int32_t height,
+                  RgbRowConverter convert)
+{
+    constexpr std::size_t batchBytes = 16 * 1024;
+    std::array<char, batchBytes> scratch;
+    const auto stride = static_cast<std::size_t>(pitch) + padding;
+    const auto rowsPerBatch = std::min<std::size_t>(height, batchBytes / stride);
+    auto* const buffer = scratch.data();
+    for (std::size_t row = 0; row < rowsPerBatch; ++row)
+        std::memset(buffer + row * stride + pitch, 0, padding);
+
+    for (std::size_t remaining = height; remaining > 0 && output;) {
+        const auto count = std::min(rowsPerBatch, remaining);
+        for (std::size_t row = 0; row < count; ++row)
+            convert(buffer + row * stride, pixels + (--remaining) * pitch, width);
+        output.write(buffer, count * stride);
+    }
+}
+
 bool writePaddedIndexedRows(std::ostream& output, const uint8_t* pixels,
                             uint16_t pitch, uint32_t padding, int32_t height)
 {
@@ -306,7 +328,6 @@ bool Surface::saveBMP(std::ostream &output)
     const auto [colors, pixelOffset, padding, imageSize] =
         bmpLayout(_width, _height, _bpp, _Bpp, _pitch, _palette.size());
     const bool rgb = _bpp == 24;
-    std::vector<char> bgr(rgb ? _pitch + padding : 0);
 
     // Encode the header and palette into one bounded buffer. This avoids
     // separate stream operations for each byte and still needs no seeking.
@@ -352,19 +373,24 @@ bool Surface::saveBMP(std::ostream &output)
         convert = convertRgbRowNeon;
 #endif
     const auto *pixels = static_cast<uint8_t*>(*this);
-    if (!rgb && padding && writePaddedIndexedRows(output, pixels, _pitch, padding, _height))
-        return static_cast<bool>(output);
-
-    constexpr char zeros[3] = {};
-    for (int32_t row = _height; row > 0 && output; --row) {
-        const auto offset = static_cast<uint64_t>(row - 1) * _pitch;
-        const auto* scanline = pixels + offset;
-        if (rgb) {
-            convert(bgr.data(), scanline, static_cast<std::size_t>(_width));
-            // Padding in the reusable buffer stays zero across scanlines.
-            output.write(bgr.data(), _pitch + padding);
+    if (rgb) {
+        const auto stride = static_cast<std::size_t>(_pitch) + padding;
+        if (stride <= 512) {
+            // On narrow images, stream-call overhead is a larger share of export time.
+            writeNarrowRgbRows(output, pixels, _pitch, padding, _width, _height, convert);
         } else {
-            output.write(reinterpret_cast<const char*>(scanline), _pitch);
+            std::vector<char> row(stride);
+            for (int32_t y = _height; y > 0 && output; --y) {
+                const auto* source = pixels + static_cast<std::size_t>(y - 1) * _pitch;
+                convert(row.data(), source, _width);
+                output.write(row.data(), row.size());
+            }
+        }
+    } else if (!padding || !writePaddedIndexedRows(output, pixels, _pitch, padding, _height)) {
+        constexpr char zeros[3] = {};
+        for (int32_t row = _height; row > 0 && output; --row) {
+            const auto offset = static_cast<uint64_t>(row - 1) * _pitch;
+            output.write(reinterpret_cast<const char*>(pixels + offset), _pitch);
             if (padding)
                 output.write(zeros, padding);
         }
