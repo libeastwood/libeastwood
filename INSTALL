@@ -110,3 +110,15 @@ Sound::samples() in C++ and memoryview(sound) in Python similarly expose
 read-only, interleaved PCM bytes in the original format and byte order.
 They do not convert samples or produce WAV headers. The Python view keeps
 the Sound alive; getBuffer() still returns an independent bytes copy.
+
+
+To generate a source distribution from a clean checkout, keep the CPack
+configuration and output outside the source tree:
+
+    cmake -S . -B /tmp/eastwood-pack-config -DBUILD_TESTING=OFF
+    cpack --config /tmp/eastwood-pack-config/CPackSourceConfig.cmake \
+        -G TGZ -B /tmp/eastwood-packages
+
+The regular Linux Release CI build is configured from the unpacked CPack
+archive. It tests that archive's native and Python suites, the installed
+CLI, and separately built consumers of the installed library.
