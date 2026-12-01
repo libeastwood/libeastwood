@@ -124,7 +124,7 @@ bool matchesFrame(const eastwood::Surface& surface, const Pixels& expected)
     return true;
 }
 
-bool matchesCnCFrame(const char* path)
+bool matchesCnCFrames(const char* path)
 {
     std::ifstream input(path, std::ios::binary);
     if (!input)
@@ -132,18 +132,23 @@ bool matchesCnCFrame(const char* path)
     eastwood::ShpFile sprite(input, eastwood::Palette{}, eastwood::SHP_CNC);
     if (sprite.size() != 165)
         return false;
-    struct Keyframe {
+    struct ExpectedFrame {
         uint16_t index;
         uint64_t hash;
     };
-    constexpr Keyframe keyframes[] = {
+    constexpr ExpectedFrame frames[] = {
+        { 1, 0xaab43caa44f66329ULL },
+        { 2, 0x57292634be59ecaeULL },
+        { 13, 0x71b3f15d5b40048eULL },
+        { 163, 0xe8f387fff4b20914ULL },
+        { 164, 0x4cffb6ec5256b1d3ULL },
         { 0, 0x49c50cd9b56258bfULL },
         { 14, 0xbbf69b6a9cd2015bULL },
         { 75, 0x21735217ec7eb31aULL },
         { 120, 0x60eaecbd7be77733ULL },
         { 160, 0xcf2de36ddc3ab916ULL },
     };
-    for (const auto& key : keyframes) {
+    for (const auto& key : frames) {
         const auto frame = sprite.getSurface(key.index);
         if (frame.width() != 50 || frame.height() != 39 ||
             frame.bpp() != 8 || frame.pixels().size() != 50 * 39)
@@ -161,8 +166,8 @@ bool matchesCnCFrame(const char* path)
 
 int main(int argc, char** argv)
 {
-    if (argc == 2 && !matchesCnCFrame(argv[1])) {
-        std::cerr << "Unexpected pixels in C&C SHP keyframe\n";
+    if (argc == 2 && !matchesCnCFrames(argv[1])) {
+        std::cerr << "Unexpected pixels in C&C SHP frame\n";
         return 1;
     }
 
