@@ -21,6 +21,10 @@ public:
 	auto size() const noexcept { return _frameCount; };
 	auto getFramesPer1024ms() const noexcept { return _framesPer1024ms; };
 
+    // Write the original Dune II WSA variant with an external palette.
+    // All frames must have the same indexed geometry. Stream failure returns false.
+    static bool saveDuneWSA(std::ostream& output, std::span<const Surface> frames);
+
 private:
         std::vector<uint32_t> _frameOffsTable;
         uint16_t _frameCount = 0;

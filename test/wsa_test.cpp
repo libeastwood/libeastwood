@@ -94,10 +94,79 @@ bool matchesFormat40Commands()
     return DecodeProbe::decode40(encoded, output) == output.size() && output == expected;
 }
 
+bool matchesWsaExport()
+{
+    class NonSeekableOutput : public std::stringbuf {
+        pos_type seekoff(off_type, std::ios::seekdir, std::ios::openmode) override
+        {
+            return pos_type(off_type(-1));
+        }
+
+        pos_type seekpos(pos_type, std::ios::openmode) override
+        {
+            return pos_type(off_type(-1));
+        }
+    };
+
+    eastwood::Palette palette;
+    palette[5] = {11, 22, 33, 0};
+    std::array frames{
+        eastwood::Surface(33, 9, 8, palette),
+        eastwood::Surface(33, 9, 8, palette),
+        eastwood::Surface(33, 9, 8, palette),
+    };
+    // Force a first-frame delta larger than the 297-byte output image.
+    for (std::size_t i = 0; i < frames[0].pixels().size(); ++i)
+        frames[0].pixels()[i] = static_cast<uint8_t>(1 + i % 251);
+    frames[1] = frames[0];
+    frames[1].pixels()[0] = 5;
+    frames[1].pixels().back() = 99;
+    frames[2] = frames[1]; // Identical images still occupy distinct frames.
+
+    NonSeekableOutput buffer;
+    std::ostream output(&buffer);
+    if (!eastwood::WsaFile::saveDuneWSA(output, frames))
+        return false;
+    const auto bytes = buffer.str();
+    if (bytes.size() < 28)
+        return false;
+    const auto readWord = [&](std::size_t at) {
+        return static_cast<uint32_t>(static_cast<unsigned char>(bytes[at])) |
+            (static_cast<uint32_t>(static_cast<unsigned char>(bytes[at + 1])) << 8);
+    };
+    const auto readOffset = [&](std::size_t at) {
+        return readWord(at) | (readWord(at + 2) << 16);
+    };
+    if (readWord(0) != 3 || readWord(2) != 33 || readWord(4) != 9 ||
+        readWord(6) <= frames[0].pixels().size() || readOffset(8) != 28 ||
+        !(readOffset(8) < readOffset(12) && readOffset(12) < readOffset(16)) ||
+        readOffset(20) != bytes.size() || readOffset(24) != 0)
+        return false;
+
+    std::istringstream input(bytes, std::ios::binary);
+    const eastwood::WsaFile animation(input, palette);
+    if (animation.size() != frames.size())
+        return false;
+    for (const uint16_t index : {2, 0, 1, 2}) {
+        const auto decoded = animation.getSurface(index);
+        if (decoded.width() != 33 || decoded.height() != 9 ||
+            !std::ranges::equal(decoded.pixels(), frames[index].pixels()))
+            return false;
+        auto colors = decoded.palette();
+        if (colors[5].r != 11 || colors[5].g != 22 || colors[5].b != 33)
+            return false;
+    }
+    return true;
+}
+
 } // namespace
 
 int main()
 {
+    if (!matchesWsaExport()) {
+        std::cerr << "Dune II WSA export did not round-trip\n";
+        return 1;
+    }
     if (!matchesFormat40Commands()) {
         std::cerr << "Unexpected copy, fill, or skip output from Format40\n";
         return 1;
