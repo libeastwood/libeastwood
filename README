@@ -8,6 +8,9 @@ The SDL adapters formerly installed under eastwood/SDL now live in the
 Doon Lunacy repository. Applications can pass eastwood::Surface,
 eastwood::Palette and eastwood::Sound to their own SDL integration.
 
+See doc/using-libeastwood.md for command-line and Python examples, and
+INSTALL for build and installation instructions.
+
 The library currently supports the following:
 * Archiving:
 ** reading and writing of PAK format
@@ -53,14 +56,9 @@ in progress. Some of the formats also still lacks classes in the python
 bindings implementing the C++ library, but most will eventually be provided
 in the bindings where feasible...
 
-Support for data formats used by other Westwood games such as ie. C&C is
-planned, while support for other non-Westwood formats is fully possible
-if code and/or resources for implementing is provided.
-If you'd like to help out working on this or any other details you'd have
-interest in, I encourage you in creating your own branches @
-http://launchpad.net/libeastwood and proposing your code for merging,
-this is the definitely best way of contributing to and participating in this
-project, but patches on their own are always cheerfully accepted as well! :)
+Selected Command & Conquer and Red Alert formats are supported, as noted
+above. For changes and contributions, see the current GitHub repository:
+https://github.com/libeastwood/libeastwood
 
 Greetings and great thanks to everyone at the Dune Editings forums @
 http://forum.dune2k.com for providing great information and constantly helping
