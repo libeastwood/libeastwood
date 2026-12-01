@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cstring>
 #include <limits>
 #include <stdexcept>
 
@@ -161,15 +162,13 @@ std::vector<uint8_t> encodeFormat80(std::span<const uint8_t> bytes)
     const auto history = std::bit_ceil(std::min(historySize, bytes.size()));
     std::vector<std::size_t> previous(history, missing);
     const auto historyMask = history - 1;
-    const auto slot = [&](std::size_t pos) {
-        const auto key = (uint32_t{bytes[pos]} << 16) | (uint32_t{bytes[pos + 1]} << 8) |
-                         bytes[pos + 2];
+    const auto prefix = [&](std::size_t pos) {
+        return (uint32_t{bytes[pos]} << 16) | (uint32_t{bytes[pos + 1]} << 8) | bytes[pos + 2];
+    };
+    const auto slot = [&](uint32_t key) {
         return ((key * 0x9e3779b1u) >> 16) & (buckets - 1);
     };
-    const auto index = [&](std::size_t pos) {
-        if (bytes.size() - pos < 3)
-            return;
-        const auto id = slot(pos);
+    const auto index = [&](std::size_t pos, std::size_t id) {
         previous[pos & historyMask] = head[id];
         head[id] = pos;
         if (oldest[id] == missing && pos <= maxWord)
@@ -195,6 +194,7 @@ std::vector<uint8_t> encodeFormat80(std::span<const uint8_t> bytes)
     for (std::size_t pos = 0; pos < bytes.size();) {
         const auto maxLength = std::min(maxWord, bytes.size() - pos);
         std::size_t length = 1;
+        std::size_t indexedSlot = missing;
         if (maxLength >= 4 && bytes[pos] == bytes[pos + 1] &&
             bytes[pos] == bytes[pos + 2] && bytes[pos] == bytes[pos + 3]) {
             length = 4;
@@ -208,16 +208,25 @@ std::vector<uint8_t> encodeFormat80(std::span<const uint8_t> bytes)
             std::size_t offset = 0;
             std::size_t cost = 0;
             std::size_t saving = 0;
+            const auto key = prefix(pos);
+            indexedSlot = slot(key);
             const auto consider = [&](std::size_t candidate) {
                 const auto distance = pos - candidate;
                 const auto matchLimit = candidate <= maxWord ? maxLength :
                                         distance <= maxDistance ? std::min(maxLength, std::size_t{10}) : 0;
                 // Check that a collision has the same three-byte prefix.
-                if (matchLimit < 3 || bytes[candidate] != bytes[pos] ||
-                    bytes[candidate + 1] != bytes[pos + 1] || bytes[candidate + 2] != bytes[pos + 2])
+                if (matchLimit < 3 || prefix(candidate) != key)
                     return;
                 std::size_t match = 3;
-                while (match < matchLimit && bytes[candidate + match] == bytes[pos + match])
+                const auto* target = bytes.data() + pos;
+                const auto* source = bytes.data() + candidate;
+                // Long matches are common on repeated graphic rows. Fixed-size
+                // comparisons let the compiler use wide loads without overread.
+                constexpr std::size_t block = 16;
+                while (matchLimit - match >= block &&
+                       std::memcmp(source + match, target + match, block) == 0)
+                    match += block;
+                while (match < matchLimit && source[match] == target[match])
                     ++match;
                 const auto offer = [&](std::size_t size, std::size_t commandBytes) {
                     if (size > commandBytes && size - commandBytes > saving) {
@@ -235,7 +244,7 @@ std::vector<uint8_t> encodeFormat80(std::span<const uint8_t> bytes)
                         offer(match, 5);
                 }
             };
-            const auto id = slot(pos);
+            const auto id = indexedSlot;
             auto candidate = head[id];
             // The ring has one entry per recent position. Do not follow a
             // link after that entry may have been overwritten.
@@ -269,8 +278,16 @@ std::vector<uint8_t> encodeFormat80(std::span<const uint8_t> bytes)
             literals = next;
         else if (next - literals == maxLiteral)
             flush(next);
-        for (; pos < next; ++pos)
-            index(pos);
+        // No subsequent command can use the dictionary after the final one.
+        if (next == bytes.size())
+            break;
+        // Short probes already calculated this slot.
+        if (indexedSlot != missing)
+            index(pos++, indexedSlot);
+        for (; pos < next; ++pos) {
+            if (bytes.size() - pos >= 3)
+                index(pos, slot(prefix(pos)));
+        }
     }
     flush(bytes.size());
     encoded.push_back(0x80);
