@@ -11,6 +11,7 @@
 #include <structmember.h>
 
 #include "eastwood/StdDef.h"
+#include "eastwood/CpsFile.h"
 #include "eastwood/Exception.h"
 #include "eastwood/Surface.h"
 
@@ -164,10 +165,49 @@ Surface_saveBMP(Py_Surface *self)
     }
 }
 
+PyDoc_STRVAR(Surface_saveCPS__doc__,
+"saveCPS(embed_palette=True) -> bytes\n"
+"\n"
+"Encode a 320x200 indexed surface as CPS, optionally embedding its VGA palette.\n"
+"The palette is stored with six bits per channel.\n");
+
+static PyObject*
+Surface_saveCPS(Py_Surface* self, PyObject* args, PyObject* kwargs)
+{
+    static char embedPaletteName[] = "embed_palette";
+    static char* keywords[] = {embedPaletteName, nullptr};
+    int embedPalette = 1;
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "|p:saveCPS", keywords, &embedPalette))
+        return nullptr;
+
+    try {
+        std::ostringstream output(std::ios::binary);
+        output.exceptions(std::ios::badbit | std::ios::failbit);
+        if (!CpsFile::saveCPS(output, *self->surface, embedPalette != 0)) {
+            PyErr_SetString(PyExc_OSError, "Could not encode complete CPS output");
+            return nullptr;
+        }
+        const auto bytes = output.view();
+        // The CPS header limits the file to at most 65,537 bytes.
+        return PyBytes_FromStringAndSize(bytes.data(), static_cast<Py_ssize_t>(bytes.size()));
+    } catch (const Exception& error) {
+        PyErr_Format(PyExc_ValueError, "%s: %s", error.getLocation().c_str(), error.getMessage().c_str());
+    } catch (const std::bad_alloc&) {
+        PyErr_NoMemory();
+    } catch (const std::ios_base::failure& error) {
+        PyErr_SetString(PyExc_OSError, error.what());
+    } catch (const std::exception& error) {
+        PyErr_SetString(PyExc_RuntimeError, error.what());
+    }
+    return nullptr;
+}
+
 static PyMethodDef Surface_methods[] = {
     {"getPixels", (PyCFunction)Surface_getPixels, METH_NOARGS, Surface_getPixels__doc__},
     {"getScaled", (PyCFunction)Surface_getScaled, METH_VARARGS, Surface_getScaled__doc__},
     {"saveBMP", (PyCFunction)Surface_saveBMP, METH_NOARGS, Surface_saveBMP__doc__},
+    {"saveCPS", (PyCFunction)(void(*)(void))Surface_saveCPS, METH_VARARGS | METH_KEYWORDS,
+     Surface_saveCPS__doc__},
     {nullptr, nullptr, 0, nullptr}		/* sentinel */
 };
 
