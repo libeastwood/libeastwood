@@ -116,7 +116,7 @@ add_test(NAME vqp-palette-blends COMMAND eastwood-vqp-test)
 
 add_executable(eastwood-tmp-test tmp_test.cpp)
 target_link_libraries(eastwood-tmp-test PRIVATE eastwood)
-add_test(NAME tmp-terrain-tiles COMMAND eastwood-tmp-test)
+add_test(NAME tmp-cxx-api COMMAND eastwood-tmp-test)
 
 add_executable(eastwood-aud-test aud_test.cpp)
 target_link_libraries(eastwood-aud-test PRIVATE eastwood)

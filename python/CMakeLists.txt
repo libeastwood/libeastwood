@@ -12,6 +12,7 @@ Python3_add_library(pyeastwood MODULE WITH_SOABI
     src/pysound.cpp
     src/pystringfile.cpp
     src/pysurface.cpp
+    src/pytmpfile.cpp
     src/pyvocfile.cpp
     src/pywsafile.cpp
 )
