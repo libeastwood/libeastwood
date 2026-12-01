@@ -1,0 +1,5 @@
+Unmodified blast.c and blast.h from zlib v1.3.1, commit
+51b7f2abdade71cd9bb0e7a373ef2610ec6f9daf, contrib/blast.
+https://github.com/madler/zlib/tree/v1.3.1/contrib/blast
+The zlib license and original copyright notice are in blast.h.
+The build prefixes the implementation symbol to avoid collisions.

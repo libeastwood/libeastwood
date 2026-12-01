@@ -1,3 +1,4 @@
+set_source_files_properties(vendor/blast/blast.c PROPERTIES COMPILE_DEFINITIONS blast=eastwood_blast)
 INCLUDE_DIRECTORIES(${LIBEASTWOOD_SOURCE_DIR}/include)
 
 
@@ -17,6 +18,8 @@ SET( LIBEASTWOOD_SRCS
   FntFile.cpp
   GraphicsCompression.cpp
   IcnFile.cpp
+  InstallShieldFile.cpp
+  vendor/blast/blast.c
   IsoFile.cpp
   IffFile.cpp
   IniFile.cpp
