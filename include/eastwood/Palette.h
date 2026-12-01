@@ -33,6 +33,7 @@ public:
     bool savePAL(std::ostream &output, bool fullpal = false);
 
 private:
+    friend class PalFile;
     friend class Surface;
 
     // Surface owns its Palette by value. Transfer colors without copying

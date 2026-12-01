@@ -8,20 +8,35 @@
 
 namespace eastwood {
 
+namespace {
+
+using PackedPalette = std::array<uint8_t, 256 * 3>;
+
+template <unsigned Shift>
+void expandPalette(const PackedPalette& rgb, Color* colors)
+{
+    for (std::size_t i = 0; i < 256; ++i) {
+        const auto offset = i * 3;
+        colors[i] = {static_cast<uint8_t>(rgb[offset] << Shift),
+                     static_cast<uint8_t>(rgb[offset + 1] << Shift),
+                     static_cast<uint8_t>(rgb[offset + 2] << Shift), 0};
+    }
+}
+
+}
+
 PalFile::PalFile(std::istream &stream, bool fullpal) : _palette(256)
 {
     // Read exactly one palette, leaving any following bytes in the stream.
-    std::array<unsigned char, 256 * 3> rgb;
+    PackedPalette rgb;
     if (!stream.read(reinterpret_cast<char*>(rgb.data()), rgb.size()))
         throw Exception(LOG_ERROR, "PalFile", "Incomplete palette: expected 256 RGB colors");
 
-    const unsigned scale = fullpal ? 1 : 4;
-    for (uint16_t i = 0; i < _palette.size(); ++i) {
-        const auto offset = i * 3u;
-        _palette[i] = {static_cast<uint8_t>(rgb[offset] * scale),
-                       static_cast<uint8_t>(rgb[offset + 1] * scale),
-                       static_cast<uint8_t>(rgb[offset + 2] * scale), 0};
-    }
+    // Choose the depth once and expand into the already-sized palette.
+    if (fullpal)
+        expandPalette<0>(rgb, _palette._palette.data());
+    else
+        expandPalette<2>(rgb, _palette._palette.data());
 }
 
 PalFile::~PalFile()
