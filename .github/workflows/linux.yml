@@ -29,9 +29,23 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libsamplerate0-dev python3-dev pkg-config
 
-      - name: Configure, build and test
+      - name: Pack the source and extract a clean release tree
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+          set -euo pipefail
+          stage="$RUNNER_TEMP/eastwood-source"
+          cmake -S . -B "$stage/pack-config" -DBUILD_TESTING=OFF
+          cpack --config "$stage/pack-config/CPackSourceConfig.cmake" -G TGZ -B "$stage"
+          shopt -s nullglob
+          archives=("$stage"/libeastwood-*.tar.gz)
+          test "${#archives[@]}" -eq 1
+          mkdir "$stage/src"
+          tar -xzf "${archives[0]}" -C "$stage/src" --strip-components=1
+          test -f "$stage/src/CMakeLists.txt"
+          test ! -e "$stage/src/.git"
+
+      - name: Configure, build and test the release source archive
+        run: |
+          cmake -S "$RUNNER_TEMP/eastwood-source/src" -B build -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/eastwood-install" \
             -DPython3_EXECUTABLE="$PYTHON" \
             -DLIBEASTWOOD_BUILD_PYTHON=ON \
@@ -45,8 +59,8 @@ jobs:
           install="$RUNNER_TEMP/eastwood-install"
           cd "$RUNNER_TEMP"
           env -u PYTHONPATH "$install/bin/eastwood" --help
-          PYTHONPATH="$install/lib/eastwood-ci-python" "$PYTHON" -B \
-            "$GITHUB_WORKSPACE/python/tests/test_smoke.py" "$install/bin/eastwood"
+          EASTWOOD_TEST_INSTALL_PREFIX="$install" PYTHONPATH="$install/lib/eastwood-ci-python" "$PYTHON" -B \
+            "$RUNNER_TEMP/eastwood-source/src/python/tests/test_smoke.py" "$install/bin/eastwood"
 
       - name: Build and run a C++ consumer of the installed library
         run: |
@@ -55,7 +69,7 @@ jobs:
           cd "$RUNNER_TEMP"
           flags=$(pkg-config --cflags --libs libeastwood)
           libdir=$(pkg-config --variable=libdir libeastwood)
-          "$CXX" -std=gnu++26 "$GITHUB_WORKSPACE/test/installed_pcx_test.cpp" \
+          "$CXX" -std=gnu++26 "$RUNNER_TEMP/eastwood-source/src/test/installed_pcx_test.cpp" \
             $flags -o eastwood-pcx-consumer
           LD_LIBRARY_PATH="$libdir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
             ./eastwood-pcx-consumer
@@ -65,13 +79,13 @@ jobs:
           install="$RUNNER_TEMP/eastwood-install"
           consumer="$RUNNER_TEMP/eastwood-cmake-build"
           cd "$RUNNER_TEMP"
-          cmake -S "$GITHUB_WORKSPACE/test/installed-cmake-consumer" -B "$consumer" \
+          cmake -S "$RUNNER_TEMP/eastwood-source/src/test/installed-cmake-consumer" -B "$consumer" \
             -DCMAKE_MODULE_PATH="$install/share/cmake/Modules" \
             -DCMAKE_PREFIX_PATH="$install" \
             -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON
           cmake --build "$consumer" --parallel 2
           "$consumer/eastwood-cmake-consumer"
-          cmake -S "$GITHUB_WORKSPACE/test/installed-cmake-consumer" -B "$consumer-config" \
+          cmake -S "$RUNNER_TEMP/eastwood-source/src/test/installed-cmake-consumer" -B "$consumer-config" \
             -DCMAKE_PREFIX_PATH="$install" -DEASTWOOD_TEST_CONFIG=ON \
             -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON
           cmake --build "$consumer-config" --parallel 2

@@ -25,7 +25,9 @@ SET(LIBEASTWOOD_SOVERSION_INFO "1.0.0")
 
 SET(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
 
-SET(CPACK_SOURCE_IGNORE_FILES "[.]git(/|$)" ".bzr" "build" ".swp$" ".*~" )
+SET(CPACK_SOURCE_IGNORE_FILES
+  "/[.](git|bzr)(/|$)" "/build[^/]*(/|$)" "/_CPack_Packages(/|$)"
+  "/__pycache__(/|$)" "[.]py[co]$" "[.]swp$" "~$")
 
 SET( CPACK_PACKAGE_NAME "${PACKAGE}" )
 SET( CPACK_SOURCE_GENERATOR "TGZ;TXZ")
