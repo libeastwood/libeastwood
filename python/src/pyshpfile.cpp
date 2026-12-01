@@ -1,8 +1,8 @@
-#include <sstream>
 #include <memory>
 #include <stdexcept>
 #include "pyeastwood.h"
 #include "pyinputstream.h"
+#include "pyframewriter.h"
 #include <structmember.h>
 
 #include "eastwood/StdDef.h"
@@ -180,57 +180,7 @@ PyDoc_STRVAR(ShpFile_saveDuneSHP__doc__,
 static PyObject*
 ShpFile_saveDuneSHP(PyObject*, PyObject* frames)
 {
-    const auto release = [](PyObject* value) { Py_DECREF(value); };
-    std::unique_ptr<PyObject, decltype(release)> sequence(
-        PySequence_Fast(frames, "frames must be a sequence of Surface objects"), release);
-    if (!sequence)
-        return nullptr;
-    const auto count = PySequence_Fast_GET_SIZE(sequence.get());
-    constexpr Py_ssize_t maxFrames = 16382; // First wide SHP offset fits a 16-bit word.
-    if (count == 0 || count > maxFrames) {
-        PyErr_SetString(PyExc_ValueError, "Unsupported Dune II SHP frame count");
-        return nullptr;
-    }
-
-    try {
-        std::vector<Surface> surfaces;
-        surfaces.reserve(static_cast<std::size_t>(count));
-        for (Py_ssize_t i = 0; i < count; ++i) {
-            PyObject* object = PySequence_Fast_GET_ITEM(sequence.get(), i);
-            if (!PyObject_TypeCheck(object, &Surface_Type)) {
-                PyErr_Format(PyExc_TypeError, "frames[%zd] must be a Surface object", i);
-                return nullptr;
-            }
-            const auto* surface = reinterpret_cast<const Py_Surface*>(object)->surface;
-            if (!surface || surface->bpp() != 8 || surface->height() > 255) {
-                PyErr_Format(PyExc_ValueError, "frames[%zd] must be an indexed SHP surface", i);
-                return nullptr;
-            }
-            surfaces.emplace_back(*surface);
-        }
-
-        std::ostringstream output(std::ios::binary);
-        output.exceptions(std::ios::badbit | std::ios::failbit);
-        if (!ShpFile::saveDuneSHP(output, surfaces)) {
-            PyErr_SetString(PyExc_OSError, "Could not encode complete SHP output");
-            return nullptr;
-        }
-        const auto bytes = output.view();
-        if (bytes.size() > static_cast<std::size_t>(PY_SSIZE_T_MAX)) {
-            PyErr_SetString(PyExc_OverflowError, "SHP output is too large for Python bytes");
-            return nullptr;
-        }
-        return PyBytes_FromStringAndSize(bytes.data(), static_cast<Py_ssize_t>(bytes.size()));
-    } catch (const Exception& error) {
-        PyErr_Format(PyExc_ValueError, "%s: %s", error.getLocation().c_str(), error.getMessage().c_str());
-    } catch (const std::bad_alloc&) {
-        PyErr_NoMemory();
-    } catch (const std::ios_base::failure& error) {
-        PyErr_SetString(PyExc_OSError, error.what());
-    } catch (const std::exception& error) {
-        PyErr_SetString(PyExc_RuntimeError, error.what());
-    }
-    return nullptr;
+    return pyEastwood::writeIndexedFrames(frames, "SHP", 16382, 255, ShpFile::saveDuneSHP);
 }
 
 static PyMethodDef ShpFile_methods[] = {
