@@ -529,6 +529,23 @@ class SmokeTest(unittest.TestCase):
         self.assertEqual(struct.unpack_from("<ii", output.read_bytes(), 18),
                          (first.width * 2, first.height))
 
+    def test_shp_compressed_mouse_frames_match_reference(self):
+        palette = PalFile((FIXTURES / "temperat.pal").read_bytes()).getPalette()
+        shp = ShpFile((FIXTURES / "mouse.shp").read_bytes(), palette)
+        self.assertEqual(shp.size, 222)
+        pixels_digest = hashlib.sha256()
+        bmp_digest = hashlib.sha256()
+        for index in range(shp.size):
+            frame = shp.getSurface(index)
+            for digest, data in ((pixels_digest, frame.getPixels()),
+                                 (bmp_digest, frame.saveBMP())):
+                digest.update(len(data).to_bytes(8, "little"))
+                digest.update(data)
+        self.assertEqual(pixels_digest.hexdigest(),
+                         "99cec1ac588903ca945ac10d3d52316a22f8d1f4ad3164aac578544a48fa6287")
+        self.assertEqual(bmp_digest.hexdigest(),
+                         "72c7abf3cda43e16e2d393ce04b9eef7717f5b8d7199eeb96665b50217e32f9a")
+
     def test_shp_reinitialization(self):
         file_data = (FIXTURES / "mouse.shp").read_bytes()
         original = bytearray(file_data)

@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cstdarg>
 #include <cstring>
 #include <limits>
@@ -156,7 +157,7 @@ void ShpFile::readCnCIndex()
     LOG_DEBUG("\nFMT20:%d\nFMT40:%d\nFMT80:%d", fmt20count, fmt40count, fmt80count);
 }
 
-static void apply_pal_offsets(const std::vector<uint8_t> &offsets, uint8_t *data, uint16_t length)
+static void apply_pal_offsets(const std::array<uint8_t, 16>& offsets, uint8_t *data, uint16_t length)
 {
     for (uint16_t i = 0; i < length; i++)
 	data[i] = offsets[data[i]];
@@ -241,9 +242,7 @@ Surface ShpFile::getSurfaceArray(const uint8_t tilesX, const uint8_t tilesY, con
 
 Surface ShpFile::decodeDune(uint16_t fileIndex)
 {
-    std::vector<uint8_t>
-	palOffsets,
-	decodeDestination;
+    std::vector<uint8_t> decodeDestination;
 
     _stream.seekg(_index.at(fileIndex).startOffset, std::ios::beg);
     auto flags = readU16LE();
@@ -279,44 +278,27 @@ Surface ShpFile::decodeDune(uint16_t fileIndex)
 
     LOG_DEBUG("File Nr.: %d (Size: %dx%d)",fileIndex,width,height);
 
-    switch(flags) {
-	case 0:
-	    decodeDestination.resize(imageSize);
-	    
-	    if(decode80(&decodeDestination.front(), imageSize) == -1)
-		LOG_WARNING("Checksum-Error in Shp-File: %d", flags);
+    constexpr uint16_t hasPaletteRemap = 1;
+    constexpr uint16_t storedWithoutFormat80 = 2;
+    if (flags & ~(hasPaletteRemap | storedWithoutFormat80))
+        throw Exception(LOG_ERROR, __FUNCTION__, "Type %d in SHP-Files not supported!", flags);
 
-	    decode2(decodeDestination, imageOut);
-	    break;
+    std::array<uint8_t, 16> palOffsets;
+    if ((flags & hasPaletteRemap) &&
+        !_stream.read(reinterpret_cast<char*>(palOffsets.data()), palOffsets.size()))
+        throw Exception(LOG_ERROR, "ShpFile", "Incomplete SHP palette remap");
 
-	case 1:
-	    decodeDestination.resize(imageSize);
-	    palOffsets.resize(16);
-
-	    _stream.read(reinterpret_cast<char*>(&palOffsets.front()), palOffsets.size());
-
-	    if(decode80(&decodeDestination.front(), imageSize) == -1)
-		LOG_WARNING("Checksum-Error in Shp-File: %d", flags);
-	    
-	    decode2(decodeDestination, imageOut);
-
-	    apply_pal_offsets(palOffsets,imageOut, imageOutSize);
-	    break;
-
-	case 2:
-            decodeStored();
-	    break;
-
-	case 3:
-	    palOffsets.resize(16);
-	    _stream.read(reinterpret_cast<char*>(palOffsets.data()), palOffsets.size());
-            decodeStored();
-            apply_pal_offsets(palOffsets, imageOut, imageOutSize);
-	    break;
-
-	default:
-	    throw(Exception(LOG_ERROR, __FUNCTION__,"Type %d in SHP-Files not supported!", flags));
+    if (flags & storedWithoutFormat80) {
+        decodeStored();
+    } else {
+        decodeDestination.resize(imageSize);
+        if (decode80Size(_stream, decodeDestination) != imageSize)
+            LOG_WARNING("Checksum-Error in Shp-File: %d", flags);
+        decode2(decodeDestination, imageOut);
     }
+
+    if (flags & hasPaletteRemap)
+        apply_pal_offsets(palOffsets, imageOut, imageOutSize);
 
     return Surface(Surface::AdoptPixels{}, std::move(pixels), width, height, 8, _palette);
 }
