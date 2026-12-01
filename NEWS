@@ -1,13 +1,25 @@
 Version 1.0.0
 
-* C++ library, Python bindings and command-line tool built and tested on Linux
-  and Windows, with installed C++ consumer tests.
-* Improved decoder and Python object lifetime handling, plus regression tests
-  for PAK archives, images, animations, script files and audio.
-* Scale2x family updated to the upstream 4.1 development sources, with MMPX 2x
-  and Super-xBR 2x available as additional choices for pixel art.
-* BMP export supports both indexed and 24-bit RGB images.
-* Use eastwood --version to check the installed CLI and bindings.
+* Read Tiberian Dawn and Red Alert TMP terrain, and read or generate VQP
+  palette blend tables (including the red-mean option). Decode Westwood AUD
+  audio (8-bit mono SND1 and 16-bit mono or stereo IMA ADPCM).
+* Read and write 8-bit indexed PCX and full-RGB or VGA palettes. BMP export
+  supports indexed and 24-bit RGB images. The Python bindings can also write
+  indexed CPS and Dune II SHP and WSA, and read bitmap fonts and edit INI files.
+* Export XMIDI tracks to MIDI, and list and read members of plain ISO 9660
+  images and single-volume InstallShield 3 archives. The CLI supports
+  PCX-to-BMP, AUD-to-WAV, XMIDI export and ISO/InstallShield listing and
+  extraction to standard output. PCX, AUD and XMIDI also accept PAK members.
+* Scale2x family updated to the upstream 4.1 development sources. Other
+  pixel-art options include MMPX 2x, Super-xBR 2x and HQ4x; HQ4x produces
+  24-bit RGB and is distinct from Scale4x.
+* Improved decoder and Python object lifetimes and expanded regression
+  coverage for archive, graphics, animation, script and audio formats.
+* Linux and Windows CI exercise the installed command-line tool, Python
+  bindings and an independent CMake consumer. The main Linux Release job
+  builds from the unpacked CPack source tarball (.tar.gz).
+* See doc/using-libeastwood.md for CLI and Python examples and format limits.
+  Use eastwood --version to check the installed tool.
 
 Version 0.3 - 13 October 2009, by Per Øyvind Karlsen
 
