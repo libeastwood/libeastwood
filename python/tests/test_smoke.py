@@ -12,7 +12,7 @@ import tempfile
 import unittest
 import wave
 
-from pyeastwood import __version__
+from pyeastwood import AudFile, FMT_U8, __version__
 from pyeastwood import CpsFile, EmcFile, FMT_S16LE, FMT_S8, FMT_U16BE, FMT_U16LE, Hq4X, I_LINEAR, IcnFile, MapFile, MISSION_DESCRIPTION, Mmpx2X, Scale2X, PakFile, PalFile, ShpFile, StringFile, SuperXbr2X, Surface, VocFile, WsaFile
 
 CLI = Path(__file__).resolve().parents[1] / "eastwood.py"
@@ -891,6 +891,53 @@ class SmokeTest(unittest.TestCase):
         self.assertIn("tile map index out of range", bad_index.stderr)
         with self.assertRaisesRegex(ValueError, "16-bit words"):
             MapFile(b"\x01")
+
+    @staticmethod
+    def make_aud(codec, flags, rate, chunks):
+        payload = b"".join(
+            struct.pack("<HHI", len(data), length, 0xdeaf) + data
+            for length, data in chunks
+        )
+        return struct.pack("<HIIBB", rate, len(payload),
+                           sum(length for length, _ in chunks), flags, codec) + payload
+
+    def test_aud_snd1_commands_and_raw_chunk(self):
+        chunks = [(14, bytes.fromhex("00 e4 40 f0 81 c8 fa a9 b0 c3")),
+                  (3, b"\xc2"), (2, b"\x00\xff")]
+        source = self.make_aud(1, 0, 22050, chunks)
+        sound = AudFile(source).getSound()
+        expected = bytes([126, 125, 125, 126, 117, 125, 200, 250, 255,
+                          239, 239, 239, 239, 239, 128, 128, 128, 0, 255])
+        self.assertEqual((sound.channels, sound.frequency, sound.format), (1, 22050, FMT_U8))
+        self.assertEqual(sound.getBuffer(), expected)
+        with wave.open(io.BytesIO(sound.saveWAV()), "rb") as wav:
+            self.assertEqual(wav.getsampwidth(), 1)
+            self.assertEqual(wav.readframes(100), expected)
+
+    def test_aud_ima_mono_and_stereo(self):
+        for channels, chunks, samples in [
+            (1, [(4, b"\x11"), (4, b"\xf6")], (2, 4, 15, -9)),
+            (2, [(8, b"\x11\x99"), (8, b"\xf6\x00")], (2, -2, 4, -4, 15, -4, -9, -4)),
+        ]:
+            with self.subTest(channels=channels):
+                source = self.make_aud(99, channels + 1, 11025, chunks)
+                sound = AudFile(source).getSound()
+                self.assertEqual((sound.channels, sound.frequency, sound.format),
+                                 (channels, 11025, FMT_S16LE))
+                self.assertEqual(sound.getBuffer(), struct.pack(f"<{len(samples)}h", *samples))
+
+    def test_aud_buffer_ownership_and_reinitialization(self):
+        data = bytearray(self.make_aud(1, 0, 22050, [(2, b"\x00\xff")]))
+        aud = AudFile(memoryview(data))
+        data[-1] = 0
+        sound = aud.getSound()
+        with self.assertRaisesRegex(ValueError, "Incomplete AUD"):
+            aud.__init__(data[:-1])
+        self.assertEqual(aud.getSound().getBuffer(), b"\x00\xff")
+        aud.__init__(data)
+        self.assertEqual(aud.getSound().getBuffer(), b"\x00\x00")
+        del aud
+        self.assertEqual(sound.getBuffer(), b"\x00\xff")
 
     @staticmethod
     def make_voc(pcm, version=0x0114, *, additional_blocks=()):

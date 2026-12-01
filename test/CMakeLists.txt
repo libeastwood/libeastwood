@@ -120,4 +120,4 @@ add_test(NAME tmp-terrain-tiles COMMAND eastwood-tmp-test)
 
 add_executable(eastwood-aud-test aud_test.cpp)
 target_link_libraries(eastwood-aud-test PRIVATE eastwood)
-add_test(NAME aud-ima-pcm COMMAND eastwood-aud-test)
+add_test(NAME aud-cxx-api COMMAND eastwood-aud-test)
