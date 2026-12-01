@@ -159,7 +159,14 @@ bool matchesCnCFrames(const char* path)
         if (pixelHash != key.hash)
             return false;
     }
-    return true;
+    // Compare every frame in sequence with the independent decoder.
+    uint64_t animationHash = 14695981039346656037ULL;
+    for (uint16_t i = 0; i < sprite.size(); ++i) {
+        const auto frame = sprite.getSurface(i);
+        for (const auto pixel : frame.pixels())
+            animationHash = (animationHash ^ pixel) * 1099511628211ULL;
+    }
+    return animationHash == 0x68691dfb1c5c8687ULL;
 }
 
 } // namespace
