@@ -338,6 +338,33 @@ class SmokeTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             Surface.fromPixels(1, 1, 24, bytes(3)).savePCX()
 
+    def test_pcx_cli_conversion_scaling_and_pak_source(self):
+        rgb = bytes(range(256)) * 3
+        palette = PalFile(rgb, full_rgb=True).getPalette()
+        surface = Surface.fromPixels(3, 2, 8, b"\x00\xc1\x01\x02\x00\xff", palette)
+        source = self.directory / "picture.pcx"
+        output = self.directory / "picture.bmp"
+        encoded = surface.savePCX()
+        source.write_bytes(encoded)
+        self.run_cli("--pcx", source, "-o", output)
+        self.assertEqual(output.read_bytes(), surface.saveBMP())
+        self.run_cli("--pcx", source, "--scale", "2x", "-o", output)
+        self.assertEqual(output.read_bytes(), surface.getScaled(Scale2X).saveBMP())
+        reject = self.run_cli("--pcx", source, "-o", source, check=False)
+        self.assertEqual(reject.returncode, 2)
+        self.assertIn("cannot overwrite", reject.stderr)
+        self.assertEqual(source.read_bytes(), encoded)
+        self.assertEqual(self.run_cli("--pcx", source, check=False).returncode, 2)
+
+        archive = self.directory / "graphics.pak"
+        self.run_cli("--pak", archive, "--add", source)
+        member = f"{archive}:{source.name}"
+        self.run_cli("--pcx", member, "-o", output)
+        self.assertEqual(output.read_bytes(), surface.saveBMP())
+        before = archive.read_bytes()
+        self.assertEqual(self.run_cli("--pcx", member, "-o", archive, check=False).returncode, 2)
+        self.assertEqual(archive.read_bytes(), before)
+
     def test_surface_from_packed_pixels(self):
         palette = PalFile((FIXTURES / "temperat.pal").read_bytes()).getPalette()
         original = bytes(i % 4 for i in range(320 * 200))
