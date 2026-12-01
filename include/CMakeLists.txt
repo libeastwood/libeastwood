@@ -16,6 +16,7 @@ SET( LIBEASTWOOD_HEADERS
   eastwood/FntFile.h
   eastwood/GraphicsCompression.h
   eastwood/IcnFile.h
+  eastwood/InstallShieldFile.h
   eastwood/IsoFile.h
   eastwood/IffFile.h
   eastwood/IniFile.h

@@ -4,16 +4,18 @@
 #include <stdexcept>
 
 #include "eastwood/IsoFile.h"
+#include "eastwood/InstallShieldFile.h"
 #include "eastwood/Exception.h"
 
 namespace {
 
-struct Py_IsoFile {
+template<class Archive>
+struct Py_Archive {
     PyObject_HEAD
-    eastwood::IsoFile* iso;
+    Archive* archive;
 };
 
-void isoException(PyObject* member = nullptr)
+void archiveException(PyObject* member = nullptr)
 {
     try {
         throw;
@@ -29,7 +31,7 @@ void isoException(PyObject* member = nullptr)
     } catch (const std::exception& e) {
         PyErr_SetString(PyExc_RuntimeError, e.what());
     } catch (...) {
-        PyErr_SetString(PyExc_RuntimeError, "Unknown ISO error");
+        PyErr_SetString(PyExc_RuntimeError, "Unknown archive error");
     }
 }
 
@@ -40,14 +42,15 @@ struct PyMemFree {
     void operator()(wchar_t* ptr) const { PyMem_Free(ptr); }
 };
 
-int isoInit(PyObject* object, PyObject* args, PyObject* keywords)
+template<class Archive>
+int archiveInit(PyObject* object, PyObject* args, PyObject* keywords)
 {
     if (keywords && PyDict_Size(keywords)) {
-        PyErr_SetString(PyExc_TypeError, "IsoFile does not take keyword arguments");
+        PyErr_SetString(PyExc_TypeError, "Archive readers do not take keyword arguments");
         return -1;
     }
     PyObject* pathArg;
-    if (!PyArg_ParseTuple(args, "O:IsoFile", &pathArg))
+    if (!PyArg_ParseTuple(args, "O", &pathArg))
         return -1;
     try {
 #ifdef _WIN32
@@ -67,38 +70,41 @@ int isoInit(PyObject* object, PyObject* args, PyObject* keywords)
         const std::unique_ptr<PyObject, PyDelete> name(converted);
         const auto path = std::filesystem::path(PyBytes_AS_STRING(name.get()));
 #endif
-        auto replacement = std::make_unique<eastwood::IsoFile>(path);
-        auto* self = reinterpret_cast<Py_IsoFile*>(object);
-        delete self->iso;
-        self->iso = replacement.release();
+        auto replacement = std::make_unique<Archive>(path);
+        auto* self = reinterpret_cast<Py_Archive<Archive>*>(object);
+        delete self->archive;
+        self->archive = replacement.release();
         return 0;
     } catch (...) {
-        isoException();
+        archiveException();
         return -1;
     }
 }
 
-void isoDealloc(PyObject* object)
+template<class Archive>
+void archiveDealloc(PyObject* object)
 {
-    delete reinterpret_cast<Py_IsoFile*>(object)->iso;
+    delete reinterpret_cast<Py_Archive<Archive>*>(object)->archive;
     Py_TYPE(object)->tp_free(object);
 }
 
-eastwood::IsoFile* isoDecoder(PyObject* object)
+template<class Archive>
+Archive* archiveDecoder(PyObject* object)
 {
-    auto* iso = reinterpret_cast<Py_IsoFile*>(object)->iso;
-    if (!iso)
-        PyErr_SetString(PyExc_RuntimeError, "IsoFile is not initialized");
-    return iso;
+    auto* archive = reinterpret_cast<Py_Archive<Archive>*>(object)->archive;
+    if (!archive)
+        PyErr_SetString(PyExc_RuntimeError, "Archive reader is not initialized");
+    return archive;
 }
 
-PyObject* isoNames(PyObject* object, PyObject*)
+template<class Archive>
+PyObject* archiveNames(PyObject* object, PyObject*)
 {
-    auto* iso = isoDecoder(object);
-    if (!iso)
+    auto* archive = archiveDecoder<Archive>(object);
+    if (!archive)
         return nullptr;
     try {
-        const auto names = iso->names();
+        const auto names = archive->names();
         PyObject* list = PyList_New(static_cast<Py_ssize_t>(names.size()));
         if (!list)
             return nullptr;
@@ -112,51 +118,61 @@ PyObject* isoNames(PyObject* object, PyObject*)
         }
         return list;
     } catch (...) {
-        isoException();
+        archiveException();
         return nullptr;
     }
 }
 
-PyObject* isoRead(PyObject* object, PyObject* member)
+template<class Archive>
+PyObject* archiveRead(PyObject* object, PyObject* member)
 {
-    auto* iso = isoDecoder(object);
-    if (!iso)
+    auto* archive = archiveDecoder<Archive>(object);
+    if (!archive)
         return nullptr;
     Py_ssize_t length;
     const auto* name = PyUnicode_AsUTF8AndSize(member, &length);
     if (!name)
         return nullptr;
     try {
-        const auto data = iso->read(std::string_view(name, static_cast<std::size_t>(length)));
+        const auto data = archive->read(std::string_view(name, static_cast<std::size_t>(length)));
         if (data.size() > static_cast<std::size_t>(PY_SSIZE_T_MAX)) {
-            PyErr_SetString(PyExc_OverflowError, "ISO member is too large for Python bytes");
+            PyErr_SetString(PyExc_OverflowError, "Archive member is too large for Python bytes");
             return nullptr;
         }
         return PyBytes_FromStringAndSize(reinterpret_cast<const char*>(data.data()),
                                          static_cast<Py_ssize_t>(data.size()));
     } catch (...) {
-        isoException(member);
+        archiveException(member);
         return nullptr;
     }
 }
 
-PyMethodDef isoMethods[] = {
-    {"names", isoNames, METH_NOARGS, "Return sorted member names in the primary ISO tree."},
-    {"read", isoRead, METH_O, "Read one member by its name, as bytes."},
+template<class Archive>
+PyMethodDef archiveMethods[] = {
+    {"names", archiveNames<Archive>, METH_NOARGS, "Return sorted archive member names."},
+    {"read", archiveRead<Archive>, METH_O, "Read one member by its name, as bytes."},
     {nullptr, nullptr, 0, nullptr},
 };
 
-} // namespace
-
-PyTypeObject IsoFile_Type = [] {
+template<class Archive>
+PyTypeObject archiveType(const char* name, const char* docs)
+{
     PyTypeObject type = { PyVarObject_HEAD_INIT(nullptr, 0) };
-    type.tp_name = "pyeastwood.IsoFile";
-    type.tp_basicsize = sizeof(Py_IsoFile);
-    type.tp_dealloc = isoDealloc;
+    type.tp_name = name;
+    type.tp_basicsize = sizeof(Py_Archive<Archive>);
+    type.tp_dealloc = archiveDealloc<Archive>;
     type.tp_flags = Py_TPFLAGS_DEFAULT;
-    type.tp_doc = "IsoFile(path): open a plain ISO 9660 CD image.";
-    type.tp_methods = isoMethods;
-    type.tp_init = isoInit;
+    type.tp_doc = docs;
+    type.tp_methods = archiveMethods<Archive>;
+    type.tp_init = archiveInit<Archive>;
     type.tp_new = PyType_GenericNew;
     return type;
-}();
+}
+
+} // namespace
+
+PyTypeObject IsoFile_Type = archiveType<eastwood::IsoFile>(
+    "pyeastwood.IsoFile", "IsoFile(path): open a plain ISO 9660 CD image.");
+
+PyTypeObject InstallShieldFile_Type = archiveType<eastwood::InstallShieldFile>(
+    "pyeastwood.InstallShieldFile", "InstallShieldFile(path): open an InstallShield 3 archive.");

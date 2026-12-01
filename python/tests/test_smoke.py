@@ -12,7 +12,7 @@ import tempfile
 import unittest
 import wave
 
-from pyeastwood import AudFile, FMT_U8, IsoFile, TmpFile, VqpFile, __version__
+from pyeastwood import AudFile, FMT_U8, InstallShieldFile, IsoFile, TmpFile, VqpFile, __version__
 from pyeastwood import CpsFile, EmcFile, FMT_S16LE, FMT_S8, FMT_U16BE, FMT_U16LE, Hq4X, I_LINEAR, IcnFile, MapFile, MISSION_DESCRIPTION, Mmpx2X, Scale2X, PakFile, PalFile, ShpFile, StringFile, SuperXbr2X, Surface, VocFile, WsaFile
 
 CLI = Path(__file__).resolve().parents[1] / "eastwood.py"
@@ -901,6 +901,45 @@ class SmokeTest(unittest.TestCase):
         self.assertIn("tile map index out of range", bad_index.stderr)
         with self.assertRaisesRegex(ValueError, "16-bit words"):
             MapFile(b"\x01")
+
+    def test_installshield_reads_stored_and_compressed_members(self):
+        base = 255
+        packed = bytes.fromhex("00 04 82 24 25 8f 80 7f")  # Mark Adler's blast example.
+        stored = b"before\x00after"
+        plain = b"AIAIAIAIAIAIA"
+
+        def directory(name):
+            return struct.pack("<HHH", 1, 6 + len(name), len(name)) + name
+
+        def member(name, size, encoded, offset, attributes):
+            data = bytearray(30)
+            struct.pack_into("<III", data, 3, size, len(encoded), offset)
+            struct.pack_into("<H", data, 23, 30 + len(name))
+            data[25] = attributes
+            data[29] = len(name)
+            return data + name
+
+        # Deliberately use a different physical data order from the directory.
+        toc = (directory(b"") + directory(b"SUB\\NESTED") +
+               member(b"PLAIN.TXT", len(stored), stored, base + len(packed), 16) +
+               member(b"PACKED.BIN", len(plain), packed, base, 0))
+        image = bytearray(base)
+        image[:8] = bytes.fromhex("13 5d 65 8c 3a 01 02 00")
+        image.extend(packed + stored)
+        struct.pack_into("<H", image, 12, 2)
+        struct.pack_into("<I", image, 18, len(image) + len(toc))
+        struct.pack_into("<I", image, 41, len(image))
+        struct.pack_into("<H", image, 49, 2)
+        image.extend(toc)
+        path = self.directory / "InstallShield ø.Z"
+        path.write_bytes(image)
+        archive = InstallShieldFile(path)
+        self.assertEqual(archive.names(), ["PLAIN.TXT", "SUB/NESTED/PACKED.BIN"])
+        self.assertEqual(archive.read("PLAIN.TXT"), stored)
+        self.assertEqual(archive.read("SUB/NESTED/PACKED.BIN"), plain)
+        self.assertEqual(archive.read("SUB/NESTED/PACKED.BIN"), plain)
+        with self.assertRaises(KeyError):
+            archive.read("MISSING.TXT")
 
     @staticmethod
     def make_iso():

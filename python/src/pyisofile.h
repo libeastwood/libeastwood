@@ -4,5 +4,6 @@
 #include "pyeastwood.h"
 
 extern PyTypeObject IsoFile_Type;
+extern PyTypeObject InstallShieldFile_Type;
 
 #endif
