@@ -33,7 +33,7 @@ The library currently supports the following:
 ** reading of VOC format
 ** reading of Westwood AUD (8-bit mono SND1 or 16-bit IMA ADPCM; C++ and Python AudFile; CLI: eastwood --aud INPUT.AUD -o OUTPUT.WAV)
 ** reading of ADL format (C55 & PCS in the works...)
-** conversion of XMI tracks to standard MIDI files via the C++ XmiFile API
+** conversion of XMI tracks to standard MIDI files via the C++ and Python XmiFile APIs
 ** several different OPL emulators, hardware OPL & disk writer plugin for midi playback
 ** writing to WAV format
 ** sample rate conversion using Secret Rabbit Code (aka libsamplerate)

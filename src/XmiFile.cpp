@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <array>
+#include <memory>
 #include <utility>
 #include <limits>
 #include <sstream>
@@ -83,11 +84,49 @@ struct midi_event
 XmiFile::XmiFile(std::istream &source) :
     info(), _iff(source), _events(), timing(), list(nullptr), current(nullptr)
 {
-    extractTracks();
+    try {
+        extractTracks();
+    } catch (...) {
+        clearEvents();
+        throw;
+    }
 }
 
 XmiFile::~XmiFile()
 {
+}
+
+std::vector<std::string> XmiFile::decodeMidi(std::istream& source)
+{
+    XmiFile file(source);
+    // Existing XmiFile binaries may have copied the shallow event pointers.
+    // Keep their destructor policy; this non-escaping conversion owns its lists.
+    const auto clear = [](XmiFile* value) { value->clearEvents(); };
+    const std::unique_ptr<XmiFile, decltype(clear)> cleanup(&file, clear);
+    std::vector<std::string> tracks;
+    tracks.reserve(static_cast<std::size_t>(file.number_of_tracks()));
+    for (int32_t index = 0; index < file.number_of_tracks(); ++index) {
+        std::ostringstream output(std::ios::binary);
+        output.exceptions(std::ios::badbit | std::ios::failbit);
+        if (file.retrieve(static_cast<uint32_t>(index), output) < 0)
+            throw std::ios_base::failure("Could not write MIDI track");
+        tracks.push_back(std::move(output).str());
+    }
+    return tracks;
+}
+
+void XmiFile::clearEvents() noexcept
+{
+    const auto freeList = [](midi_event* event) {
+        while (event) {
+            auto* next = event->next;
+            delete event;
+            event = next;
+        }
+    };
+    freeList(list);
+    for (auto* track : _events)
+        freeList(track);
 }
 
 int32_t XmiFile::retrieve(uint32_t track, std::ostream &dest)
@@ -379,6 +418,8 @@ int32_t XmiFile::extractTracks()
     int16_t		ppqn;
 
     IffChunk		chunk = _iff.getChunk();
+    if (!_iff.getLevels())
+        throw Exception(LOG_ERROR, "XmiFile", "No XMIDI form found");
     // Could be XMIDI
     if(_iff.getType() == ID_FORM) {
 
@@ -428,6 +469,7 @@ int32_t XmiFile::extractTracks()
 	    }
 	    timing[count] = ppqn;
 	    _events[count] = list;
+	    list = current = nullptr;
 
 	    // Increment Counter
 	    count++;

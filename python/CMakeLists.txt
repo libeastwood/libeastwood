@@ -18,6 +18,7 @@ Python3_add_library(pyeastwood MODULE WITH_SOABI
     src/pyvocfile.cpp
     src/pyvqpfile.cpp
     src/pywsafile.cpp
+    src/pyxmifile.cpp
 )
 target_include_directories(pyeastwood PRIVATE "${LIBEASTWOOD_SOURCE_DIR}/include")
 target_compile_definitions(pyeastwood PRIVATE VERSION="${PROJECT_VERSION}")

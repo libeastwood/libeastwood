@@ -21,6 +21,7 @@
 #include "pyvocfile.h"
 #include "pyvqpfile.h"
 #include "pywsafile.h"
+#include "pyxmifile.h"
 
 using namespace eastwood;
 
@@ -50,7 +51,7 @@ PyInit_pyeastwood()
         &InstallShieldFile_Type, &IsoFile_Type, &MapFile_Type,
         &PakFile_Type, &Palette_Type, &PalFile_Type, &PcxFile_Type, &ShpFile_Type,
         &Sound_Type, &StringFile_Type, &Surface_Type, &TmpFile_Type, &VocFile_Type,
-        &VqpFile_Type, &WsaFile_Type
+        &VqpFile_Type, &WsaFile_Type, &XmiFile_Type
     };
     for (auto *type : types) {
         if (PyModule_AddType(module, type) < 0) {
