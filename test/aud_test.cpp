@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <iostream>
+#include <initializer_list>
 #include <sstream>
 #include <string>
 
@@ -43,10 +44,49 @@ bool matchesIma(bool stereo)
            sound.format() == eastwood::FMT_S16LE && std::ranges::equal(sound.samples(), expected);
 }
 
+bool matchesSnd1()
+{
+    std::string bytes;
+    const auto little = [&](uint32_t value, unsigned count) {
+        for (unsigned i = 0; i < count; ++i)
+            bytes.push_back(static_cast<char>((value >> (8 * i)) & 0xff));
+    };
+    const auto chunk = [&](unsigned samples, std::initializer_list<uint8_t> packed) {
+        little(packed.size(), 2);
+        little(samples, 2);
+        little(0x0000deaf, 4);
+        for (const auto byte : packed)
+            little(byte, 1);
+    };
+    little(22050, 2);
+    little(37, 4);
+    little(19, 4);
+    little(0, 1);
+    little(1, 1);
+    // Packed low-to-high deltas, PCM copy, clamping and both signs of the
+    // single-sample delta, then repeat. Next chunk starts again at 128.
+    chunk(14, {0x00, 0xe4, 0x40, 0xf0, 0x81, 200, 250, 0xa9, 0xb0, 0xc3});
+    chunk(3, {0xc2});
+    chunk(2, {0, 255});
+
+    std::istringstream input(bytes, std::ios::binary);
+    const auto sound = eastwood::AudFile(input).getSound();
+    constexpr std::array<uint8_t, 19> expected{
+        126, 125, 125, 126, 117, 125, 200, 250, 255, 239, 239, 239, 239, 239,
+        128, 128, 128, 0, 255,
+    };
+    return sound.frequency() == 22050 && sound.channels() == 1 &&
+           sound.format() == eastwood::FMT_U8 && std::ranges::equal(sound.samples(), expected);
+}
+
 } // namespace
 
 int main()
 {
+    if (!matchesSnd1()) {
+        std::cerr << "Unexpected Westwood AUD SND1 samples\n";
+        return 1;
+    }
     if (!matchesIma(false) || !matchesIma(true)) {
         std::cerr << "Unexpected Westwood AUD IMA samples\n";
         return 1;
