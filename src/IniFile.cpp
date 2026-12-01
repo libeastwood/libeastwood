@@ -273,8 +273,22 @@ void IniFile::setStringValue(std::string section, std::string key, std::string v
 		insertLineAfter(previous, curKey);
 		InsertKey(curSection,curKey);
 	} else {
-		curKey->CompleteLine.replace(curKey->ValueStringBegin,curKey->ValueStringLength,value);
-		curKey->ValueStringLength = static_cast<int>(value.size());
+        const auto begin = static_cast<std::size_t>(curKey->ValueStringBegin);
+        const auto length = static_cast<std::size_t>(curKey->ValueStringLength);
+        const bool quoted = begin && begin + length < curKey->CompleteLine.size() &&
+                            curKey->CompleteLine[begin - 1] == '"' &&
+                            curKey->CompleteLine[begin + length] == '"';
+        const bool needsQuotes = value.empty() || isWhitespace(value.front()) || isWhitespace(value.back()) ||
+            !std::ranges::all_of(value, [this](unsigned char c) {
+                return isNormalChar(c) || c == ' ' || c == '\t';
+            });
+        if (!quoted && needsQuotes && value.find('"') == std::string::npos) {
+            curKey->CompleteLine.replace(begin, length, '"' + value + '"');
+            ++curKey->ValueStringBegin;
+        } else {
+            curKey->CompleteLine.replace(begin, length, value);
+        }
+        curKey->ValueStringLength = static_cast<int>(value.size());
 	}
 }
 

@@ -36,6 +36,7 @@ c_files = [
         'pyemcfile.cpp',
         'pyfntfile.cpp',
         'pyicnfile.cpp',
+        'pyinifile.cpp',
         'pyisofile.cpp',
         'pymapfile.cpp',
         'pypakfile.cpp',
