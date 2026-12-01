@@ -553,6 +553,24 @@ class SmokeTest(unittest.TestCase):
         animation.__init__(self.make_wsa(0x55, 0xaa), palette)
         self.assertEqual(animation.getSurface(1).getPixels(), bytes([0xff]) + bytes(15))
 
+    def test_shp_save_generated_frames(self):
+        palette = PalFile(bytes(768)).getPalette()
+        first = bytes([7]) * 257 + bytes(255)
+        second = bytes(range(1, 61))
+        frames = [Surface.fromPixels(32, 16, 8, first), Surface.fromPixels(12, 5, 8, second)]
+        encoded = ShpFile.saveDuneSHP(frames)
+        self.assertIsInstance(encoded, bytes)
+        sprites = ShpFile(encoded, palette)
+        self.assertEqual(sprites.size, 2)
+        for i, width, height, pixels in ((1, 12, 5, second), (0, 32, 16, first)):
+            frame = sprites.getSurface(i)
+            self.assertEqual((frame.width, frame.height), (width, height))
+            self.assertEqual(frame.getPixels(), pixels)
+        with self.assertRaisesRegex(ValueError, "frame count"):
+            ShpFile.saveDuneSHP([])
+        with self.assertRaisesRegex(TypeError, r"frames\[1\] must be a Surface"):
+            ShpFile.saveDuneSHP([frames[0], first])
+
     def test_shp_reused_frames_and_cli_tiles(self):
         palette = FIXTURES / "temperat.pal"
         sprite = FIXTURES / "mouse.shp"

@@ -14,7 +14,7 @@ The library currently supports the following:
 * Graphics:
 ** reading of ICN + MAP format
 ** reading and writing of CPS format (C++ CpsFile::saveCPS; Python Surface.saveCPS)
-** reading of Dune II and C&C SHP; writing of Dune II SHP (C++ ShpFile::saveDuneSHP)
+** reading of Dune II and C&C SHP; writing of Dune II SHP (C++ ShpFile::saveDuneSHP; Python ShpFile.saveDuneSHP)
 ** reading of WSA format (for both formats used by Dune 2 demo & other versions
    and also (untested) WSA 2 format used by later Westwood games)
 ** writing of original Dune II WSA with an external palette (C++ WsaFile::saveDuneWSA)
