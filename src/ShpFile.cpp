@@ -97,65 +97,46 @@ void ShpFile::readDuneIndex()
 
 void ShpFile::readCnCIndex()
 {
-    uint32_t fileSize = streamSize();
-    uint16_t offset = 0;
-    uint32_t tmpint;
-    uint32_t lrgframe = 0;
-    uint32_t fmt20count = 0;
-    uint32_t fmt40count = 0;
-    uint32_t fmt80count = 0;
+    constexpr std::streamsize headerBytes = 14;
+    constexpr std::streamsize entryBytes = 8;
+    constexpr std::streamsize trailerEntries = 2; // EOF marker and padding.
+    const auto fileBytes = streamSize();
+    std::array<unsigned char, headerBytes> header;
+    if (!_stream.read(reinterpret_cast<char*>(header.data()), header.size()))
+        throw Exception(LOG_ERROR, "ShpFile", "Incomplete C&C SHP header");
 
-    // First get number of files in shp-file
-    _size = readU16LE();
-    LOG_DEBUG("Size read from file was %d", _size);
-    
-    if(_size == 0)
-	throw(Exception(LOG_ERROR, "ShpFile", "There are no files in this SHP-File!"));
+    const auto headerWord = [&](std::size_t offset) {
+        return static_cast<uint16_t>(header[offset] | (uint16_t{header[offset + 1]} << 8));
+    };
+    _size = headerWord(0);
+    _width = headerWord(6);
+    _height = headerWord(8);
+    if (_size == 0)
+        throw Exception(LOG_ERROR, "ShpFile", "There are no files in this SHP-File!");
 
+    const auto entryCount = static_cast<std::streamsize>(_size) + trailerEntries;
+    const auto dataStart = headerBytes + entryCount * entryBytes;
+    if (fileBytes < dataStart)
+        throw Exception(LOG_ERROR, "ShpFile", "Incomplete C&C SHP frame directory");
 
-    if(fileSize < static_cast<uint32_t>((_size * 4) + 2 + 2)) {
-        LOG_DEBUG("Shp not the expected size");
-	throw(Exception(LOG_ERROR, "ShpFile", "SHP file header is incomplete! Header should be %d bytes big, but file is only %d bytes long.",(_size * 4) + 2 + 2, fileSize));
+    _index.resize(entryCount);
+    for (auto& entry : _index) {
+        const auto packedOffset = readU32LE();
+        entry.startOffset = packedOffset & 0x00ff'ffff;
+        entry.imgFormat = static_cast<uint8_t>(packedOffset >> 24);
+        entry.refOffset = readU16LE();
+        entry.refFormat = static_cast<uint8_t>(readU16LE() >> 8);
     }
-    
-    //skip 2 unknown int16
-    _stream.ignore(4);
-    
-    _width = readU16LE();
-    _height = readU16LE();
-    
-    //another unknown int32
-    _stream.ignore(4);
-    
-    _index.resize(_size + 2);
+    if (!_stream)
+        throw Exception(LOG_ERROR, "ShpFile", "Incomplete C&C SHP frame directory");
 
-    // now fill Index with start and end-offsets
-    for(uint16_t i = 0; i < _size + 2; i++) {
-        tmpint = readU32LE();
-        _index.at(i).startOffset = tmpint & 0x00FFFFFF;
-        _index.at(i).imgFormat = tmpint >> 24;
-        tmpint = readU32LE();
-        _index.at(i).refOffset = tmpint & 0x0000FFFF;
-        _index.at(i).refFormat = tmpint >> 24;
-        //LOG_DEBUG("Frame %d Offset %d, format %d", i, _index.at(i).startOffset, _index.at(i).imgFormat);
-        #ifndef NDEBUG
-        switch(_index.at(i).imgFormat){
-        case 0x20:
-            fmt20count++;
-            break;
-        case 0x40:
-            fmt40count++;
-            break;
-        case 0x80:
-            fmt80count++;
-            break;
-        default:
-            break;
-        }
-        #endif
+    const auto dataEnd = _index[_size].startOffset;
+    if (dataEnd < dataStart || dataEnd > fileBytes)
+        throw Exception(LOG_ERROR, "ShpFile", "Invalid C&C SHP end offset");
+    for (const auto& frame : std::span(_index).first(_size)) {
+        if (frame.startOffset < dataStart || frame.startOffset >= dataEnd)
+            throw Exception(LOG_ERROR, "ShpFile", "Invalid C&C SHP frame offset");
     }
-    
-    LOG_DEBUG("\nFMT20:%d\nFMT40:%d\nFMT80:%d", fmt20count, fmt40count, fmt80count);
 }
 
 namespace {
@@ -393,7 +374,7 @@ void ShpFile::decodeCnC(uint16_t fileIndex, uint8_t* imageOut)
 
 uint32_t ShpFile::getCnCIndex(uint32_t offset)
 {
-    for(uint32_t i = 0; i < _index.size(); i++) {
+    for(uint32_t i = 0; i < _size; i++) {
         if(offset == _index.at(i).startOffset){
             return i;
         }
