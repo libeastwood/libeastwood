@@ -26,11 +26,11 @@ class SmokeTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.directory = Path(directory.name)
 
-    def run_cli(self, *args, check=True):
+    def run_cli(self, *args, check=True, text=True):
         launcher = [sys.executable, "-B", str(CLI)] if CLI.suffix == ".py" else [str(CLI)]
         return subprocess.run(
             [*launcher, *map(str, args)], cwd=self.directory,
-            capture_output=True, text=True, check=check,
+            capture_output=True, text=text, check=check,
             env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
         )
 
@@ -902,6 +902,20 @@ class SmokeTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "16-bit words"):
             MapFile(b"\x01")
 
+    def check_readonly_archive_cli(self, mode, path, names, member, payload):
+        self.assertEqual(self.run_cli(mode, path, "--list").stdout.splitlines(), names)
+        result = self.run_cli(mode, path, "--read", member, text=False)
+        self.assertEqual(result.stdout, payload)
+        self.assertEqual(result.stderr, b"")
+        missing = self.run_cli(mode, path, "--read", "MISSING", check=False, text=False)
+        self.assertEqual(missing.returncode, 2)
+        self.assertEqual(missing.stdout, b"")
+        self.assertIn(b"archive member not found", missing.stderr)
+        for args in ((), ("--list", "--read", member)):
+            invalid = self.run_cli(mode, path, *args, check=False)
+            self.assertEqual(invalid.returncode, 2)
+            self.assertIn("specify exactly one", invalid.stderr)
+
     def test_installshield_reads_stored_and_compressed_members(self):
         base = 255
         packed = bytes.fromhex("00 04 82 24 25 8f 80 7f")  # Mark Adler's blast example.
@@ -940,6 +954,8 @@ class SmokeTest(unittest.TestCase):
         self.assertEqual(archive.read("SUB/NESTED/PACKED.BIN"), plain)
         with self.assertRaises(KeyError):
             archive.read("MISSING.TXT")
+        self.check_readonly_archive_cli("--isz", path, archive.names(),
+                                        "SUB/NESTED/PACKED.BIN", plain)
 
     @staticmethod
     def make_iso():
@@ -1010,6 +1026,7 @@ class SmokeTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             iso.__init__(self.directory / "not-present.iso")
         self.assertEqual(iso.read("DATA/TEST.BIN"), payload)
+        self.check_readonly_archive_cli("--iso", path, iso.names(), "DATA/TEST.BIN", payload)
 
     def test_vqp_triangular_and_full_tables(self):
         packed = struct.pack("<I", 2) + bytes(

@@ -38,8 +38,10 @@ The library currently supports the following:
 ** writing to WAV format
 ** sample rate conversion using Secret Rabbit Code (aka libsamplerate)
 * Other:
-** reading regular files from primary ISO 9660 CD images (C++ and Python IsoFile)
-** reading single-volume InstallShield 3 .Z archives (C++ and Python InstallShieldFile)
+** reading regular files from primary ISO 9660 CD images (C++ and Python IsoFile; CLI: --iso)
+** reading single-volume InstallShield 3 .Z archives (C++ and Python InstallShieldFile; CLI: --isz)
+** Example: eastwood --iso DISC.ISO --list
+** Example: eastwood --isz DATA.Z --read SUBDIR/FILE.BIN > FILE.BIN
 ** reading of text string format used by Dune 2 (ie. CREDITS.ENG, TEXT.ENG etc.)
 ** assembly & disassembly of EMC "script" format
 ** reading of FNT format for font rendering

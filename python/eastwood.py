@@ -480,6 +480,34 @@ class StringOptionParser(SubOptionParser):
             self.error(str(error))
         print(text)
 
+class ArchiveReadOptionParser(SubOptionParser):
+    def __init__(self, mode, archive_type):
+        super().__init__()
+        self.remove_option("--output")
+        self.archive_type = archive_type
+        self.add_option(mode, dest="archive", metavar="FILE", help="open a read-only archive")
+        self.add_option("-l", "--list", action="store_true", help="list member names")
+        self.add_option("--read", dest="member", metavar="MEMBER",
+                        help="write one member to stdout as bytes")
+
+    def process(self):
+        super().process()
+        if not self.options.archive or self.args:
+            self.error("specify one archive file")
+        if bool(self.options.list) == (self.options.member is not None):
+            self.error("specify exactly one of --list and --read MEMBER")
+        archive = self.archive_type(self.options.archive)
+        if self.options.list:
+            for name in archive.names():
+                print(name)
+            return
+        try:
+            data = archive.read(self.options.member)
+        except KeyError:
+            self.error("archive member not found: %r" % self.options.member)
+        sys.stdout.buffer.write(data)
+
+
 class VocOptionParser(SoundOptionParser):
     def __init__(self, *args, **kwargs):
         SoundOptionParser.__init__(self, *args, **kwargs)
@@ -504,6 +532,8 @@ def main(argv=None):
 
     parser.add_option("--pak", dest="pak", action="store_true", default=False,
             help="Options for PAK files")
+    parser.add_option("--iso", action="store_true", help="List or read ISO 9660 members")
+    parser.add_option("--isz", action="store_true", help="List or read InstallShield 3 archive members")
     parser.add_option("--cps", dest="cps", action="store_true", default=False,
             help="Options for CPS files")
     parser.add_option("--map", dest="map", action="store_true", default=False,
@@ -530,6 +560,10 @@ def main(argv=None):
     subParser = None
     if options.pak:
         subParser = PakOptionParser()
+    elif options.iso:
+        subParser = ArchiveReadOptionParser("--iso", IsoFile)
+    elif options.isz:
+        subParser = ArchiveReadOptionParser("--isz", InstallShieldFile)
     elif options.cps:
         subParser = CpsOptionParser()
     elif options.map:
@@ -550,6 +584,7 @@ def main(argv=None):
         parser.error("Invalid option: %s" % locargs[0])
 
     # Accept both "--pak FILE" and the historical "--pak --pak FILE" style.
+    # Read-only archive modes follow the same convention.
     subParser.command_args = list(argv[1:])
     if len(argv) == 2 or argv[2].startswith("-"):
         subParser.command_args.pop(0)
