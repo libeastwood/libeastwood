@@ -35,6 +35,7 @@ c_files = [
         'pyeastwood.cpp',
         'pyemcfile.cpp',
         'pyicnfile.cpp',
+        'pyisofile.cpp',
         'pymapfile.cpp',
         'pypakfile.cpp',
         'pypalfile.cpp',

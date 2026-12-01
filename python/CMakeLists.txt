@@ -4,6 +4,7 @@ Python3_add_library(pyeastwood MODULE WITH_SOABI
     src/pycpsfile.cpp
     src/pyemcfile.cpp
     src/pyicnfile.cpp
+    src/pyisofile.cpp
     src/pymapfile.cpp
     src/pypakfile.cpp
     src/pypalette.cpp
