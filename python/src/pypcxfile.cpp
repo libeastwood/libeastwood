@@ -5,6 +5,7 @@
 
 #include "eastwood/Exception.h"
 #include "eastwood/PcxFile.h"
+#include "pybuffer.h"
 #include "pyinputstream.h"
 #include "pysurface.h"
 
@@ -21,10 +22,7 @@ int pcxInit(PyObject* object, PyObject* args, PyObject* keywords)
         PyErr_SetString(PyExc_TypeError, "PcxFile does not take keyword arguments");
         return -1;
     }
-    struct Buffer {
-        Py_buffer view{};
-        ~Buffer() { if (view.obj) PyBuffer_Release(&view); }
-    } data;
+    pyEastwood::Buffer data;
     if (!PyArg_ParseTuple(args, "y*:PcxFile", &data.view))
         return -1;
 

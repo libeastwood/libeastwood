@@ -4,6 +4,7 @@
 #include "eastwood/StdDef.h"
 
 #include "pyeastwood.h"
+#include "pybuffer.h"
 #include <structmember.h>
 
 #include "eastwood/Exception.h"
@@ -17,10 +18,7 @@ using namespace eastwood;
 static int
 EmcFile_init(Py_EmcFile *self, PyObject *args)
 {
-    struct Buffer {
-        Py_buffer view{};
-        ~Buffer() { if (view.obj) PyBuffer_Release(&view); }
-    } data;
+    pyEastwood::Buffer data;
     Py_UCS4 mode;
     if (!PyArg_ParseTuple(args, "y*C", &data.view, &mode))
         return -1;

@@ -1,6 +1,7 @@
 #include <memory>
 #include <stdexcept>
 #include "pyeastwood.h"
+#include "pybuffer.h"
 #include "pyinputstream.h"
 
 #include "eastwood/StdDef.h"
@@ -24,10 +25,7 @@ If no palette specified, try using embedded palette if present.\n\
 static int
 CpsFile_init(Py_CpsFile *self, PyObject *args)
 {
-    struct Buffer {
-        Py_buffer view{};
-        ~Buffer() { if (view.obj) PyBuffer_Release(&view); }
-    } data;
+    pyEastwood::Buffer data;
     PyObject *palObject = nullptr;
     if (!PyArg_ParseTuple(args, "y*|O", &data.view, &palObject))
         return -1;

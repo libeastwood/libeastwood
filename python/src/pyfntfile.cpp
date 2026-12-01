@@ -8,6 +8,7 @@
 
 #include "eastwood/Exception.h"
 #include "eastwood/FntFile.h"
+#include "pybuffer.h"
 #include "pyinputstream.h"
 #include "pysurface.h"
 
@@ -18,14 +19,6 @@ struct Py_FntFile {
     eastwood::FntFile* font;
 };
 
-struct Buffer {
-    Py_buffer view{};
-    ~Buffer() { if (view.obj) PyBuffer_Release(&view); }
-    std::string_view text() const
-    {
-        return {static_cast<const char*>(view.buf), static_cast<std::size_t>(view.len)};
-    }
-};
 
 void fntError()
 {
@@ -48,7 +41,7 @@ int fntInit(PyObject* object, PyObject* args, PyObject* keywords)
         PyErr_SetString(PyExc_TypeError, "FntFile does not take keyword arguments");
         return -1;
     }
-    Buffer input;
+    pyEastwood::Buffer input;
     if (!PyArg_ParseTuple(args, "y*:FntFile", &input.view))
         return -1;
 
@@ -84,7 +77,7 @@ PyObject* fntMeasure(PyObject* object, PyObject* args)
     const auto* font = fntDecoder(object);
     if (!font)
         return nullptr;
-    Buffer input;
+    pyEastwood::Buffer input;
     if (!PyArg_ParseTuple(args, "y*:measure", &input.view))
         return nullptr;
     try {
@@ -117,7 +110,7 @@ PyObject* fntRender(PyObject* object, PyObject* args, PyObject* keywords)
     const auto* font = fntDecoder(object);
     if (!font)
         return nullptr;
-    Buffer input;
+    pyEastwood::Buffer input;
     PyObject* surfaceObject;
     int x = 0, y = 0, offset = 0;
     static char textName[] = "text", surfaceName[] = "surface", xName[] = "x", yName[] = "y";

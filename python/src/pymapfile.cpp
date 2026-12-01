@@ -1,5 +1,6 @@
 #include <memory>
 #include "pyeastwood.h"
+#include "pybuffer.h"
 
 #include "eastwood/Exception.h"
 
@@ -19,10 +20,7 @@ MapFile_init(Py_MapFile *self, PyObject *args)
 {
     std::unique_ptr<std::shared_ptr<MapState>> state;
     {
-        struct Buffer {
-            Py_buffer view{};
-            ~Buffer() { if (view.obj) PyBuffer_Release(&view); }
-        } data;
+        pyEastwood::Buffer data;
         if (!PyArg_ParseTuple(args, "y*", &data.view))
             return -1;
         try {

@@ -1,6 +1,7 @@
 #include <exception>
 #include <memory>
 #include "pyeastwood.h"
+#include "pybuffer.h"
 
 #include "eastwood/Exception.h"
 #include "eastwood/PalFile.h"
@@ -18,10 +19,7 @@ PyDoc_STRVAR(PalFile_init__doc__,
 static int PalFile_init(PyObject* object, PyObject* args, PyObject* keywords)
 {
     auto* self = reinterpret_cast<Py_PalFile*>(object);
-    struct Buffer {
-        Py_buffer view{};
-        ~Buffer() { if (view.obj) PyBuffer_Release(&view); }
-    } data;
+    pyEastwood::Buffer data;
     int fullRgb = 0;
     static char dataName[] = "data", depthName[] = "full_rgb";
     static char* names[] = {dataName, depthName, nullptr};

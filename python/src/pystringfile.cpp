@@ -4,6 +4,7 @@
 #include "eastwood/StdDef.h"
 
 #include "pyeastwood.h"
+#include "pybuffer.h"
 #include <structmember.h>
 
 #include "eastwood/Exception.h"
@@ -23,10 +24,7 @@ Creates a StringFile from data.\n\
 static int
 StringFile_init(Py_StringFile *self, PyObject *args)
 {
-    struct Buffer {
-        Py_buffer view{};
-        ~Buffer() { if (view.obj) PyBuffer_Release(&view); }
-    } data;
+    pyEastwood::Buffer data;
     if (!PyArg_ParseTuple(args, "y*", &data.view))
         return -1;
 

@@ -1,6 +1,7 @@
 #include <memory>
 #include <stdexcept>
 #include "pyeastwood.h"
+#include "pybuffer.h"
 #include "pyinputstream.h"
 #include "pyframewriter.h"
 #include <structmember.h>
@@ -26,10 +27,7 @@ If firstframe argument is given, it will act as the first frame\n\
 static int
 WsaFile_init(Py_WsaFile *self, PyObject *args)
 {
-    struct Buffer {
-        Py_buffer view{};
-        ~Buffer() { if (view.obj) PyBuffer_Release(&view); }
-    } data;
+    pyEastwood::Buffer data;
     PyObject *palObject = nullptr, *frameObject = nullptr;
     if (!PyArg_ParseTuple(args, "y*O|O", &data.view, &palObject, &frameObject))
         return -1;
