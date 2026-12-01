@@ -124,6 +124,25 @@ bool matchesFrame(const eastwood::Surface& surface, const Pixels& expected)
     return true;
 }
 
+bool matchesTileGrid(eastwood::ShpFile& sprite)
+{
+    constexpr std::array<uint32_t, 4> tiles{
+        eastwood::TILE_NORMAL, eastwood::TILE_FLIPH,
+        eastwood::TILE_FLIPV, eastwood::TILE_ROTATE,
+    };
+    constexpr std::array<uint8_t, 16> expected{
+        1, 2, 3, 4,
+        3, 4, 1, 2,
+        2, 1, 4, 3,
+        4, 3, 2, 1,
+    };
+    const auto viaArray = sprite.getSurfaceArray(2, 2, tiles.data());
+    const auto viaArgs = sprite.getSurfaceArray(2, 2, tiles[0], tiles[1], tiles[2], tiles[3]);
+    return viaArray.width() == 4 && viaArray.height() == 4 &&
+           std::ranges::equal(viaArray.pixels(), expected) &&
+           std::ranges::equal(viaArgs.pixels(), expected);
+}
+
 bool matchesCnCFrames(const char* path)
 {
     std::ifstream input(path, std::ios::binary);
@@ -188,6 +207,11 @@ int main(int argc, char** argv)
         !matchesFrame(sprite.getSurface(0), first) ||
         !matchesFrame(sprite.getSurface(2), first)) {
         std::cerr << "Unexpected pixels in shared or out-of-order SHP frames\n";
+        return 1;
+    }
+
+    if (!matchesTileGrid(sprite)) {
+        std::cerr << "Unexpected pixels in SHP tile transforms\n";
         return 1;
     }
 

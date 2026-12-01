@@ -207,34 +207,33 @@ Surface ShpFile::getSurface(uint16_t fileIndex)
     }
 }
 
-Surface ShpFile::getSurfaceArray(uint8_t tilesX, uint8_t tilesY, ...) {
-    std::vector<uint32_t> tiles(tilesX*tilesY);
+Surface ShpFile::getSurfaceArray(uint8_t tilesX, uint8_t tilesY, ...)
+{
+    std::vector<uint32_t> tiles(tilesX * tilesY);
+    va_list args;
+    va_start(args, tilesY);
+    for (auto& tile : tiles)
+        tile = va_arg(args, uint32_t);
+    va_end(args);
 
-    va_list arg_ptr;
-    va_start(arg_ptr, tilesY);
-
-    for(auto i = 0; i < tilesX*tilesY; i++) {
-	tiles[i] = va_arg( arg_ptr, uint32_t );
-	if(getIndex(tiles[i]) >= _size)
-	    throw(Exception(LOG_ERROR, __FILE__, "getSurfaceArray(): There exist only %d files in this *.shp.",_size));
-    }
-
-    va_end(arg_ptr);
+    for (const auto tile : tiles)
+        if (getIndex(tile) >= _size)
+            throw Exception(LOG_ERROR, __FILE__, "getSurfaceArray(): There exist only %d files in this *.shp.", _size);
     return getSurfaceArray(tilesX, tilesY, tiles.data());
 }
 
-Surface ShpFile::getSurfaceArray(const uint8_t tilesX, const uint8_t tilesY, const uint32_t *tiles) {
+Surface ShpFile::getSurfaceArray(uint8_t tilesX, uint8_t tilesY, const uint32_t* tiles)
+{
     if (!tilesX || !tilesY || !tiles)
         throw Exception(LOG_ERROR, __FUNCTION__, "A tile grid and indices are required");
 
     Surface first = getSurface(getIndex(tiles[0]));
     const int width = first.width();
     const int height = first.height();
-    Surface pic(width * tilesX, height * tilesY, 8, _palette);
+    Surface picture(width * tilesX, height * tilesY, 8, _palette);
 
-    for (int row = 0; row < tilesY; ++row)
-        for (int column = 0; column < tilesX; ++column)
-        {
+    for (int row = 0; row < tilesY; ++row) {
+        for (int column = 0; column < tilesX; ++column) {
             const int index = row * tilesX + column;
             const uint32_t tile = tiles[index];
             const Surface image = index == 0 ? std::move(first) : getSurface(getIndex(tile));
@@ -246,21 +245,20 @@ Surface ShpFile::getSurfaceArray(const uint8_t tilesX, const uint8_t tilesY, con
                 type != TILE_FLIPV && type != TILE_ROTATE)
                 throw Exception(LOG_ERROR, __FUNCTION__, "Invalid SHP tile transform");
 
+            // H/V refer to the reflection axis in the public API.
             const bool flipRows = type == TILE_FLIPH || type == TILE_ROTATE;
             const bool flipColumns = type == TILE_FLIPV || type == TILE_ROTATE;
-            const auto *pixels = static_cast<uint8_t*>(image);
-            for (int y = 0; y < height; ++y)
-            {
-                const auto *source = pixels + (flipRows ? height - 1 - y : y) * width;
-                auto *dest = static_cast<uint8_t*>(pic) + (row * height + y) * pic.pitch() + column * width;
+            for (int y = 0; y < height; ++y) {
+                const auto source = image.row(flipRows ? height - 1 - y : y).first(width);
+                auto destination = picture.row(row * height + y).subspan(column * width, width);
                 if (flipColumns)
-                    std::reverse_copy(source, source + width, dest);
+                    std::ranges::reverse_copy(source, destination.begin());
                 else
-                    std::copy_n(source, width, dest);
+                    std::ranges::copy(source, destination.begin());
             }
         }
-
-    return pic;
+    }
+    return picture;
 }
 
 Surface ShpFile::decodeDune(uint16_t fileIndex)
