@@ -265,7 +265,9 @@ Surface ShpFile::decodeDune(uint16_t fileIndex)
 {
     std::vector<uint8_t> decodeDestination;
 
-    _stream.seekg(_index.at(fileIndex).startOffset, std::ios::beg);
+    const auto& frame = _index.at(fileIndex);
+    const auto frameBytes = static_cast<std::size_t>(frame.endOffset - frame.startOffset) + 1;
+    _stream.seekg(frame.startOffset, std::ios::beg);
     std::array<unsigned char, duneFrameHeaderBytes> header;
     if (!_stream.read(reinterpret_cast<char*>(header.data()), header.size()))
         throw Exception(LOG_ERROR, "ShpFile", "Incomplete Dune II SHP frame header");
@@ -276,6 +278,12 @@ Surface ShpFile::decodeDune(uint16_t fileIndex)
     if (flags & ~(hasPaletteRemap | storedWithoutFormat80))
         throw Exception(LOG_ERROR, __FUNCTION__, "Type %d in SHP-Files not supported!", flags);
 
+    std::array<uint8_t, 16> palOffsets;
+    const auto nonImageBytes = duneFrameHeaderBytes + ((flags & hasPaletteRemap) ? palOffsets.size() : 0);
+    if (frameBytes < nonImageBytes)
+        throw Exception(LOG_ERROR, "ShpFile", "Incomplete SHP palette remap");
+    const auto encodedBytes = frameBytes - nonImageBytes;
+
     const auto width = littleWord(header, 3);
     const auto height = header[5];
     const auto imageSize = littleWord(header, 8); // Format2 stream size.
@@ -284,7 +292,8 @@ Surface ShpFile::decodeDune(uint16_t fileIndex)
     const std::span imageOut(pixels.get(), imageOutSize);
 
     const auto readStored = [&](std::span<uint8_t> buffer) {
-        if (!_stream.read(reinterpret_cast<char*>(buffer.data()), buffer.size()))
+        if (buffer.size() > encodedBytes ||
+            !_stream.read(reinterpret_cast<char*>(buffer.data()), buffer.size()))
             throw Exception(LOG_ERROR, "ShpFile", "Incomplete SHP frame data");
     };
     const auto decodeStored = [&] {
@@ -304,7 +313,6 @@ Surface ShpFile::decodeDune(uint16_t fileIndex)
 
     LOG_DEBUG("File Nr.: %d (Size: %dx%d)", fileIndex, width, height);
 
-    std::array<uint8_t, 16> palOffsets;
     if ((flags & hasPaletteRemap) &&
         !_stream.read(reinterpret_cast<char*>(palOffsets.data()), palOffsets.size()))
         throw Exception(LOG_ERROR, "ShpFile", "Incomplete SHP palette remap");
@@ -313,7 +321,7 @@ Surface ShpFile::decodeDune(uint16_t fileIndex)
         decodeStored();
     } else {
         decodeDestination.resize(imageSize);
-        const auto decodedBytes = decode80Size(_stream, decodeDestination);
+        const auto decodedBytes = decode80Size(_stream, decodeDestination, encodedBytes);
         if (decodedBytes != imageSize)
             LOG_WARNING("Checksum-Error in Shp-File: %d", flags);
         decodeDuneFormat2(std::span(decodeDestination).first(decodedBytes), imageOut);

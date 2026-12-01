@@ -129,14 +129,24 @@ int Decode::decode80(IStream &input, uint8_t *image_out, uint32_t checksum)
 
 namespace {
 
-std::size_t decode80Bytes(std::istream &input, uint8_t *output, std::size_t capacity)
+template<bool boundedInput = false>
+std::size_t decode80Bytes(std::istream &input, uint8_t *output, std::size_t capacity,
+                          std::size_t encodedBytes = 0)
 {
     std::size_t written = 0;
     const auto checkRange = [&](std::size_t offset, std::size_t count) {
         if (offset > capacity || count > capacity - offset)
             throw Exception(LOG_ERROR, "decode80From", "Format80 command exceeds its output buffer");
     };
+    const auto takeInput = [&](std::size_t count) {
+        if constexpr (boundedInput) {
+            if (count > encodedBytes)
+                throw Exception(LOG_ERROR, "decode80From", "Incomplete Format80 data");
+            encodedBytes -= count;
+        }
+    };
     const auto getByte = [&] {
+        takeInput(1);
         const int byte = input.get();
         if (byte == std::char_traits<char>::eof())
             throw Exception(LOG_ERROR, "decode80From", "Incomplete Format80 data");
@@ -162,6 +172,7 @@ std::size_t decode80Bytes(std::istream &input, uint8_t *output, std::size_t capa
             if (!count)
                 return written;
             checkRange(written, count);
+            takeInput(count);
             if (!input.read(reinterpret_cast<char *>(output + written), static_cast<std::streamsize>(count)))
                 throw Exception(LOG_ERROR, "decode80From", "Incomplete Format80 data");
         } else if (command == 0xfe) {
@@ -199,6 +210,12 @@ void Decode::decode80(std::istream &input, std::span<uint8_t> output)
 std::size_t Decode::decode80Size(std::istream &input, std::span<uint8_t> output)
 {
     return decode80Bytes(input, output.data(), output.size());
+}
+
+std::size_t Decode::decode80Size(std::istream &input, std::span<uint8_t> output,
+                                 std::size_t encodedBytes)
+{
+    return decode80Bytes<true>(input, output.data(), output.size(), encodedBytes);
 }
 
 namespace {
