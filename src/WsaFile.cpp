@@ -1,7 +1,8 @@
 #include <algorithm>
 #include <vector>
 #include <stdexcept>
-#include <iostream>
+#include <ostream>
+#include <limits>
 #include <array>
 
 #include "eastwood/StdDef.h"
@@ -10,6 +11,7 @@
 #include "eastwood/PalFile.h"
 
 #include "eastwood/Exception.h"
+#include "eastwood/GraphicsCompression.h"
 #include "eastwood/Log.h"
 
 namespace eastwood {
@@ -99,6 +101,73 @@ WsaFile::WsaFile(std::istream &stream, Palette palette,
     }
 }
 
+bool WsaFile::saveDuneWSA(std::ostream& output, std::span<const Surface> frames)
+{
+    constexpr std::size_t headerBytes = 8;
+    constexpr std::size_t maxWord = std::numeric_limits<uint16_t>::max();
+    constexpr std::size_t dosHeaderAllowance = 33;
+    // The existing legacy reader consumes the first offset as a low word
+    // followed by a zero high word. Keep the directory within that range.
+    if (frames.empty() || frames.size() > (maxWord - headerBytes) / 4 - 2)
+        throw Exception(LOG_ERROR, "saveDuneWSA", "Unsupported WSA frame count");
+    const auto width = frames.front().width();
+    const auto height = frames.front().height();
+    if (width <= 0 || height <= 0 || width > maxWord || height > maxWord)
+        throw Exception(LOG_ERROR, "saveDuneWSA", "Unsupported WSA dimensions");
+    const auto pixelCount = static_cast<std::size_t>(width) * height;
+    for (const auto& frame : frames) {
+        if (frame.bpp() != 8 || frame.width() != width || frame.height() != height ||
+            frame.pixels().size() != pixelCount)
+            throw Exception(LOG_ERROR, "saveDuneWSA", "WSA requires equally sized indexed frames");
+    }
+    if (!output)
+        return false;
+
+    std::vector<std::vector<uint8_t>> payloads;
+    payloads.reserve(frames.size());
+    std::vector<uint8_t> blank(pixelCount);
+    std::span<const uint8_t> previous(blank);
+    std::size_t workspace = 0;
+    const auto firstOffset = headerBytes + 4 * (frames.size() + 2);
+    uint64_t endOffset = firstOffset;
+    for (const auto& frame : frames) {
+        const auto delta = encodeFormat40(previous, frame.pixels());
+        auto packed = encodeFormat80(delta);
+        workspace = std::max(workspace, delta.size() + packed.size());
+        endOffset += packed.size();
+        if (workspace > maxWord - dosHeaderAllowance || endOffset > std::numeric_limits<uint32_t>::max())
+            throw Exception(LOG_ERROR, "saveDuneWSA", "WSA file or delta workspace is too large");
+        payloads.push_back(std::move(packed));
+        previous = frame.pixels();
+    }
+
+    std::vector<char> directory;
+    directory.reserve(firstOffset);
+    const auto putLE = [&](uint32_t value, unsigned bytes) {
+        for (unsigned i = 0; i < bytes; ++i)
+            directory.push_back(static_cast<char>((value >> (i * 8)) & 0xff));
+    };
+    putLE(frames.size(), 2);
+    putLE(width, 2);
+    putLE(height, 2);
+    // Reserve disjoint space for compressed input and expanded delta data.
+    putLE(workspace + dosHeaderAllowance, 2);
+    auto offset = firstOffset;
+    for (const auto& payload : payloads) {
+        putLE(static_cast<uint32_t>(offset), 4);
+        offset += payload.size();
+    }
+    putLE(static_cast<uint32_t>(offset), 4);
+    putLE(0, 4); // No loop-back delta.
+
+    if (!output.write(directory.data(), directory.size()))
+        return false;
+    for (const auto& payload : payloads)
+        if (!output.write(reinterpret_cast<const char*>(payload.data()), payload.size()))
+            return false;
+    return true;
+}
+
 WsaFile::~WsaFile() = default;
 
 Surface WsaFile::getSurface(uint16_t frameNumber) const
@@ -126,7 +195,12 @@ Surface WsaFile::getSurface(uint16_t frameNumber) const
             }
         };
 
-        const auto size = _decodedFrame.pixels().size();
+        const auto pixels = _decodedFrame.pixels().size();
+        // A dense XOR delta includes commands and a terminator in addition
+        // to its pixel bytes. Use the header's allowance, capped by geometry.
+        const auto allowance = static_cast<std::size_t>(
+            std::min<uint64_t>(_deltaBufferSize, uint64_t{2} * pixels + 3));
+        const auto size = std::max(pixels, allowance);
         try {
             constexpr std::size_t smallCapacity = 1024;
             if (size <= smallCapacity) {

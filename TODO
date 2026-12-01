@@ -6,7 +6,6 @@ Requirements for next milestone:
 Less urgent:
 * Implement support for loading BMP
 * Implement complete exception handling
-* Implement a WSA container writer
 * Add some example code demonstrating the API.
 * Fix portability issues wrt. windows & non-gcc compilers
 * Make API compatible with C
