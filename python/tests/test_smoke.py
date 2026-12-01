@@ -1213,6 +1213,34 @@ class SmokeTest(unittest.TestCase):
             xmi.__init__(b"")
         self.assertEqual(xmi.saveMIDI(1), second_midi)
 
+    def test_xmi_cli_count_and_export(self):
+        one = self.xmi_form(bytes.fromhex("c0 05 ff 2f 00"))
+        two = self.xmi_form(bytes.fromhex("c1 08 07 ff 2f 00"))
+        header = self.xmi_chunk(b"FORM", b"XDIR" + self.xmi_chunk(b"INFO", b"\x02\x00"))
+        data = header + self.xmi_chunk(b"CAT ", b"XMID" + one + two)
+        source = self.directory / "music.xmi"
+        output = self.directory / "track.mid"
+        source.write_bytes(data)
+        self.assertEqual(self.run_cli("--xmi", source, "--count").stdout.strip(), "2")
+        self.run_cli("--xmi", source, "-o", output)
+        self.assertEqual(output.read_bytes(), self.midi_track(bytes.fromhex("00 c0 05 00 ff 2f 00")))
+        self.run_cli("--xmi", source, "--index", 1, "-o", output)
+        second = self.midi_track(bytes.fromhex("00 c1 08 15 ff 2f 00"))
+        self.assertEqual(output.read_bytes(), second)
+
+        invalid = self.run_cli("--xmi", source, "-i", 2, "-o", output, check=False)
+        self.assertEqual(invalid.returncode, 2)
+        self.assertIn("track index out of range", invalid.stderr)
+        self.assertEqual(output.read_bytes(), second)
+        self.assertEqual(self.run_cli("--xmi", source, "-o", source, check=False).returncode, 2)
+        self.assertEqual(source.read_bytes(), data)
+
+        archive = self.directory / "music.pak"
+        self.run_cli("--pak", archive, "--add", source)
+        member = f"{archive}:{source.name}"
+        self.run_cli("--xmi", member, "-i", 1, "-o", output)
+        self.assertEqual(output.read_bytes(), second)
+
     def test_xmi_midi_variable_lengths_and_running_status(self):
         for ticks, delta, end in ((42, b"\x7e", 6), (43, b"\x81\x01", 3)):
             events = bytes((0x90, 0x3c, 0x64, ticks, 0x2c, 0xff, 0x2f, 0))

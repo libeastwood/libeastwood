@@ -20,6 +20,12 @@ def openFile(filename):
     return stream
 
 
+def source_path(filename, source):
+    if isinstance(source, PakFile):
+        return filename.rsplit(":", 1)[0]
+    return filename
+
+
 def same_existing_file(left, right):
     try:
         return samefile(left, right)
@@ -524,10 +530,8 @@ class SoundFileOptionParser(SoundOptionParser):
 
         source = openFile(self.options.soundfile)
         try:
-            source_path = self.options.soundfile
-            if isinstance(source, PakFile):
-                source_path = source_path.rsplit(":", 1)[0]
-            if self.options.output and same_existing_file(source_path, self.options.output):
+            if self.options.output and same_existing_file(
+                    source_path(self.options.soundfile, source), self.options.output):
                 self.error("cannot overwrite the source audio file or archive")
             self.sound = self.decoder(source.read()).getSound()
         finally:
@@ -542,6 +546,43 @@ class VocOptionParser(SoundFileOptionParser):
 class AudOptionParser(SoundFileOptionParser):
     def __init__(self, *args, **kwargs):
         super().__init__("--aud", AudFile, *args, require_output=True, **kwargs)
+
+
+class XmiOptionParser(SubOptionParser):
+    def __init__(self):
+        super().__init__()
+        self.add_option("--xmi", dest="xmifile", metavar="FILE", help="open an XMI file")
+        self.add_option("-n", "--count", action="store_true", help="print the number of tracks")
+        self.add_option("-i", "--index", type="int", help="select a zero-based track (default: 0)")
+
+    def process(self):
+        super().process()
+        if not self.options.xmifile or self.args:
+            self.error("specify one XMI source file")
+        if self.options.count and (self.options.output or self.options.index is not None):
+            self.error("--count cannot be combined with --index or --output")
+        if not self.options.count and not self.options.output:
+            self.error("XMI conversion requires --output")
+
+        source = openFile(self.options.xmifile)
+        try:
+            if self.options.output and same_existing_file(
+                    source_path(self.options.xmifile, source), self.options.output):
+                self.error("cannot overwrite the source XMI file or archive")
+            xmi = XmiFile(source.read())
+        finally:
+            source.close()
+
+        if self.options.count:
+            print(len(xmi))
+            return
+        index = 0 if self.options.index is None else self.options.index
+        try:
+            midi = xmi.saveMIDI(index)
+        except IndexError as error:
+            self.error(str(error))
+        with open(self.options.output, "wb") as output:
+            output.write(midi)
 
 
 def main(argv=None):
@@ -570,6 +611,7 @@ def main(argv=None):
             help="Options for EMC files")
     parser.add_option("--string", dest="string", action="store_true", default=False,
             help="Options for string files")
+    parser.add_option("--xmi", action="store_true", help="Count XMI tracks or convert one to MIDI")
     parser.add_option("--aud", action="store_true", help="Convert a Westwood AUD file to WAV")
     parser.add_option("--voc", dest="voc", action="store_true", default=False,
             help="Options for VOC files")
@@ -601,6 +643,8 @@ def main(argv=None):
         subParser = EmcOptionParser()
     elif options.string:
         subParser = StringOptionParser()
+    elif options.xmi:
+        subParser = XmiOptionParser()
     elif options.aud:
         subParser = AudOptionParser()
     elif options.voc:
