@@ -151,6 +151,21 @@ bool checkFormat80(std::span<const uint8_t> input, std::span<const uint8_t> expe
            std::ranges::equal(output, input);
 }
 
+bool copiesLongFormat80Pattern()
+{
+    // Copy 65,535 bytes from a prior three-byte motif, including the
+    // partially filled final growth step.
+    const std::array<uint8_t, 10> encoded{0x83, 4, 17, 92, 0xff, 0xff, 0xff, 0, 0, 0x80};
+    std::istringstream input(asString(encoded), std::ios::binary);
+    std::vector<uint8_t> output(65538);
+    if (CompressionDecoder::decode80Size(input, output, encoded.size()) != output.size())
+        return false;
+    for (std::size_t i = 0; i < output.size(); ++i)
+        if (output[i] != encoded[1 + i % 3])
+            return false;
+    return true;
+}
+
 bool matchesFormat80Backrefs()
 {
     // Nonuniform data: a short relative copy followed by unique literals.
@@ -198,7 +213,7 @@ bool matchesFormat80()
 
 int main()
 {
-    if (!matchesFormat2() || !matchesFormat40() || !matchesFormat80() || !matchesFormat80Backrefs() || !matchesGeneratedWsa()) {
+    if (!matchesFormat2() || !matchesFormat40() || !matchesFormat80() || !copiesLongFormat80Pattern() || !matchesFormat80Backrefs() || !matchesGeneratedWsa()) {
         std::cerr << "Graphics compression did not round-trip\n";
         return 1;
     }
