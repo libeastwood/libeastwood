@@ -24,6 +24,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include <bitset>
 #include <deque>
 #include <list>
+#include <string>
 #include <vector>
 
 #include "eastwood/IStream.h"
@@ -68,6 +69,9 @@ class   XmiFile
 	// failure. Stream exceptions propagate; flushing is the caller's job.
 	int32_t retrieve(uint32_t track, std::ostream &dest);
 
+	// Convert all tracks without retaining the input stream.
+	[[nodiscard]] static std::vector<std::string> decodeMidi(std::istream& source);
+
     protected:
 	struct  midi_descriptor
 	{
@@ -94,6 +98,7 @@ class   XmiFile
 	void writeTrackEvents(std::ostream &dest, const midi_event *first);
 
 	int32_t extractTracks();
+	void clearEvents() noexcept;
 
 	IffFile			_iff;
 	std::vector<midi_event*>	_events;

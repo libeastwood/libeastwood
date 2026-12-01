@@ -12,7 +12,7 @@ import tempfile
 import unittest
 import wave
 
-from pyeastwood import AudFile, FMT_U8, InstallShieldFile, IsoFile, PcxFile, TmpFile, VqpFile, __version__
+from pyeastwood import AudFile, FMT_U8, InstallShieldFile, IsoFile, PcxFile, TmpFile, VqpFile, XmiFile, __version__
 from pyeastwood import CpsFile, EmcFile, FMT_S16LE, FMT_S8, FMT_U16BE, FMT_U16LE, Hq4X, I_LINEAR, IcnFile, MapFile, MISSION_DESCRIPTION, Mmpx2X, Scale2X, PakFile, PalFile, ShpFile, StringFile, SuperXbr2X, Surface, VocFile, WsaFile
 
 CLI = Path(__file__).resolve().parents[1] / "eastwood.py"
@@ -1180,6 +1180,49 @@ class SmokeTest(unittest.TestCase):
         )
         return struct.pack("<HIIBB", rate, len(payload),
                            sum(length for length, _ in chunks), flags, codec) + payload
+
+    @staticmethod
+    def xmi_chunk(tag, payload):
+        return tag + struct.pack(">I", len(payload)) + payload + bytes(len(payload) % 2)
+
+    @classmethod
+    def xmi_form(cls, events):
+        return cls.xmi_chunk(b"FORM", b"XMID" + cls.xmi_chunk(b"EVNT", events))
+
+    @staticmethod
+    def midi_track(events, division=60):
+        return b"MThd" + struct.pack(">IHHH", 6, 0, 1, division) + b"MTrk" + struct.pack(">I", len(events)) + events
+
+    def test_xmi_converts_tracks_with_independent_tempos(self):
+        first = bytes.fromhex("ff 51 03 07 a1 20 c0 05 ff 51 03 06 1a 80 04 ff 2f 00")
+        second = bytes.fromhex("ff 51 03 06 1a 80 c1 08 07 ff 2f 00")
+        header = self.xmi_chunk(b"FORM", b"XDIR" + self.xmi_chunk(b"INFO", b"\x02\x00"))
+        source = bytearray(header + self.xmi_chunk(
+            b"CAT ", b"XMID" + self.xmi_form(first) + self.xmi_form(second)))
+        xmi = XmiFile(memoryview(source))
+        source.clear()
+        first_midi = self.midi_track(bytes.fromhex("00 ff 51 03 07 a1 20 00 c0 05 0c ff 2f 00"), 180)
+        second_midi = self.midi_track(bytes.fromhex("00 ff 51 03 06 1a 80 00 c1 08 15 ff 2f 00"), 144)
+        self.assertEqual(len(xmi), 2)
+        self.assertEqual(xmi.saveMIDI(1), second_midi)
+        self.assertEqual(xmi.saveMIDI(), first_midi)
+        self.assertEqual(xmi.saveMIDI(1), second_midi)
+        with self.assertRaises(IndexError):
+            xmi.saveMIDI(2)
+        with self.assertRaises(ValueError):
+            xmi.__init__(b"")
+        self.assertEqual(xmi.saveMIDI(1), second_midi)
+
+    def test_xmi_midi_variable_lengths_and_running_status(self):
+        for ticks, delta, end in ((42, b"\x7e", 6), (43, b"\x81\x01", 3)):
+            events = bytes((0x90, 0x3c, 0x64, ticks, 0x2c, 0xff, 0x2f, 0))
+            expected = b"\0\x90\x3c\x64" + delta + bytes((0x3c, 0, end, 0xff, 0x2f, 0))
+            self.assertEqual(XmiFile(self.xmi_form(events)).saveMIDI(), self.midi_track(expected))
+
+        payload = b"\x01" * 127 + b"\xf7"
+        events = bytes.fromhex("c0 05 c0 06 f0 81 00") + payload + bytes.fromhex("c0 07 ff 2f 00")
+        midi = bytes.fromhex("00 c0 05 00 06 00 f0 81 00") + payload + bytes.fromhex("00 c0 07 00 ff 2f 00")
+        self.assertEqual(XmiFile(self.xmi_form(events)).saveMIDI(), self.midi_track(midi))
 
     def test_aud_snd1_commands_and_raw_chunk(self):
         chunks = [(14, bytes.fromhex("00 e4 40 f0 81 c8 fa a9 b0 c3")),

@@ -48,7 +48,8 @@ c_files = [
         'pytmpfile.cpp',
         'pyvocfile.cpp',
         'pyvqpfile.cpp',
-        'pywsafile.cpp'
+        'pywsafile.cpp',
+        'pyxmifile.cpp'
         ]
 c_files = [os.path.join("src", name) for name in c_files]
 
