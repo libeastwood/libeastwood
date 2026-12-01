@@ -161,6 +161,16 @@ class SmokeTest(unittest.TestCase):
         with self.assertRaisesRegex(TypeError, "palette must be a Palette"):
             Surface.fromPixels(1, 1, 8, b"\x01", palette=object())
 
+    def test_cps_lcw_repeated_sequences(self):
+        palette = PalFile(bytes(768)).getPalette()
+        for motif in (bytes(range(4)), bytes(range(37)), bytes(range(251))):
+            with self.subTest(period=len(motif)):
+                pixels = (motif * (64000 // len(motif) + 1))[:64000]
+                source = Surface.fromPixels(320, 200, 8, pixels, palette)
+                encoded = source.saveCPS()
+                self.assertLess(len(encoded), 1200)
+                self.assertEqual(CpsFile(encoded).getSurface().getPixels(), pixels)
+
     def test_cps_surface_export_roundtrip(self):
         original = CpsFile((FIXTURES / "palette.cps").read_bytes()).getSurface()
         encoded = original.saveCPS()

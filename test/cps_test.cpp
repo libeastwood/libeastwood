@@ -94,8 +94,13 @@ bool matchesCpsExport(bool compressible, bool embedPalette)
     palette[1] = {13, 70, 255, 0};
     eastwood::Surface original(width, height, 8, palette);
     auto pixels = original.pixels();
-    for (std::size_t i = 0; i < pixels.size(); ++i)
-        pixels[i] = static_cast<uint8_t>(compressible ? (i < pixelCount / 2 ? 1 : 2) : i % 251);
+    uint32_t noise = 0x6d2b79f5;
+    for (std::size_t i = 0; i < pixels.size(); ++i) {
+        noise ^= noise << 13;
+        noise ^= noise >> 17;
+        noise ^= noise << 5;
+        pixels[i] = static_cast<uint8_t>(compressible ? (i < pixelCount / 2 ? 1 : 2) : noise >> 24);
+    }
 
     OutputBuffer target;
     std::ostream output(&target);

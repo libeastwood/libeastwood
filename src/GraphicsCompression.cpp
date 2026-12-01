@@ -1,6 +1,8 @@
 #include "eastwood/GraphicsCompression.h"
 
 #include <algorithm>
+#include <bit>
+#include <limits>
 #include <stdexcept>
 
 namespace eastwood {
@@ -95,7 +97,9 @@ std::vector<uint8_t> encodeFormat40(std::span<const uint8_t> previous,
     return encoded;
 }
 
-std::vector<uint8_t> encodeFormat80(std::span<const uint8_t> bytes)
+namespace {
+
+std::vector<uint8_t> encodeFormat80Literal(std::span<const uint8_t> bytes)
 {
     constexpr std::size_t minimumRun = 4;
     constexpr std::size_t maximumRun = 65535;
@@ -133,6 +137,146 @@ std::vector<uint8_t> encodeFormat80(std::span<const uint8_t> bytes)
     }
     encoded.push_back(0x80);
     return encoded;
+}
+
+} // namespace
+
+std::vector<uint8_t> encodeFormat80(std::span<const uint8_t> bytes)
+{
+    constexpr std::size_t maxWord = 65535;
+    constexpr std::size_t maxDistance = 4095;
+    constexpr std::size_t maxLiteral = 63;
+    constexpr std::size_t missing = std::numeric_limits<std::size_t>::max();
+    constexpr std::size_t historySize = maxDistance + 1;
+
+    auto baseline = encodeFormat80Literal(bytes);
+    // A few bytes of potential savings do not justify a hash table.
+    if (baseline.size() < 16)
+        return baseline;
+
+    const auto buckets = std::clamp(std::bit_ceil(std::min(bytes.size(), std::size_t{16384})),
+                                    std::size_t{16}, std::size_t{16384});
+    std::vector<std::size_t> head(buckets, missing);
+    std::vector<std::size_t> oldest(buckets, missing);
+    const auto history = std::bit_ceil(std::min(historySize, bytes.size()));
+    std::vector<std::size_t> previous(history, missing);
+    const auto historyMask = history - 1;
+    const auto slot = [&](std::size_t pos) {
+        const auto key = (uint32_t{bytes[pos]} << 16) | (uint32_t{bytes[pos + 1]} << 8) |
+                         bytes[pos + 2];
+        return ((key * 0x9e3779b1u) >> 16) & (buckets - 1);
+    };
+    const auto index = [&](std::size_t pos) {
+        if (bytes.size() - pos < 3)
+            return;
+        const auto id = slot(pos);
+        previous[pos & historyMask] = head[id];
+        head[id] = pos;
+        if (oldest[id] == missing && pos <= maxWord)
+            oldest[id] = pos;
+    };
+
+    std::vector<uint8_t> encoded;
+    encoded.reserve(baseline.size());
+    const auto word = [&](std::size_t value) {
+        encoded.push_back(static_cast<uint8_t>(value & 0xff));
+        encoded.push_back(static_cast<uint8_t>(value >> 8));
+    };
+    std::size_t literals = 0;
+    const auto flush = [&](std::size_t end) {
+        if (end != literals) {
+            const auto block = bytes.subspan(literals, end - literals);
+            encoded.push_back(static_cast<uint8_t>(0x80 | block.size()));
+            encoded.insert(encoded.end(), block.begin(), block.end());
+        }
+        literals = end;
+    };
+
+    for (std::size_t pos = 0; pos < bytes.size();) {
+        const auto maxLength = std::min(maxWord, bytes.size() - pos);
+        std::size_t length = 1;
+        if (maxLength >= 4 && bytes[pos] == bytes[pos + 1] &&
+            bytes[pos] == bytes[pos + 2] && bytes[pos] == bytes[pos + 3]) {
+            length = 4;
+            while (length < maxLength && bytes[pos + length] == bytes[pos])
+                ++length;
+            flush(pos);
+            encoded.push_back(0xfe);
+            word(length);
+            encoded.push_back(bytes[pos]);
+        } else if (maxLength >= 3) {
+            std::size_t offset = 0;
+            std::size_t cost = 0;
+            std::size_t saving = 0;
+            const auto consider = [&](std::size_t candidate) {
+                const auto distance = pos - candidate;
+                const auto matchLimit = candidate <= maxWord ? maxLength :
+                                        distance <= maxDistance ? std::min(maxLength, std::size_t{10}) : 0;
+                // Check that a collision has the same three-byte prefix.
+                if (matchLimit < 3 || bytes[candidate] != bytes[pos] ||
+                    bytes[candidate + 1] != bytes[pos + 1] || bytes[candidate + 2] != bytes[pos + 2])
+                    return;
+                std::size_t match = 3;
+                while (match < matchLimit && bytes[candidate + match] == bytes[pos + match])
+                    ++match;
+                const auto offer = [&](std::size_t size, std::size_t commandBytes) {
+                    if (size > commandBytes && size - commandBytes > saving) {
+                        length = size;
+                        offset = candidate;
+                        cost = commandBytes;
+                        saving = size - commandBytes;
+                    }
+                };
+                if (distance <= maxDistance)
+                    offer(std::min(match, std::size_t{10}), 2);
+                if (candidate <= maxWord) {
+                    offer(std::min(match, std::size_t{64}), 3);
+                    if (match > 64)
+                        offer(match, 5);
+                }
+            };
+            const auto id = slot(pos);
+            auto candidate = head[id];
+            // The ring has one entry per recent position. Do not follow a
+            // link after that entry may have been overwritten.
+            for (unsigned steps = 0; steps < 16 && candidate != missing &&
+                                     pos - candidate <= maxDistance; ++steps) {
+                consider(candidate);
+                if (length == maxLength)
+                    break;
+                candidate = previous[candidate & historyMask];
+            }
+            if (oldest[id] != missing && pos - oldest[id] > maxDistance)
+                consider(oldest[id]);
+
+            if (cost) {
+                flush(pos);
+                if (cost == 2) {
+                    const auto distance = pos - offset;
+                    encoded.push_back(static_cast<uint8_t>(((length - 3) << 4) | (distance >> 8)));
+                    encoded.push_back(static_cast<uint8_t>(distance & 0xff));
+                } else {
+                    encoded.push_back(cost == 3 ? static_cast<uint8_t>(0xc0 | (length - 3)) : 0xff);
+                    if (cost == 5)
+                        word(length);
+                    word(offset);
+                }
+            }
+        }
+        const auto next = pos + length;
+        // A command consumed the preceding bytes; otherwise buffer literals.
+        if (length > 1)
+            literals = next;
+        else if (next - literals == maxLiteral)
+            flush(next);
+        for (; pos < next; ++pos)
+            index(pos);
+    }
+    flush(bytes.size());
+    encoded.push_back(0x80);
+    if (encoded.size() < baseline.size())
+        return encoded;
+    return baseline;
 }
 
 } // namespace eastwood
