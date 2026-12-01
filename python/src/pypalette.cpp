@@ -1,6 +1,7 @@
 #include <istream>
 #include <ostream>
 #include <sstream>
+#include <new>
 #include "pyeastwood.h"
 #include <structmember.h>
 
@@ -77,29 +78,43 @@ static PyMappingMethods Palette_as_mapping = {
 };
 
 PyDoc_STRVAR(Palette_savePAL__doc__,
-"savePAL() -> string\n\
-\n\
-Returns palette as a PAL file in the form of a string.\n\
-");
+"savePAL(full_rgb=False): return RGB palette bytes.\n"
+"Set full_rgb=True to preserve all 8 bits per channel.");
 
-static PyObject *
-Palette_savePAL(Py_Palette *self)
+static PyObject* Palette_savePAL(PyObject* object, PyObject* args, PyObject* keywords)
 {
-    std::stringbuf rdbuf;
-    std::ostream output(&rdbuf);
-    if(!output.good()) {
-	PyErr_SetFromErrno(PyExc_IOError);
-	return nullptr;
+    auto* self = reinterpret_cast<Py_Palette*>(object);
+    int fullRgb = 0;
+    static char depthName[] = "full_rgb";
+    static char* names[] = {depthName, nullptr};
+    if (!PyArg_ParseTupleAndKeywords(args, keywords, "|p:savePAL", names, &fullRgb))
+        return nullptr;
+    if (!self->palette) {
+        PyErr_SetString(PyExc_RuntimeError, "Palette is not initialized");
+        return nullptr;
     }
-
-    self->palette->savePAL(output);
-    std::string buf = rdbuf.str();
-    PyObject *ret = PyBytes_FromStringAndSize(buf.c_str(), buf.size());
-    return ret;
+    try {
+        std::ostringstream output(std::ios::binary);
+        output.exceptions(std::ios::badbit | std::ios::failbit);
+        if (!self->palette->savePAL(output, fullRgb != 0)) {
+            PyErr_SetString(PyExc_OSError, "Could not write complete PAL output");
+            return nullptr;
+        }
+        const auto bytes = output.view();
+        return PyBytes_FromStringAndSize(bytes.data(), static_cast<Py_ssize_t>(bytes.size()));
+    } catch (const std::bad_alloc&) {
+        PyErr_NoMemory();
+    } catch (const std::ios_base::failure& error) {
+        PyErr_SetString(PyExc_OSError, error.what());
+    } catch (const std::exception& error) {
+        PyErr_SetString(PyExc_RuntimeError, error.what());
+    }
+    return nullptr;
 }
 
 static PyMethodDef Palette_methods[] = {
-    {"savePAL", (PyCFunction)Palette_savePAL, METH_NOARGS, Palette_savePAL__doc__},
+    {"savePAL", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(Palette_savePAL)),
+     METH_VARARGS | METH_KEYWORDS, Palette_savePAL__doc__},
     {nullptr, nullptr, 0, nullptr}		/* sentinel */
 };
 
