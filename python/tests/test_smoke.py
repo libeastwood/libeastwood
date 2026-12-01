@@ -1056,6 +1056,19 @@ class SmokeTest(unittest.TestCase):
         with self.assertRaises(TypeError):
             VqpFile.fromPalette(bytes(768))
 
+    def test_vqp_optional_redmean_metric(self):
+        colors = [(0, 0, 0), (63, 63, 63), (41, 31, 31), (31, 40, 31)]
+        palette = PalFile(bytes(channel for color in colors for channel in color) + bytes(252 * 3)).getPalette()
+        unweighted = VqpFile.fromPalette(palette)
+        weighted = VqpFile.fromPalette(palette=palette, metric="redmean")
+        self.assertEqual(unweighted.getAverage(0, 1), 3)
+        self.assertEqual(VqpFile.fromPalette(palette, "rgb").getAverage(0, 1), 3)
+        self.assertEqual(weighted.getAverage(0, 1), 2)
+        self.assertEqual(weighted.getAverage(1, 0), 2)
+        self.assertEqual(weighted.getAverage(2, 2), 2)
+        with self.assertRaisesRegex(ValueError, "metric"):
+            VqpFile.fromPalette(palette, metric="other")
+
     @staticmethod
     def make_tmp(red_alert):
         pixels = bytes([7]) * 576 + bytes([0xc1]) * 576

@@ -19,6 +19,7 @@ public:
     virtual ~Palette();
 
     Color& operator[] (uint16_t i) { return _palette.at(i); }
+    const Color& operator[] (uint16_t i) const { return _palette.at(i); }
     virtual operator bool() const noexcept {
 	return !_palette.empty();
     }

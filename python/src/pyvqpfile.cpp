@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <stdexcept>
+#include <string_view>
 
 #include "eastwood/Exception.h"
 #include "eastwood/VqpFile.h"
@@ -105,8 +106,30 @@ PyObject* vqpGetAverage(PyObject* object, PyObject* args)
     }
 }
 
-PyObject* vqpFromPalette(PyObject* cls, PyObject* paletteObject)
+PyObject* vqpFromPalette(PyObject* cls, PyObject* args, PyObject* keywords)
 {
+    static char paletteKeyword[] = "palette";
+    static char metricKeyword[] = "metric";
+    static char* names[] = {paletteKeyword, metricKeyword, nullptr};
+    PyObject* paletteObject;
+    PyObject* metricObject = nullptr;
+    if (!PyArg_ParseTupleAndKeywords(args, keywords, "O|U:fromPalette", names,
+                                     &paletteObject, &metricObject))
+        return nullptr;
+    auto metric = eastwood::VqpColorMetric::Rgb;
+    if (metricObject) {
+        Py_ssize_t size;
+        const auto* value = PyUnicode_AsUTF8AndSize(metricObject, &size);
+        if (!value)
+            return nullptr;
+        const auto name = std::string_view(value, static_cast<std::size_t>(size));
+        if (name == "redmean")
+            metric = eastwood::VqpColorMetric::RedMean;
+        else if (name != "rgb") {
+            PyErr_SetString(PyExc_ValueError, "metric must be 'rgb' or 'redmean'");
+            return nullptr;
+        }
+    }
     if (!PyObject_TypeCheck(paletteObject, &Palette_Type)) {
         PyErr_SetString(PyExc_TypeError, "palette must be a Palette object");
         return nullptr;
@@ -117,7 +140,7 @@ PyObject* vqpFromPalette(PyObject* cls, PyObject* paletteObject)
         return nullptr;
     }
     try {
-        auto decoder = std::make_unique<eastwood::VqpFile>(*palette);
+        auto decoder = std::make_unique<eastwood::VqpFile>(*palette, metric);
         auto* type = reinterpret_cast<PyTypeObject*>(cls);
         auto* self = reinterpret_cast<Py_VqpFile*>(type->tp_alloc(type, 0));
         if (!self)
@@ -133,8 +156,8 @@ PyObject* vqpFromPalette(PyObject* cls, PyObject* paletteObject)
 PyMethodDef vqpMethods[] = {
     {"getAverage", vqpGetAverage, METH_VARARGS,
      "getAverage(first, second[, table]): return the blended color index."},
-    {"fromPalette", vqpFromPalette, METH_O | METH_CLASS,
-     "fromPalette(palette): generate one blend table from a 256-color palette."},
+    {"fromPalette", reinterpret_cast<PyCFunction>(reinterpret_cast<void (*)()>(vqpFromPalette)), METH_VARARGS | METH_KEYWORDS | METH_CLASS,
+     "fromPalette(palette, metric='rgb'): generate a table using 'rgb' or 'redmean' distance."},
     {nullptr, nullptr, 0, nullptr},
 };
 
