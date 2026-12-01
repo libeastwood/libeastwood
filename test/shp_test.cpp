@@ -176,6 +176,63 @@ bool matchesReorderedCnCFrames()
            matchesFrame(sprite.getSurface(0), Pixels{1, 2, 3, 4});
 }
 
+bool matchesDuneShpExport()
+{
+    class NonSeekableOutput : public std::stringbuf {
+        pos_type seekoff(off_type, std::ios::seekdir, std::ios::openmode) override
+        {
+            return pos_type(off_type(-1));
+        }
+
+        pos_type seekpos(pos_type, std::ios::openmode) override
+        {
+            return pos_type(off_type(-1));
+        }
+    };
+
+    eastwood::Palette palette;
+    std::array frames{
+        eastwood::Surface(400, 100, 8, palette),
+        eastwood::Surface(400, 100, 8, palette),
+        eastwood::Surface(64, 32, 8, palette),
+    };
+    for (std::size_t n = 0; n < 2; ++n)
+        for (std::size_t j = 0; j < frames[n].pixels().size(); ++j)
+            frames[n].pixels()[j] = static_cast<uint8_t>(1 + ((j + 7 * n) % 251));
+    std::ranges::fill(frames[2].pixels().first(1024), uint8_t{23}); // Long LCW run.
+
+    NonSeekableOutput target;
+    std::ostream output(&target);
+    if (!eastwood::ShpFile::saveDuneSHP(output, frames))
+        return false;
+
+    const auto bytes = target.str();
+    if (bytes.size() <= 65535)
+        return false;
+    const auto offsetAt = [&](unsigned index) {
+        const auto* p = reinterpret_cast<const unsigned char*>(bytes.data() + 2 + 4 * index);
+        return 2u + p[0] + (uint32_t{p[1]} << 8) +
+               (uint32_t{p[2]} << 16) + (uint32_t{p[3]} << 24);
+    };
+    if (offsetAt(0) != 18 || offsetAt(3) != bytes.size() ||
+        offsetAt(2) <= 65535 || offsetAt(2) >= bytes.size() ||
+        bytes[offsetAt(0)] != 2 || bytes[offsetAt(2)] != 0)
+        return false;
+
+    std::istringstream input(bytes, std::ios::binary);
+    eastwood::ShpFile sprite(input, palette);
+    if (sprite.size() != frames.size())
+        return false;
+    for (const uint16_t index : {2, 0, 1, 2}) {
+        const auto decoded = sprite.getSurface(index);
+        const auto& expected = frames[index];
+        if (decoded.width() != expected.width() || decoded.height() != expected.height() ||
+            !std::ranges::equal(decoded.pixels(), expected.pixels()))
+            return false;
+    }
+    return true;
+}
+
 bool matchesCnCFrames(const char* path)
 {
     std::ifstream input(path, std::ios::binary);
@@ -225,6 +282,10 @@ bool matchesCnCFrames(const char* path)
 
 int main(int argc, char** argv)
 {
+    if (!matchesDuneShpExport()) {
+        std::cerr << "Dune II SHP export did not round-trip\n";
+        return 1;
+    }
     if (!matchesReorderedCnCFrames()) {
         std::cerr << "Unexpected pixels in physically reordered C&C SHP frames\n";
         return 1;
