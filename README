@@ -21,7 +21,7 @@ The library currently supports the following:
 ** reading and writing of PAL palette format
 ** reading and generating VQP palette blend tables with RGB or red-mean distance (C++ and Python VqpFile)
 ** reading Tiberian Dawn and Red Alert TMP tile sets (C++ and Python TmpFile)
-** reading and writing of 256-color PCX (C++ PcxFile::savePCX)
+** reading and writing of indexed PCX (C++ and Python PcxFile; Python Surface.savePCX)
 ** writing to BMP format
 ** encoding raw Format2, Format40 and Format80 graphics payloads via eastwood/GraphicsCompression.h
 ** pixel art scaling using scale2x, scale2x3, scale2x4, scale3x & scale4x algorithms

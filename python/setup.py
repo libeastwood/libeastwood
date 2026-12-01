@@ -39,6 +39,7 @@ c_files = [
         'pymapfile.cpp',
         'pypakfile.cpp',
         'pypalfile.cpp',
+        'pypcxfile.cpp',
         'pypalette.cpp',
         'pyshpfile.cpp',
         'pysound.cpp',

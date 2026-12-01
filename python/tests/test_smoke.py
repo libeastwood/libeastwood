@@ -12,7 +12,7 @@ import tempfile
 import unittest
 import wave
 
-from pyeastwood import AudFile, FMT_U8, InstallShieldFile, IsoFile, TmpFile, VqpFile, __version__
+from pyeastwood import AudFile, FMT_U8, InstallShieldFile, IsoFile, PcxFile, TmpFile, VqpFile, __version__
 from pyeastwood import CpsFile, EmcFile, FMT_S16LE, FMT_S8, FMT_U16BE, FMT_U16LE, Hq4X, I_LINEAR, IcnFile, MapFile, MISSION_DESCRIPTION, Mmpx2X, Scale2X, PakFile, PalFile, ShpFile, StringFile, SuperXbr2X, Surface, VocFile, WsaFile
 
 CLI = Path(__file__).resolve().parents[1] / "eastwood.py"
@@ -142,6 +142,40 @@ class SmokeTest(unittest.TestCase):
             del surface
             self.assertEqual(view.tobytes(), expected)
             view.release()
+
+    def test_pcx_roundtrip_preserves_odd_width_pixels_and_rgb_palette(self):
+        width, height, stride = 65, 2, 66
+        header = bytearray(128)
+        header[:4] = b"\x0a\x05\x01\x08"
+        struct.pack_into("<HH", header, 8, width - 1, height - 1)
+        header[65] = 1
+        struct.pack_into("<H", header, 66, stride)
+        rgb = bytearray(768)
+        rgb[193 * 3:194 * 3] = bytes((11, 129, 254))
+        pixels = bytes([193]) * width + bytes(range(width))
+        payload = bytes.fromhex("ff c1 c2 c1 00") + bytes(range(width)) + b"\0"
+        source = bytearray(header + payload + bytes([12]) + rgb)
+        image = PcxFile(memoryview(source))
+        source.clear()
+        decoded = image.getSurface()
+        self.assertEqual((decoded.width, decoded.height, decoded.bpp), (width, height, 8))
+        self.assertEqual(decoded.getPixels(), pixels)
+
+        encoded = decoded.savePCX()
+        self.assertEqual(struct.unpack_from("<H", encoded, 66)[0], stride)
+        self.assertEqual(encoded[128:133], bytes.fromhex("ff c1 c2 c1 00"))
+        self.assertEqual(encoded[-769:], bytes([12]) + rgb)
+        result = PcxFile(encoded).getSurface()
+        self.assertEqual(result.getPixels(), pixels)
+        self.assertEqual(result.saveBMP(), decoded.saveBMP())
+
+        with self.assertRaises(ValueError):
+            image.__init__(encoded[:128])
+        self.assertEqual(image.getSurface().getPixels(), pixels)
+        del image
+        self.assertEqual(decoded.getPixels(), pixels)
+        with self.assertRaises(ValueError):
+            Surface.fromPixels(1, 1, 24, bytes(3)).savePCX()
 
     def test_surface_from_packed_pixels(self):
         palette = PalFile((FIXTURES / "temperat.pal").read_bytes()).getPalette()

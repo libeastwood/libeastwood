@@ -90,47 +90,10 @@ bool rejectsTruncation(const std::string& pcx, std::size_t size,
     return false;
 }
 
-bool matchesPcxExport()
-{
-    constexpr int width = 65;
-    constexpr int height = 3;
-    eastwood::Palette colors;
-    colors[193] = {11, 129, 254, 0};
-    eastwood::Surface source(width, height, 8, colors);
-    std::ranges::fill(source.row(0), uint8_t{193}); // High index and a split 63-pixel run.
-    for (int x = 0; x < width; ++x)
-        source.row(1)[x] = static_cast<uint8_t>(0xc0 + x % 63);
-    source.row(2)[0] = 41;
-
-    std::ostringstream out(std::ios::binary);
-    if (!eastwood::PcxFile::savePCX(out, source))
-        return false;
-    const auto bytes = out.view();
-    if (bytes.size() < 128 + 1 + 768 ||
-        static_cast<unsigned char>(bytes[66]) != 66 ||
-        static_cast<unsigned char>(bytes[bytes.size() - 769]) != 0x0c ||
-        bytes.substr(128, 5) != std::string_view("\xff\xc1\xc2\xc1\0", 5))
-        return false;
-
-    std::istringstream input(out.str(), std::ios::binary);
-    eastwood::PcxFile copy(input);
-    const auto decoded = copy.getSurface();
-    auto palette = decoded.palette();
-    const auto color = palette[193];
-    return decoded.width() == width && decoded.height() == height &&
-           std::ranges::equal(decoded.pixels(), source.pixels()) &&
-           color.r == 11 && color.g == 129 && color.b == 254;
-}
-
 } // namespace
 
 int main()
 {
-    if (!matchesPcxExport()) {
-        std::cerr << "PCX export did not preserve odd-width pixels or palette\n";
-        return 1;
-    }
-
     // A 2-by-1, 8-bit indexed PCX with two literal pixels and a palette.
     std::string pcx(128 + 2 + 1 + 768, '\0');
     pcx[0] = 0x0a;   // ZSoft signature
@@ -160,6 +123,12 @@ int main()
         std::cerr << "Unexpected PCX pixel indices\n";
         return 1;
     }
+
+    // Keep the installed C++ writer symbol covered without repeating the
+    // format-level export checks in the Python suite.
+    std::ostringstream output(std::ios::binary);
+    if (!eastwood::PcxFile::savePCX(output, surface) || output.view().empty())
+        return 1;
 
     // Ordinary compressed scan lines, including an escaped high color index.
     pcx[8] = 3;

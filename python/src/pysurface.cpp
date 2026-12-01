@@ -14,6 +14,7 @@
 
 #include "eastwood/StdDef.h"
 #include "eastwood/CpsFile.h"
+#include "eastwood/PcxFile.h"
 #include "eastwood/Exception.h"
 #include "eastwood/Surface.h"
 
@@ -205,6 +206,34 @@ Surface_saveCPS(Py_Surface* self, PyObject* args, PyObject* kwargs)
     return nullptr;
 }
 
+static PyObject* Surface_savePCX(PyObject* object, PyObject*)
+{
+    const auto* self = reinterpret_cast<Py_Surface*>(object);
+    try {
+        std::ostringstream output(std::ios::binary);
+        output.exceptions(std::ios::badbit | std::ios::failbit);
+        if (!PcxFile::savePCX(output, *self->surface)) {
+            PyErr_SetString(PyExc_OSError, "Could not encode complete PCX output");
+            return nullptr;
+        }
+        const auto bytes = output.view();
+        if (bytes.size() > static_cast<std::size_t>(PY_SSIZE_T_MAX)) {
+            PyErr_SetString(PyExc_OverflowError, "PCX is too large for Python bytes");
+            return nullptr;
+        }
+        return PyBytes_FromStringAndSize(bytes.data(), static_cast<Py_ssize_t>(bytes.size()));
+    } catch (const Exception& error) {
+        PyErr_Format(PyExc_ValueError, "%s: %s", error.getLocation().c_str(), error.getMessage().c_str());
+    } catch (const std::bad_alloc&) {
+        PyErr_NoMemory();
+    } catch (const std::ios_base::failure& error) {
+        PyErr_SetString(PyExc_OSError, error.what());
+    } catch (const std::exception& error) {
+        PyErr_SetString(PyExc_RuntimeError, error.what());
+    }
+    return nullptr;
+}
+
 PyDoc_STRVAR(Surface_fromPixels__doc__,
 "fromPixels(width, height, bpp, data, palette=None) -> Surface\n"
 "\n"
@@ -287,6 +316,7 @@ static PyMethodDef Surface_methods[] = {
     {"saveBMP", (PyCFunction)Surface_saveBMP, METH_NOARGS, Surface_saveBMP__doc__},
     {"saveCPS", (PyCFunction)(void(*)(void))Surface_saveCPS, METH_VARARGS | METH_KEYWORDS,
      Surface_saveCPS__doc__},
+    {"savePCX", Surface_savePCX, METH_NOARGS, "Encode the indexed surface as PCX bytes."},
     {nullptr, nullptr, 0, nullptr}		/* sentinel */
 };
 
