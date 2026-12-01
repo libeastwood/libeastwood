@@ -40,13 +40,31 @@ std::string makeShp(const Pixels& first, const Pixels& second)
     return bytes;
 }
 
-std::string makePalettedShp()
+std::string makeSingleShp(bool remap, bool compressed)
 {
-    // One 2x2 frame, flag 3: remap followed by literal Format2 pixels.
-    std::string bytes("\x01\0\x06\0\x24\0\x03\0\x02\x02\0\x02\x1e\0\x04\0", 16);
-    for (uint8_t i = 0; i < 16; ++i)
-        bytes.push_back(static_cast<char>(32 + i));
+    std::string bytes;
+    const auto word = [&](uint16_t value) {
+        bytes.push_back(static_cast<char>(value & 0xff));
+        bytes.push_back(static_cast<char>(value >> 8));
+    };
+    const uint16_t frameBytes = 10 + (remap ? 16 : 0) + (compressed ? 6 : 4);
+    word(1); // Frame count.
+    word(6); // Start of frame.
+    word(6 + frameBytes);
+    word((remap ? 1 : 0) | (compressed ? 0 : 2));
+    bytes.push_back(2); // Slices.
+    word(2); // Width.
+    bytes.push_back(2); // Height.
+    word(frameBytes);
+    word(4); // Format2 stream size.
+    if (remap)
+        for (uint8_t i = 0; i < 16; ++i)
+            bytes.push_back(static_cast<char>(32 + i));
+    if (compressed)
+        bytes.push_back(static_cast<char>(0x84)); // Four Format80 literal bytes.
     bytes.append("\x01\x02\x03\x04", 4);
+    if (compressed)
+        bytes.push_back(static_cast<char>(0x80)); // Format80 terminator.
     return bytes;
 }
 
@@ -81,11 +99,16 @@ int main()
         return 1;
     }
 
-    std::istringstream remappedInput(makePalettedShp(), std::ios::binary);
-    eastwood::ShpFile remapped(remappedInput, eastwood::Palette{});
-    if (!matchesFrame(remapped.getSurface(0), Pixels{33, 34, 35, 36})) {
-        std::cerr << "Unexpected SHP literal palette remap\n";
-        return 1;
+    for (const bool remap : {false, true}) {
+        for (const bool compressed : {false, true}) {
+            std::istringstream input(makeSingleShp(remap, compressed), std::ios::binary);
+            eastwood::ShpFile image(input, eastwood::Palette{});
+            const auto expected = remap ? Pixels{33, 34, 35, 36} : Pixels{1, 2, 3, 4};
+            if (!matchesFrame(image.getSurface(0), expected)) {
+                std::cerr << "Unexpected SHP pixels (remap=" << remap
+                          << ", Format80=" << compressed << ")\n";
+                return 1;
+            }
+        }
     }
-
 }
