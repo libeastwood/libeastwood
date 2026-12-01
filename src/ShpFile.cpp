@@ -126,7 +126,7 @@ void ShpFile::readCnCIndex()
     if (fileBytes < dataStart)
         throw Exception(LOG_ERROR, "ShpFile", "Incomplete C&C SHP frame directory");
 
-    _index.resize(entryCount);
+    _index.resize(_size);
     for (auto& entry : _index) {
         const auto packedOffset = readU32LE();
         entry.startOffset = packedOffset & 0x00ff'ffff;
@@ -134,16 +134,23 @@ void ShpFile::readCnCIndex()
         entry.refOffset = readU16LE();
         entry.refFormat = static_cast<uint8_t>(readU16LE() >> 8);
     }
-    if (!_stream)
+    const auto dataEnd = readU32LE() & 0x00ff'ffff;
+    if (!_stream.ignore(2 * entryBytes - 4) || _stream.gcount() != 2 * entryBytes - 4)
         throw Exception(LOG_ERROR, "ShpFile", "Incomplete C&C SHP frame directory");
-
-    const auto dataEnd = _index[_size].startOffset;
     if (dataEnd < dataStart || dataEnd > fileBytes)
         throw Exception(LOG_ERROR, "ShpFile", "Invalid C&C SHP end offset");
-    for (const auto& frame : std::span(_index).first(_size)) {
+    std::vector<uint32_t> boundaries;
+    boundaries.reserve(static_cast<std::size_t>(_size) + 1);
+    for (const auto& frame : _index) {
         if (frame.startOffset < dataStart || frame.startOffset >= dataEnd)
             throw Exception(LOG_ERROR, "ShpFile", "Invalid C&C SHP frame offset");
+        boundaries.push_back(frame.startOffset);
     }
+    boundaries.push_back(dataEnd);
+    // Directory order is animation order, not necessarily physical order.
+    std::ranges::sort(boundaries);
+    for (auto& frame : _index)
+        frame.endOffset = *std::ranges::upper_bound(boundaries, frame.startOffset) - 1;
 }
 
 namespace {
@@ -350,7 +357,8 @@ void ShpFile::decodeCnC(uint16_t fileIndex, uint8_t* imageOut)
         const auto& entry = _index[current];
         if (entry.imgFormat == keyframe) {
             _stream.seekg(entry.startOffset, std::ios::beg);
-            if (decode80Size(_stream, pixels) != pixels.size())
+            const auto frameBytes = static_cast<std::size_t>(entry.endOffset - entry.startOffset) + 1;
+            if (decode80Size(_stream, pixels, frameBytes) != pixels.size())
                 throw Exception(LOG_ERROR, "ShpFile", "Incorrect C&C SHP keyframe size");
             break;
         }
@@ -373,12 +381,9 @@ void ShpFile::decodeCnC(uint16_t fileIndex, uint8_t* imageOut)
 
     std::vector<uint8_t> delta;
     for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
-        const auto start = _index[*it].startOffset;
-        const auto end = _index[*it + 1].startOffset;
-        if (end <= start)
-            throw Exception(LOG_ERROR, "ShpFile", "Invalid C&C SHP delta boundaries");
-        delta.resize(end - start);
-        _stream.seekg(start, std::ios::beg);
+        const auto& entry = _index[*it];
+        delta.resize(static_cast<std::size_t>(entry.endOffset - entry.startOffset) + 1);
+        _stream.seekg(entry.startOffset, std::ios::beg);
         if (!_stream.read(reinterpret_cast<char*>(delta.data()), delta.size()))
             throw Exception(LOG_ERROR, "ShpFile", "Incomplete C&C SHP delta data");
         decode40(delta, pixels);
