@@ -1,5 +1,6 @@
 #include <eastwood/ShpFile.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <iostream>
@@ -72,6 +73,42 @@ std::string makeSingleShp(bool remap, bool compressed, bool earlyEnd = false)
     return bytes;
 }
 
+constexpr uint16_t wideFrameWidth = 512;
+constexpr uint8_t wideFrameHeight = 129;
+
+std::string makeLargeRemappedShp()
+{
+    constexpr auto pixelCount = static_cast<unsigned>(wideFrameWidth) * wideFrameHeight;
+    std::string format2;
+    for (unsigned remaining = pixelCount - 1; remaining > 0;) {
+        const auto run = std::min(remaining, 255u);
+        format2.push_back('\0');
+        format2.push_back(static_cast<char>(run));
+        remaining -= run;
+    }
+    format2.push_back('\x01');
+
+    std::string bytes;
+    const auto word = [&](uint16_t value) {
+        bytes.push_back(static_cast<char>(value & 0xff));
+        bytes.push_back(static_cast<char>(value >> 8));
+    };
+    const uint16_t frameBytes = 10 + 16 + format2.size();
+    word(1); // Frame count.
+    word(6); // Start of frame.
+    word(6 + frameBytes);
+    word(3); // Palette remap, no Format80 compression.
+    bytes.push_back(static_cast<char>(wideFrameHeight));
+    word(wideFrameWidth);
+    bytes.push_back(static_cast<char>(wideFrameHeight));
+    word(frameBytes);
+    word(format2.size());
+    for (uint8_t color = 0; color < 16; ++color)
+        bytes.push_back(static_cast<char>(32 + color));
+    bytes += format2;
+    return bytes;
+}
+
 bool matchesFrame(const eastwood::Surface& surface, const Pixels& expected)
 {
     if (surface.width() != 2 || surface.height() != 2 || surface.bpp() != 8)
@@ -122,5 +159,16 @@ int main()
             std::cerr << "Unexpected SHP pixels after Format2 end marker\n";
             return 1;
         }
+    }
+    std::istringstream largeInput(makeLargeRemappedShp(), std::ios::binary);
+    eastwood::ShpFile largeImage(largeInput, eastwood::Palette{});
+    const auto surface = largeImage.getSurface(0);
+    const auto pixels = surface.pixels();
+    if (surface.width() != wideFrameWidth || surface.height() != wideFrameHeight ||
+        pixels.size() != static_cast<std::size_t>(wideFrameWidth) * wideFrameHeight ||
+        !std::ranges::all_of(pixels.first(pixels.size() - 1), [](auto pixel) { return pixel == 32; }) ||
+        pixels.back() != 33) {
+        std::cerr << "Unexpected palette remap for an SHP frame above 65535 pixels\n";
+        return 1;
     }
 }
