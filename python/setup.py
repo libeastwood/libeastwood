@@ -43,6 +43,7 @@ c_files = [
         'pysound.cpp',
         'pystringfile.cpp',
         'pysurface.cpp',
+        'pytmpfile.cpp',
         'pyvocfile.cpp',
         'pywsafile.cpp'
         ]

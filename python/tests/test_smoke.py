@@ -12,7 +12,7 @@ import tempfile
 import unittest
 import wave
 
-from pyeastwood import AudFile, FMT_U8, __version__
+from pyeastwood import AudFile, FMT_U8, TmpFile, __version__
 from pyeastwood import CpsFile, EmcFile, FMT_S16LE, FMT_S8, FMT_U16BE, FMT_U16LE, Hq4X, I_LINEAR, IcnFile, MapFile, MISSION_DESCRIPTION, Mmpx2X, Scale2X, PakFile, PalFile, ShpFile, StringFile, SuperXbr2X, Surface, VocFile, WsaFile
 
 CLI = Path(__file__).resolve().parents[1] / "eastwood.py"
@@ -891,6 +891,58 @@ class SmokeTest(unittest.TestCase):
         self.assertIn("tile map index out of range", bad_index.stderr)
         with self.assertRaisesRegex(ValueError, "16-bit words"):
             MapFile(b"\x01")
+
+    @staticmethod
+    def make_tmp(red_alert):
+        pixels = bytes([7]) * 576 + bytes([0xc1]) * 576
+        indices = bytes([1, 0xff, 0, 1])
+        if red_alert:
+            start = 40 + len(pixels)
+            header = struct.pack("<HHIHH7I", 24, 24, 4, 2, 2,
+                                 start + 12, 40, 0, 0, start + 4, start + 8, start)
+            return header + pixels + indices + bytes(8)
+        start = 32 + len(pixels)
+        header = struct.pack("<HH7I", 24, 24, 4, start + 8, 32, 0, 0, start + 4, start)
+        return header + pixels + indices + bytes(4)
+
+    def test_tmp_tiles_and_atlas(self):
+        palette = PalFile(bytes(768)).getPalette()
+        tiles = tuple(bytes([value]) * 576 for value in (0xc1, 0, 7, 0xc1))
+        for red_alert in (False, True):
+            with self.subTest(red_alert=red_alert):
+                tmp = TmpFile(self.make_tmp(red_alert))
+                columns, rows = (2, 2) if red_alert else (4, 1)
+                self.assertEqual((len(tmp), tmp.widthInTiles, tmp.heightInTiles), (4, columns, rows))
+                for index, pixels in enumerate(tiles):
+                    tile = tmp.getTile(index, palette)
+                    self.assertEqual((tile.width, tile.height), (24, 24))
+                    self.assertEqual(tile.getPixels(), pixels)
+                self.assertEqual(tmp.getTile(-1, palette).getPixels(), tiles[-1])
+                with self.assertRaises(IndexError):
+                    tmp.getTile(4, palette)
+                with self.assertRaises(TypeError):
+                    tmp.getSurface(None)
+                atlas = tmp.getSurface(palette)
+                self.assertEqual((atlas.width, atlas.height), (24 * columns, 24 * rows))
+                expected = b"".join(
+                    b"".join(tile[y * 24:(y + 1) * 24] for tile in tiles[row:row + columns])
+                    for row in range(0, len(tiles), columns) for y in range(24)
+                )
+                self.assertEqual(atlas.getPixels(), expected)
+
+    def test_tmp_owns_buffer_and_preserves_state(self):
+        palette = PalFile(bytes(768)).getPalette()
+        source = bytearray(self.make_tmp(False))
+        tmp = TmpFile(memoryview(source))
+        source[32 + 576] = 0x2a
+        with self.assertRaisesRegex(ValueError, "TMP"):
+            tmp.__init__(b"")
+        tile = tmp.getTile(0, palette)
+        self.assertEqual(tile.getPixels(), bytes([0xc1]) * 576)
+        tmp.__init__(source)
+        self.assertEqual(tmp.getTile(0, palette).getPixels()[0], 0x2a)
+        del tmp
+        self.assertEqual(tile.getPixels(), bytes([0xc1]) * 576)
 
     @staticmethod
     def make_aud(codec, flags, rate, chunks):
