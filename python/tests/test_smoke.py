@@ -13,7 +13,7 @@ import unittest
 import wave
 
 from pyeastwood import __version__
-from pyeastwood import CpsFile, EmcFile, FMT_S16LE, FMT_S8, FMT_U16BE, FMT_U16LE, Hq4X, I_LINEAR, IcnFile, MapFile, MISSION_DESCRIPTION, Mmpx2X, Scale2X, PakFile, PalFile, ShpFile, StringFile, SuperXbr2X, VocFile, WsaFile
+from pyeastwood import CpsFile, EmcFile, FMT_S16LE, FMT_S8, FMT_U16BE, FMT_U16LE, Hq4X, I_LINEAR, IcnFile, MapFile, MISSION_DESCRIPTION, Mmpx2X, Scale2X, PakFile, PalFile, ShpFile, StringFile, SuperXbr2X, Surface, VocFile, WsaFile
 
 CLI = Path(__file__).resolve().parents[1] / "eastwood.py"
 FIXTURES = Path(__file__).resolve().parents[2] / "test"
@@ -142,6 +142,24 @@ class SmokeTest(unittest.TestCase):
             del surface
             self.assertEqual(view.tobytes(), expected)
             view.release()
+
+    def test_surface_from_packed_pixels(self):
+        palette = PalFile((FIXTURES / "temperat.pal").read_bytes()).getPalette()
+        original = bytes(i % 4 for i in range(320 * 200))
+        buffer = bytearray(original)
+        generated = Surface.fromPixels(320, 200, 8, buffer, palette=palette)
+        buffer.clear()
+        self.assertEqual((generated.width, generated.height, generated.bpp), (320, 200, 8))
+        self.assertEqual(generated.getPixels(), original)
+        self.assertTrue(memoryview(generated).readonly)
+        self.assertEqual(CpsFile(generated.saveCPS()).getSurface().getPixels(), original)
+
+        rgb = Surface.fromPixels(width=2, height=1, bpp=24, data=b"\x01\x02\x03\x04\x05\x06")
+        self.assertEqual(rgb.saveBMP()[54:], b"\x03\x02\x01\x06\x05\x04\0\0")
+        with self.assertRaisesRegex(ValueError, "Pixel data length"):
+            Surface.fromPixels(2, 1, 24, b"\x01")
+        with self.assertRaisesRegex(TypeError, "palette must be a Palette"):
+            Surface.fromPixels(1, 1, 8, b"\x01", palette=object())
 
     def test_cps_surface_export_roundtrip(self):
         original = CpsFile((FIXTURES / "palette.cps").read_bytes()).getSurface()
