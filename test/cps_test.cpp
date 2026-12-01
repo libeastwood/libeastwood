@@ -1,5 +1,6 @@
 #include <eastwood/CpsFile.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <iostream>
 #include <sstream>
@@ -75,10 +76,68 @@ bool verifyImage(const eastwood::Surface& surface, uint8_t red, uint8_t green, u
     return true;
 }
 
+class OutputBuffer : public std::stringbuf {
+    pos_type seekoff(off_type, std::ios::seekdir, std::ios::openmode) override
+    {
+        return pos_type(off_type(-1));
+    }
+
+    pos_type seekpos(pos_type, std::ios::openmode) override
+    {
+        return pos_type(off_type(-1));
+    }
+};
+
+bool matchesCpsExport(bool compressible, bool embedPalette)
+{
+    eastwood::Palette palette;
+    palette[1] = {13, 70, 255, 0};
+    eastwood::Surface original(width, height, 8, palette);
+    auto pixels = original.pixels();
+    for (std::size_t i = 0; i < pixels.size(); ++i)
+        pixels[i] = static_cast<uint8_t>(compressible ? (i < pixelCount / 2 ? 1 : 2) : i % 251);
+
+    OutputBuffer target;
+    std::ostream output(&target);
+    if (!eastwood::CpsFile::saveCPS(output, original, embedPalette))
+        return false;
+    const auto bytes = target.str();
+    if (bytes.size() < 10)
+        return false;
+    const auto wordAt = [&](std::size_t i) {
+        return static_cast<unsigned>(static_cast<unsigned char>(bytes[i])) |
+            (static_cast<unsigned>(static_cast<unsigned char>(bytes[i + 1])) << 8);
+    };
+    if (wordAt(0) + 2 != bytes.size() ||
+        wordAt(2) != (compressible ? eastwood::FORMAT_80 : eastwood::UNCOMPRESSED) ||
+        wordAt(4) != pixelCount || wordAt(6) != 0 ||
+        wordAt(8) != (embedPalette ? paletteSize : 0))
+        return false;
+
+    std::istringstream input(bytes, std::ios::binary);
+    eastwood::CpsFile copy(input, embedPalette ? eastwood::Palette(0) : palette);
+    const auto decoded = copy.getSurface();
+    auto roundTripPalette = decoded.palette();
+    const auto color = roundTripPalette[1];
+    return std::ranges::equal(decoded.pixels(), pixels) &&
+           color.r == (embedPalette ? 12 : 13) &&
+           color.g == (embedPalette ? 68 : 70) &&
+           color.b == (embedPalette ? 252 : 255);
+}
+
 } // namespace
 
 int main()
 {
+    for (bool compressible : {false, true}) {
+        for (bool embedPalette : {false, true}) {
+            if (!matchesCpsExport(compressible, embedPalette)) {
+                std::cerr << "CPS export did not round-trip\n";
+                return 1;
+            }
+        }
+    }
+
     std::istringstream embedded(makeCps(true), std::ios::binary);
     eastwood::CpsFile embeddedImage(embedded);
     if (!verifyImage(embeddedImage.getSurface(), 12, 68, 252))
