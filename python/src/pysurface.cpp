@@ -1,4 +1,6 @@
+#include <cstring>
 #include <istream>
+#include <limits>
 #include <utility>
 #include <fstream>
 #include <sstream>
@@ -16,6 +18,7 @@
 #include "eastwood/Surface.h"
 
 #include "pysurface.h"
+#include "pypalette.h"
 
 using namespace eastwood;
 
@@ -202,7 +205,83 @@ Surface_saveCPS(Py_Surface* self, PyObject* args, PyObject* kwargs)
     return nullptr;
 }
 
+PyDoc_STRVAR(Surface_fromPixels__doc__,
+"fromPixels(width, height, bpp, data, palette=None) -> Surface\n"
+"\n"
+"Copy packed, top-down pixels from a contiguous bytes-like object.\n"
+"Use 8-bit indices with an optional Palette, or 24-bit RGB triples.\n");
+
+static PyObject*
+Surface_fromPixels(PyObject*, PyObject* args, PyObject* kwargs)
+{
+    struct Buffer {
+        Py_buffer view{};
+        ~Buffer() { if (view.obj) PyBuffer_Release(&view); }
+    } data;
+    static char widthName[] = "width";
+    static char heightName[] = "height";
+    static char bppName[] = "bpp";
+    static char dataName[] = "data";
+    static char paletteName[] = "palette";
+    static char* keywords[] = {widthName, heightName, bppName, dataName, paletteName, nullptr};
+    int width, height, bpp;
+    PyObject* paletteObject = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "iiiy*|O:fromPixels", keywords,
+                                     &width, &height, &bpp, &data.view, &paletteObject))
+        return nullptr;
+
+    if (bpp != 8 && bpp != 24) {
+        PyErr_SetString(PyExc_ValueError, "Surface requires 8-bit indexed or 24-bit RGB pixels");
+        return nullptr;
+    }
+    const auto bytesPerPixel = bpp / 8;
+    if (width <= 0 || height <= 0 || width > std::numeric_limits<uint16_t>::max() / bytesPerPixel ||
+        height > std::numeric_limits<uint16_t>::max()) {
+        PyErr_SetString(PyExc_ValueError, "Unsupported surface dimensions");
+        return nullptr;
+    }
+    const auto expected = static_cast<int64_t>(width) * height * bytesPerPixel;
+    if (expected > std::numeric_limits<int32_t>::max() || expected != data.view.len) {
+        PyErr_SetString(PyExc_ValueError, "Pixel data length does not match surface dimensions");
+        return nullptr;
+    }
+
+    const Palette* colors = nullptr;
+    if (paletteObject != Py_None) {
+        if (!PyObject_TypeCheck(paletteObject, &Palette_Type)) {
+            PyErr_SetString(PyExc_TypeError, "palette must be a Palette object or None");
+            return nullptr;
+        }
+        colors = reinterpret_cast<Py_Palette*>(paletteObject)->palette;
+        if (!colors) {
+            PyErr_SetString(PyExc_ValueError, "Palette is not initialized");
+            return nullptr;
+        }
+        if (bpp != 8) {
+            PyErr_SetString(PyExc_ValueError, "A palette is only supported with indexed pixels");
+            return nullptr;
+        }
+    }
+
+    try {
+        auto surface = std::make_unique<Surface>(width, height, static_cast<uint8_t>(bpp),
+                                                 colors ? *colors : Palette(0));
+        const auto pixels = surface->pixels();
+        std::memcpy(pixels.data(), data.view.buf, pixels.size());
+        return Surface_wrap(surface.release());
+    } catch (const Exception& error) {
+        PyErr_Format(PyExc_ValueError, "%s: %s", error.getLocation().c_str(), error.getMessage().c_str());
+    } catch (const std::bad_alloc&) {
+        PyErr_NoMemory();
+    } catch (const std::exception& error) {
+        PyErr_SetString(PyExc_RuntimeError, error.what());
+    }
+    return nullptr;
+}
+
 static PyMethodDef Surface_methods[] = {
+    {"fromPixels", (PyCFunction)(void(*)(void))Surface_fromPixels, METH_VARARGS | METH_KEYWORDS | METH_STATIC,
+     Surface_fromPixels__doc__},
     {"getPixels", (PyCFunction)Surface_getPixels, METH_NOARGS, Surface_getPixels__doc__},
     {"getScaled", (PyCFunction)Surface_getScaled, METH_VARARGS, Surface_getScaled__doc__},
     {"saveBMP", (PyCFunction)Surface_saveBMP, METH_NOARGS, Surface_saveBMP__doc__},

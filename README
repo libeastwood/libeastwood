@@ -25,6 +25,7 @@ The library currently supports the following:
 ** 2x MMPX scaling for indexed images (CLI: --scale mmpx; Python: Mmpx2X)
 ** 2x Super-xBR scaling for smooth color edges, with RGB24 output (CLI: --scale super-xbr; Python: SuperXbr2X)
 ** HQ4x scaling with RGB24 output (CLI: --scale hq4x; Python: Hq4X), distinct from Scale4x
+** creating Python surfaces from packed indexed or RGB pixels (Surface.fromPixels)
 * Audio:
 ** reading of VOC format
 ** reading of ADL format (C55 & PCS in the works...)
