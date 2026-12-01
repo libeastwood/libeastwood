@@ -135,7 +135,7 @@ void ShpFile::readCnCIndex()
         _index.at(i).startOffset = tmpint & 0x00FFFFFF;
         _index.at(i).imgFormat = tmpint >> 24;
         tmpint = readU32LE();
-        _index.at(i).refOffset = tmpint & 0x00FFFFFF;
+        _index.at(i).refOffset = tmpint & 0x0000FFFF;
         _index.at(i).refFormat = tmpint >> 24;
         //LOG_DEBUG("Frame %d Offset %d, format %d", i, _index.at(i).startOffset, _index.at(i).imgFormat);
         #ifndef NDEBUG
@@ -341,47 +341,54 @@ Surface ShpFile::decodeDune(uint16_t fileIndex)
 
 void ShpFile::decodeCnC(uint16_t fileIndex, uint8_t* imageOut)
 {
-    if (fileIndex >= _size)
-    {
-        throw(Exception(LOG_ERROR, "ShpFile", "Requested frame out of range"));
-    }
-    
-    LOG_DEBUG("Frame %d Offset %d, format %d", fileIndex, _index.at(fileIndex).startOffset, _index.at(fileIndex).imgFormat);
-    
-    _stream.seekg(_index.at(fileIndex).startOffset, std::ios_base::beg);
-    
-    uint32_t len;
-    std::vector<uint8_t> source;
-    
-    switch (_index.at(fileIndex).imgFormat) {
-        case 0x80: {
-            const std::span pixels(imageOut, static_cast<std::size_t>(_width) * _height);
+    constexpr uint8_t previousFrameDelta = 0x20;
+    constexpr uint8_t referencedFrameDelta = 0x40;
+    constexpr uint8_t keyframe = 0x80;
+    const std::span pixels(imageOut, static_cast<std::size_t>(_width) * _height);
+
+    // Resolve the chain before reading pixels, then apply deltas in order
+    // from the keyframe back to the requested frame.
+    std::vector<uint16_t> chain;
+    uint32_t current = fileIndex;
+    for (;;) {
+        if (current >= _size)
+            throw Exception(LOG_ERROR, "ShpFile", "Requested frame out of range");
+        const auto& entry = _index[current];
+        if (entry.imgFormat == keyframe) {
+            _stream.seekg(entry.startOffset, std::ios::beg);
             if (decode80Size(_stream, pixels) != pixels.size())
                 throw Exception(LOG_ERROR, "ShpFile", "Incorrect C&C SHP keyframe size");
             break;
         }
-        case 0x40:{
-            uint32_t refimage = getCnCIndex(_index.at(fileIndex).refOffset);
-            decodeCnC(refimage, imageOut);
-            len = _index.at(fileIndex + 1).startOffset - _index.at(fileIndex).startOffset;
-            source.resize(len);
-            source.clear();
-            _stream.read(reinterpret_cast<char*>(&source.front()), len);
-            decode40(reinterpret_cast<uint8_t*>(&source.front()), imageOut);
-            break;
+        if (chain.size() >= _size)
+            throw Exception(LOG_ERROR, "ShpFile", "Circular C&C SHP frame reference");
+        chain.push_back(static_cast<uint16_t>(current));
+        switch (entry.imgFormat) {
+            case previousFrameDelta:
+                if (current == 0)
+                    throw Exception(LOG_ERROR, "ShpFile", "C&C SHP delta has no previous frame");
+                --current;
+                break;
+            case referencedFrameDelta:
+                current = getCnCIndex(entry.refOffset);
+                break;
+            default:
+                throw Exception(LOG_ERROR, "ShpFile", "Image format not recognized");
         }
-        case 0x20:
-            decodeCnC(fileIndex - 1, imageOut);
-            len = _index.at(fileIndex + 1).startOffset - _index.at(fileIndex).startOffset;
-            source.resize(len);
-            source.clear();
-            _stream.read(reinterpret_cast<char*>(&source.front()), len);
-            decode40(reinterpret_cast<uint8_t*>(&source.front()), imageOut);
-            break;
-        default:
-            throw(Exception(LOG_ERROR, "ShpFile", "Image format not recognized"));
     }
-    //return Surface(imageOut, _width, _height, 8, _palette);
+
+    std::vector<uint8_t> delta;
+    for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+        const auto start = _index[*it].startOffset;
+        const auto end = _index[*it + 1].startOffset;
+        if (end <= start)
+            throw Exception(LOG_ERROR, "ShpFile", "Invalid C&C SHP delta boundaries");
+        delta.resize(end - start);
+        _stream.seekg(start, std::ios::beg);
+        if (!_stream.read(reinterpret_cast<char*>(delta.data()), delta.size()))
+            throw Exception(LOG_ERROR, "ShpFile", "Incomplete C&C SHP delta data");
+        decode40(delta, pixels);
+    }
 }
 
 uint32_t ShpFile::getCnCIndex(uint32_t offset)
