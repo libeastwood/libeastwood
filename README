@@ -31,6 +31,7 @@ The library currently supports the following:
 ** creating Python surfaces from packed indexed or RGB pixels (Surface.fromPixels)
 * Audio:
 ** reading of VOC format
+** reading of 16-bit Westwood AUD (IMA ADPCM; C++ AudFile)
 ** reading of ADL format (C55 & PCS in the works...)
 ** conversion of XMI tracks to standard MIDI files via the C++ XmiFile API
 ** several different OPL emulators, hardware OPL & disk writer plugin for midi playback
