@@ -1,16 +1,42 @@
-Requirements for next milestone:
-* Refactorize code (especially favor C++ STL over C etc.)
-* Update and document the API properly
-* Sanitize constructors, destructors and overload various recommended operators etc.
+Release checklist for 1.0.0
+===========================
 
-Less urgent:
-* Implement support for loading BMP
-* Implement complete exception handling
-* Add some example code demonstrating the API.
-* Fix portability issues wrt. windows & non-gcc compilers
-* Make API compatible with C
-* Move seed generator from doonlunacy to this library
-* Add support for MIDI SFX
-* Add back debug logging, only new and improved
-* Hook XMIDI up to OPL emulator
-* Separate some code from Emc* classes into a new base class to share with EMC interpreters
+Verified before choosing the release commit:
+
+* Linux and Windows UCRT64 CI build the library and exercise the installed
+  CLI, Python bindings and a separate CMake consumer. Linux Release builds
+  from the unpacked CPack source .tar.gz; Linux also runs ARM64 and UBSan jobs.
+* Linux keeps the existing ELF SONAME libeastwood.so.1.0.0 independently of
+  the release version. A client linked before a simulated patch release
+  ran without relinking. Existing C++ XmiFile copies keep their decoded
+  MIDI events alive until the last copy is destroyed.
+* Doon Lunacy built and passed its seven default tests against an installed
+  1.0.0 tree on Linux. The installed game ran the Dune II demo using SDL's
+  dummy drivers. This does not cover the retail campaign or Windows game.
+* NEWS summarizes the release. INSTALL covers installation and CMake
+  integration; doc/using-libeastwood.md describes the CLI, Python API and
+  file-format limits.
+
+At release time:
+
+* Confirm Linux and Windows passes on the exact commit to be tagged. Repeat
+  the downstream smoke test if the library or integration has changed.
+* Build the source distribution from that clean commit. Confirm its version,
+  documentation and license files, and record its SHA-256 checksum.
+* If offering RPM, build from the CPack .tar.xz and test an installed client.
+  Availability of the source archive and passing .tar.gz CI alone do not
+  establish RPM build or installation support.
+* Tag the tested commit and publish the selected artifacts with the 1.0.0
+  notes. Do not add external game data from downstream smoke tests.
+
+Later work
+==========
+
+* Read BMP files; expand encoders and bindings where consumers need them.
+* Continue targeted RAII, error handling and API documentation work while
+  preserving supported behavior. Add examples where current ones fall short.
+* Improve logging and qualify additional toolchains, such as Clang or MSVC.
+* Evaluate a C API and moving the Doon Lunacy seed generator into the library.
+* Add MIDI sound effects and direct XMIDI playback through OPL.
+* Reuse the existing EMC assembler/disassembler base in an interpreter where
+  it makes sense; the shared assembler/disassembler base already exists.
