@@ -151,6 +151,32 @@ bool checkFormat80(std::span<const uint8_t> input, std::span<const uint8_t> expe
            std::ranges::equal(output, input);
 }
 
+bool matchesFormat80Backrefs()
+{
+    // Nonuniform data: a short relative copy followed by unique literals.
+    const std::array<uint8_t, 20> relative{
+        1, 2, 3, 4, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+    };
+    std::vector<uint8_t> expected{0x84, 1, 2, 3, 4, 0x10, 4, 0x8c};
+    expected.insert(expected.end(), relative.begin() + 8, relative.end());
+    expected.push_back(0x80);
+    if (!checkFormat80(relative, expected))
+        return false;
+
+    std::array<uint8_t, 42> shortAbsolute;
+    for (std::size_t i = 0; i < shortAbsolute.size(); ++i)
+        shortAbsolute[i] = static_cast<uint8_t>(i % 4 + 1);
+    const std::array<uint8_t, 9> shortCopy{0x84, 1, 2, 3, 4, 0xe3, 0, 0, 0x80};
+    if (!checkFormat80(shortAbsolute, shortCopy))
+        return false;
+
+    std::vector<uint8_t> absolute(300);
+    for (std::size_t i = 0; i < absolute.size(); ++i)
+        absolute[i] = static_cast<uint8_t>(i % 5 + 1);
+    const std::array<uint8_t, 12> longCopy{0x85, 1, 2, 3, 4, 5, 0xff, 0x27, 0x01, 0, 0, 0x80};
+    return checkFormat80(absolute, longCopy);
+}
+
 bool matchesFormat80()
 {
     if (!checkFormat80({}, std::array<uint8_t, 1>{0x80}))
@@ -172,7 +198,7 @@ bool matchesFormat80()
 
 int main()
 {
-    if (!matchesFormat2() || !matchesFormat40() || !matchesFormat80() || !matchesGeneratedWsa()) {
+    if (!matchesFormat2() || !matchesFormat40() || !matchesFormat80() || !matchesFormat80Backrefs() || !matchesGeneratedWsa()) {
         std::cerr << "Graphics compression did not round-trip\n";
         return 1;
     }

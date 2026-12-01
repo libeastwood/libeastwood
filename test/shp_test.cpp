@@ -196,9 +196,15 @@ bool matchesDuneShpExport()
         eastwood::Surface(400, 100, 8, palette),
         eastwood::Surface(64, 32, 8, palette),
     };
-    for (std::size_t n = 0; n < 2; ++n)
-        for (std::size_t j = 0; j < frames[n].pixels().size(); ++j)
-            frames[n].pixels()[j] = static_cast<uint8_t>(1 + ((j + 7 * n) % 251));
+    uint32_t noise = 0x6d2b79f5;
+    for (auto& frame : std::span(frames).first(2)) {
+        for (auto& pixel : frame.pixels()) {
+            noise ^= noise << 13;
+            noise ^= noise >> 17;
+            noise ^= noise << 5;
+            pixel = static_cast<uint8_t>(1 + noise % 255);
+        }
+    }
     std::ranges::fill(frames[2].pixels().first(1024), uint8_t{23}); // Long LCW run.
 
     NonSeekableOutput target;
