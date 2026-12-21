@@ -1,5 +1,6 @@
 #include "eastwood/GraphicsCompression.h"
 #include "GraphicsScanKernels.h"
+#include "Format80RunKernels.h"
 
 #include <algorithm>
 #include <bit>
@@ -103,7 +104,8 @@ std::vector<uint8_t> encodeFormat40(std::span<const uint8_t> previous,
 
 namespace {
 
-std::vector<uint8_t> encodeFormat80Literal(std::span<const uint8_t> bytes)
+std::vector<uint8_t> encodeFormat80Literal(std::span<const uint8_t> bytes,
+                                           graphics_scan::Backend backend)
 {
     constexpr std::size_t minimumRun = 4;
     constexpr std::size_t maximumRun = 65535;
@@ -123,8 +125,8 @@ std::vector<uint8_t> encodeFormat80Literal(std::span<const uint8_t> bytes)
             const auto value = bytes[pos];
             const auto limit = pos + std::min(maximumRun, bytes.size() - pos);
             pos += minimumRun;
-            while (pos < limit && bytes[pos] == value)
-                ++pos;
+            pos += format80::equalPrefix(
+                bytes.data() + pos, limit - pos, value, backend);
             const auto count = pos - start;
             encoded.push_back(0xfe);
             encoded.push_back(static_cast<uint8_t>(count & 0xff));
@@ -153,7 +155,8 @@ std::vector<uint8_t> encodeFormat80(std::span<const uint8_t> bytes)
     constexpr std::size_t missing = std::numeric_limits<std::size_t>::max();
     constexpr std::size_t historySize = maxDistance + 1;
 
-    auto baseline = encodeFormat80Literal(bytes);
+    const auto backend = graphics_scan::selectedBackend();
+    auto baseline = encodeFormat80Literal(bytes, backend);
     // A few bytes of potential savings do not justify a hash table.
     if (baseline.size() < 16)
         return baseline;
@@ -201,8 +204,8 @@ std::vector<uint8_t> encodeFormat80(std::span<const uint8_t> bytes)
         if (maxLength >= 4 && bytes[pos] == bytes[pos + 1] &&
             bytes[pos] == bytes[pos + 2] && bytes[pos] == bytes[pos + 3]) {
             length = 4;
-            while (length < maxLength && bytes[pos + length] == bytes[pos])
-                ++length;
+            length += format80::equalPrefix(
+                bytes.data() + pos + length, maxLength - length, bytes[pos], backend);
             flush(pos);
             encoded.push_back(0xfe);
             word(length);
