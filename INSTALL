@@ -105,6 +105,39 @@ The PCM parity test compares available SIMD kernels to the scalar reference
 across vector boundaries and unaligned buffers. SIMD does not require
 -ffast-math; keep strict floating-point semantics for the resampling path.
 
+
+C++26 standard SIMD is enabled only if CMake can compile the actual
+`std::simd::vec` load, store, and integer-shift APIs. The default build
+does not force unavailable or vendor-specific feature macros.
+
+Direct sample-width conversions (8/16-bit) now have AVX-512BW kernels,
+including signed/unsigned formats and big/little-endian layouts. Conversion
+preserves the scalar's ties-away-from-zero rounding and saturation. At
+unchanged sampling rate, 2-channel-to-mono downmixing also uses an exact
+integer kernel (AVX-512BW where supported) instead of creating float
+buffers; resampling through libsamplerate and other channel layouts are
+unchanged. Regression tests exhaust every 16-bit source word and all
+8-bit stereo sample pairs, and compare mono mixing against the original
+float calculation.
+
+VQP table generation uses the existing exact scalar RGB/RedMean colour
+metrics, or architecture-specific AVX-512F instructions when CPU and OS
+support is detected. The reduction preserves the lowest palette index on
+equal distances. An independent oracle checks the complete generated
+VQP table for multiple palettes.
+
+To build optional PCM and VQP benchmarks:
+
+    cmake -S . -B build-bench -DCMAKE_BUILD_TYPE=Release \
+        -DLIBEASTWOOD_BUILD_BENCHMARKS=ON
+    cmake --build build-bench
+    ./build-bench/test/eastwood-pcm-benchmark
+    ./build-bench/test/eastwood-vqp-benchmark
+
+These benchmarks measure *kernels*, not whole-game frame rates. Their
+relative speeds depend on the CPU, input size, cache and clock behavior.
+Keep the independent parity tests enabled before accepting new kernels.
+
 On Windows, the CI-supported toolchain is MSYS2 UCRT64 with its GCC, CMake,
 Ninja, Python and libsamplerate packages. Configure and install using that
 toolchain; the DLL and command launcher go into the install prefix's bin

@@ -1,6 +1,7 @@
 #ifndef EASTWOOD_PCM_KERNELS_H
 #define EASTWOOD_PCM_KERNELS_H
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstddef>
@@ -8,16 +9,8 @@
 #include <cstring>
 #include <span>
 
-#if __has_include(<simd>) && __cplusplus > 202302L
+#ifdef EASTWOOD_PCM_STD_SIMD
 #include <simd>
-#if defined(__cpp_lib_simd) && __cpp_lib_simd >= 202411L
-#define EASTWOOD_PCM_STD_SIMD 1
-// GCC 16 implements the needed <simd> subset without __cpp_lib_simd.
-// libstdc++ uses __glibcxx_simd to gate it on compiler and target support.
-#elif defined(__GLIBCXX__) && !defined(__cpp_lib_simd) && \
-      defined(__glibcxx_simd) && __glibcxx_simd >= 202506L
-#define EASTWOOD_PCM_STD_SIMD 1
-#endif
 #endif
 #if defined(EASTWOOD_PCM_REQUIRE_STD_SIMD) && !defined(EASTWOOD_PCM_STD_SIMD)
 #error "C++26 std::simd support is required for this build"
@@ -231,6 +224,103 @@ static inline Backend selectedBackend()
         return Backend::scalar;
     }();
     return backend;
+}
+
+// Exact sample-width conversion. The 8->16 result always has a zero low
+// byte, and the 16->8 conversion must match signed division by 256 with
+// ties away from zero followed by saturation to [-128, 127].
+static inline void expand8To16Scalar(const uint8_t* input, uint8_t* output,
+                                     std::size_t count, bool flipBias, bool bigEndian)
+{
+    const uint8_t bias = flipBias ? 0x80 : 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        const uint8_t upper = input[i] ^ bias;
+        output[2 * i] = bigEndian ? upper : uint8_t{0};
+        output[2 * i + 1] = bigEndian ? uint8_t{0} : upper;
+    }
+}
+
+static inline void shrink16To8Scalar(const uint8_t* input, uint8_t* output,
+                                     std::size_t count, bool bigEndian,
+                                     bool inputSigned, bool outputSigned)
+{
+    for (std::size_t i = 0; i < count; ++i) {
+        const uint16_t bits = bigEndian
+            ? static_cast<uint16_t>(uint16_t{input[2 * i]} << 8 | input[2 * i + 1])
+            : static_cast<uint16_t>(uint16_t{input[2 * i + 1]} << 8 | input[2 * i]);
+        int value = bits ^ (inputSigned ? 0 : 0x8000);
+        if (value >= 32768) value -= 65536;
+        const int rounded = (value + (value < 0 ? -128 : 128)) / 256;
+        const int clipped = std::clamp(rounded, -128, 127);
+        output[i] = static_cast<uint8_t>(clipped) ^ (outputSigned ? 0 : 0x80);
+    }
+}
+
+#ifdef EASTWOOD_PCM_X86_TARGETS
+__attribute__((target("avx512f,avx512bw,avx2"), noinline))
+static void expand8To16Avx512(const uint8_t* input, uint8_t* output,
+                              std::size_t count, bool flipBias, bool bigEndian)
+{
+    while (count >= 32) {
+        auto bytes = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(input));
+        if (flipBias) bytes = _mm256_xor_si256(bytes, _mm256_set1_epi8(-128));
+        auto words = _mm512_cvtepu8_epi16(bytes);
+        if (!bigEndian) words = _mm512_slli_epi16(words, 8);
+        _mm512_storeu_si512(output, words);
+        input += 32; output += 64; count -= 32;
+    }
+    expand8To16Scalar(input, output, count, flipBias, bigEndian);
+}
+
+__attribute__((target("avx512f,avx512bw,avx2"), noinline))
+static void shrink16To8Avx512(const uint8_t* input, uint8_t* output,
+                              std::size_t count, bool bigEndian,
+                              bool inputSigned, bool outputSigned)
+{
+    const __m512i plus = _mm512_set1_epi32(128);
+    const __m512i minus = _mm512_set1_epi32(-128);
+    const __m512i correction = _mm512_set1_epi32(255);
+    while (count >= 16) {
+        auto words = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(input));
+        if (bigEndian)
+            words = _mm256_or_si256(_mm256_slli_epi16(words, 8), _mm256_srli_epi16(words, 8));
+        if (!inputSigned)
+            words = _mm256_xor_si256(words, _mm256_set1_epi16(static_cast<int16_t>(0x8000)));
+        const auto values = _mm512_cvtepi16_epi32(words);
+        const auto negative = _mm512_srai_epi32(values, 31);
+        const auto rounding = _mm512_or_si512(_mm512_and_si512(negative, minus),
+                                               _mm512_andnot_si512(negative, plus));
+        const auto adjusted = _mm512_add_epi32(values, rounding);
+        const auto quot = _mm512_srai_epi32(
+            _mm512_add_epi32(adjusted, _mm512_and_si512(_mm512_srai_epi32(adjusted, 31), correction)), 8);
+        auto packed = _mm512_cvtsepi32_epi8(quot);
+        if (!outputSigned) packed = _mm_xor_si128(packed, _mm_set1_epi8(-128));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(output), packed);
+        input += 32; output += 16; count -= 16;
+    }
+    shrink16To8Scalar(input, output, count, bigEndian, inputSigned, outputSigned);
+}
+#endif
+
+static inline void expand8To16(const uint8_t* input, uint8_t* output,
+                               std::size_t count, bool flipBias, bool bigEndian)
+{
+#ifdef EASTWOOD_PCM_X86_TARGETS
+    if (selectedBackend() == Backend::avx512 && count >= 32)
+        return expand8To16Avx512(input, output, count, flipBias, bigEndian);
+#endif
+    expand8To16Scalar(input, output, count, flipBias, bigEndian);
+}
+
+static inline void shrink16To8(const uint8_t* input, uint8_t* output,
+                               std::size_t count, bool bigEndian,
+                               bool inputSigned, bool outputSigned)
+{
+#ifdef EASTWOOD_PCM_X86_TARGETS
+    if (selectedBackend() == Backend::avx512 && count >= 16)
+        return shrink16To8Avx512(input, output, count, bigEndian, inputSigned, outputSigned);
+#endif
+    shrink16To8Scalar(input, output, count, bigEndian, inputSigned, outputSigned);
 }
 
 static inline void bias8(const uint8_t* input, uint8_t* output, std::size_t count)
