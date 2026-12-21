@@ -256,3 +256,8 @@ if(LIBEASTWOOD_BUILD_BENCHMARKS)
     format40_literal_benchmark.cpp format40_prior_reference.cpp)
   target_link_libraries(eastwood-format40-literal-benchmark PRIVATE eastwood)
 endif()
+
+# Validate bounded exception formatting and null-location callers.
+add_executable(eastwood-exception-safety-test exception_test.cpp)
+target_link_libraries(eastwood-exception-safety-test PRIVATE eastwood)
+add_test(NAME exception-format-safety COMMAND eastwood-exception-safety-test)

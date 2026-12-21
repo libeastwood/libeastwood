@@ -18,8 +18,8 @@ enum logLevel
 
 class Exception {
     public:
-       Exception(logLevel level, const char *location, const std::string& message) : _level(level), _location(std::move(location)), _message(std::move(message)){}
-       Exception(logLevel level, const char *location, const std::string&& message) : _level(level), _location(std::move(std::string(location))), _message(std::move(message)) {}
+       Exception(logLevel level, const char *location, const std::string& message) : _level(level), _location(location ? location : ""), _message(std::move(message)){}
+       Exception(logLevel level, const char *location, const std::string&& message) : _level(level), _location(location ? location : ""), _message(std::move(message)) {}
 
        //Exception(logLevel level, char *location, const char* const message) : _level(level), _location(std::string(std::move(location))), _message(std::string(std::move(message))) {}
 
