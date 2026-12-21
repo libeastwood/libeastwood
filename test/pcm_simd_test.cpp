@@ -22,7 +22,7 @@ static void checkLayout(const uint8_t* input, std::size_t count, unsigned offset
 {
     for (uint8_t first : {uint8_t{0}, uint8_t{0x80}})
         for (uint8_t second : {uint8_t{0}, uint8_t{0x80}}) {
-            const auto size = count * 2 + offset + 32;
+            const auto size = count * 2 + offset + 64;
             std::vector<uint8_t> expected(size, 0xA5), actual(size, 0xA5);
             layout16Scalar<Swap>(input, expected.data() + offset, count, first, second);
             const auto check = [&](auto kernel) {
@@ -31,17 +31,28 @@ static void checkLayout(const uint8_t* input, std::size_t count, unsigned offset
                 require(actual == expected);
             };
             check(layout16<Swap>);
+#ifdef EASTWOOD_PCM_STD_SIMD
+            check(layout16Standard<Swap>);
+#endif
 #ifdef EASTWOOD_PCM_X86_TARGETS
             if (selectedBackend() != Backend::scalar) check(layout16Sse2<Swap>);
-            if (selectedBackend() == Backend::avx2) check(layout16Avx2<Swap>);
+            if (selectedBackend() == Backend::avx2 || selectedBackend() == Backend::avx512)
+                check(layout16Avx2<Swap>);
+            if (selectedBackend() == Backend::avx512) check(layout16Avx512<Swap>);
 #endif
         }
 }
 
 int main()
 {
+#ifdef EASTWOOD_PCM_REQUIRE_AVX512
+    require(selectedBackend() == Backend::avx512);
+#endif
+#ifdef EASTWOOD_PCM_STD_SIMD
+    std::cout << "C++26 std::simd backend enabled\n";
+#endif
     std::mt19937 rng(20261221);
-    for (unsigned offset = 0; offset < 32; ++offset) {
+    for (unsigned offset = 0; offset < 64; ++offset) {
         for (std::size_t count = 0; count <= 257; ++count) {
             // Input allocation ends at the final sample (ASan detects overreads).
             std::vector<uint8_t> input(2 * count + offset + (count == 0));
@@ -49,17 +60,25 @@ int main()
             const auto* source = input.data() + offset;
             checkLayout<false>(source, count, offset);
             checkLayout<true>(source, count, offset);
-            std::vector<uint8_t> expected(count + offset + 32, 0xA5), actual(expected);
-            bias8Scalar(source, expected.data() + offset, count);
+            std::vector<uint8_t> biasInput(count + offset + (count == 0));
+            for (auto& byte : biasInput) byte = static_cast<uint8_t>(rng());
+            const auto* biasSource = biasInput.data() + offset;
+            std::vector<uint8_t> expected(count + offset + 64, 0xA5), actual(expected);
+            bias8Scalar(biasSource, expected.data() + offset, count);
             const auto check = [&](auto kernel) {
                 std::fill(actual.begin(), actual.end(), 0xA5);
-                kernel(source, actual.data() + offset, count);
+                kernel(biasSource, actual.data() + offset, count);
                 require(actual == expected);
             };
             check(bias8);
+#ifdef EASTWOOD_PCM_STD_SIMD
+            check(bias8Standard);
+#endif
 #ifdef EASTWOOD_PCM_X86_TARGETS
             if (selectedBackend() != Backend::scalar) check(bias8Sse2);
-            if (selectedBackend() == Backend::avx2) check(bias8Avx2);
+            if (selectedBackend() == Backend::avx2 || selectedBackend() == Backend::avx512)
+                check(bias8Avx2);
+            if (selectedBackend() == Backend::avx512) check(bias8Avx512);
 #endif
         }
     }
