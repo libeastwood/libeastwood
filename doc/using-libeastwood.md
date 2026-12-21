@@ -124,3 +124,14 @@ benchmark (not a gameplay frame-rate test). Build with
 `./build/test/eastwood-format40-literal-benchmark`.
 The benchmark compares whole encoded streams before recording paired
 timings for five 320x200 synthetic XOR-delta patterns.
+
+## Dune II seeded terrain (optional GPL add-on)
+
+The Dune Legacy-derived seed algorithm cannot silently be relicensed to LGPL.
+The independent eastwood-dunemap static library is an optional
+GPL-2.0-or-later component and is not included in the default build.
+Configure with -DLIBEASTWOOD_BUILD_GPL_DUNEMAP=ON, link the separate
+eastwood-dunemap library, and include <eastwood/DuneMapSeed.h> to call
+eastwood::generateDune2Map(seed). It has no SDL dependency and returns
+all 4,096 tile words using independent PRNG state per call.
+Review GPL obligations before distributing software linked against it.

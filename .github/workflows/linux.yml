@@ -190,6 +190,23 @@ jobs:
           cmake --build build-clang --parallel 2
           ctest --test-dir build-clang --output-on-failure --no-tests=error
 
+  gpl-dunemap:
+    name: GPL Dune II map add-on (opt-in)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      CC: gcc-14
+      CXX: g++-14
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Build only the GPL add-on and verify historical terrain parity
+        run: |
+          cmake -S . -B build-gpl -DLIBEASTWOOD_BUILD_GPL_DUNEMAP=ON             -DLIBEASTWOOD_BUILD_PYTHON=OFF
+          cmake --build build-gpl --target eastwood-dunemap-test --parallel 2
+          ctest --test-dir build-gpl -R dune-map-seed-parity --output-on-failure
+
   arm64:
     name: GNU++26 ARM64 (Scale2x NEON)
     runs-on: ubuntu-24.04-arm
