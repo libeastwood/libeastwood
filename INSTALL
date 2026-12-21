@@ -153,3 +153,27 @@ configuration and output outside the source tree:
 The regular Linux Release CI build is configured from the unpacked CPack
 archive. It tests that archive's native and Python suites, the installed
 CLI, and separately built consumers of the installed library.
+
+PCM throughput benchmarks (optional)
+------------------------------------
+
+Build the standalone benchmark without the library's audio dependencies:
+
+    cmake -S benchmark -B build-bench -DCMAKE_BUILD_TYPE=Release
+    cmake --build build-bench
+    ./build-bench/eastwood-pcm-bench > pcm-results.csv
+
+Alternatively configure the full project with
+-DLIBEASTWOOD_BUILD_BENCHMARKS=ON and build eastwood-pcm-bench.
+The standalone build also accepts -DLIBEASTWOOD_USE_CPUINFO=ON and
+-DLIBEASTWOOD_BENCH_REQUIRE_STD_SIMD=ON (the latter fails if unavailable).
+Use --quick for a short smoke run. Results report median, minimum and
+maximum payload GiB/s over repeated measurements of bias8 and layout16
+with byte swapping and sign bias, unaligned buffers and scalar tails.
+The reference kernel may itself be auto-vectorized by the compiler.
+Only runtime-supported intrinsic backends are exercised; stdsimd is
+included when available. All backends are checked for bit-exact parity.
+Throughput counts input bytes once, not total read-plus-write traffic.
+Compare runs on the same hardware, compiler, flags and operating
+conditions; shared CI runners are not stable performance baselines.
+Benchmarks are not part of the default build or timed CTest suite.
