@@ -189,6 +189,24 @@ SIMD effectiveness depends on the amount and size of uniform regions;
 random or highly detailed indexed artwork may not benefit. No change to
 the scaler's public API, format or palette conversion is required.
 
+Format80 encoding can accelerate long same-byte runs with bounded
+AVX2 or AVX-512BW comparisons on supported x86 CPUs. The exact existing
+packet choices, match search, dictionary order and fallback remain
+unchanged. A short scalar probe avoids wide loads on short runs.
+Source files are read only within their declared spans.
+
+The previous Format80 encoder is preserved independently in
+test/format80_scalar_reference.cpp. Tests compare entire compressed
+byte streams across run boundaries, offsets, random input and long runs.
+With LIBEASTWOOD_BUILD_BENCHMARKS=ON, the complete encoding benchmark
+is available as:
+
+    ./build-bench/test/eastwood-format80-benchmark
+
+Report performance separately for flat areas, long runs, tiles,
+repeated rows and noise: gains on uniform input do not imply faster
+encoding of arbitrary textures. Public API/ABI and format are unchanged.
+
 On Windows, the CI-supported toolchain is MSYS2 UCRT64 with its GCC, CMake,
 Ninja, Python and libsamplerate packages. Configure and install using that
 toolchain; the DLL and command launcher go into the install prefix's bin
