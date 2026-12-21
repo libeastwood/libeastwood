@@ -27,6 +27,7 @@ SOFTWARE.
 
 #include "eastwood/Palette.h"
 #include "eastwood/Exception.h"
+#include "SuperXbrKernels.h"
 
 #include <algorithm>
 #include <array>
@@ -73,12 +74,6 @@ int edge(const Block& samples)
 template<const Weights& weights, int weight>
 Pixel interpolate(const Block& samples, const Block& limits)
 {
-    // If the clamp window is one color, neither the edge direction nor
-    // the surrounding samples can change the clamped result.
-    const auto& center = limits[1][1];
-    if (center == limits[1][2] && center == limits[2][1] && center == limits[2][2])
-        return center;
-
     // Decimal coefficients represented exactly for stable edge ties and rounding.
     constexpr int unit = 1'000'000;
     const bool rising = edge<weights>(samples) <= 0;
@@ -148,17 +143,31 @@ void superXbrScale2x(const uint8_t* source, uint8_t* dest, int width, int height
     // Seed the grid and interpolate the center of each source cell.
     for (int y = 0; y < height; ++y)
         for (int x = 0; x < width; ++x) {
-            const auto block = gather([&](int i, int j) { return readInput(x + i, y + j); });
-            const auto& center = block[1][1];
+            const auto center = readInput(x, y);
             write(2*x, 2*y, center);
             write(2*x + 1, 2*y, center);
             write(2*x, 2*y + 1, center);
-            write(2*x + 1, 2*y + 1, interpolate<diagonalWeights, diagonalWeight>(block, block));
+            if (center == readInput(x + 1, y) && center == readInput(x, y + 1) &&
+                center == readInput(x + 1, y + 1)) {
+                write(2*x + 1, 2*y + 1, center);
+            } else {
+                const auto block = gather([&](int i, int j) { return readInput(x + i, y + j); });
+                write(2*x + 1, 2*y + 1, interpolate<diagonalWeights, diagonalWeight>(block, block));
+            }
         }
 
     // Fill the cross samples in reference order: the second sees the first.
     for (int y = 0; y < outHeight; y += 2)
         for (int x = 0; x < outWidth; x += 2) {
+            // Both outputs use the horizontal clamp, sampled before either
+            // write. Its four central pixels alone determine any flat pair.
+            const auto center = readOutput(x, y);
+            if (center == readOutput(x + 1, y - 1) && center == readOutput(x + 1, y + 1) &&
+                center == readOutput(x + 2, y)) {
+                write(x + 1, y, center);
+                write(x, y + 1, center);
+                continue;
+            }
             const auto horizontal = gather([&](int i, int j) {
                 return readOutput(x + i + j, y + i - j);
             });
@@ -170,11 +179,31 @@ void superXbrScale2x(const uint8_t* source, uint8_t* dest, int width, int height
             write(x, y + 1, interpolate<crossWeights, crossWeight>(vertical, horizontal));
         }
 
-    // Reverse traversal reproduces the reference's final in-place pass.
-    for (int y = outHeight - 1; y >= 0; --y)
-        for (int x = outWidth - 1; x >= 0; --x) {
-            const auto block = gather([&](int i, int j) { return readOutput(x + i - 1, y + j - 1); });
+    // A constant clamp that includes the pixel itself is a no-op. Only
+    // bypass such pixels. Every other write must feed the next window.
+    const auto backend = pcm::selectedBackend();
+    for (int y = outHeight - 1; y >= 0; --y) {
+        const uint8_t* rows[4];
+        for (int j = 0; j < 4; ++j)
+            rows[j] = dest + posOut(0, std::clamp(y + j - 2, 0, outHeight - 1));
+        for (int x = outWidth - 1; x >= 0;) {
+            const auto bytes = 3 * (x + 1);
+            const int skip = superxbr::flatTail(rows[2] + bytes, rows[1] + bytes, bytes, backend);
+            if (skip) {
+                x -= skip;
+                continue;
+            }
+            Block block;
+            for (int i = 0; i < 4; ++i) {
+                const auto offset = 3 * std::clamp(x + i - 2, 0, outWidth - 1);
+                for (int j = 0; j < 4; ++j) {
+                    const auto* p = rows[j] + offset;
+                    block[i][j] = {p[0], p[1], p[2]};
+                }
+            }
             write(x, y, interpolate<diagonalWeights, diagonalWeight>(block, block));
+            --x;
         }
+    }
 }
 }

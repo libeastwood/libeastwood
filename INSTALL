@@ -189,11 +189,11 @@ SIMD effectiveness depends on the amount and size of uniform regions;
 random or highly detailed indexed artwork may not benefit. No change to
 the scaler's public API, format or palette conversion is required.
 
-Format80 encoding can accelerate long same-byte runs with bounded
-AVX2 or AVX-512BW comparisons on supported x86 CPUs. The exact existing
-packet choices, match search, dictionary order and fallback remain
-unchanged. A short scalar probe avoids wide loads on short runs.
-Source files are read only within their declared spans.
+Format80 uses bounded AVX2 or AVX-512BW comparisons for same-byte
+runs, literal boundaries and backreference lengths on supported x86 CPUs.
+Long fills retain the oldest candidate, the last 16 reachable triples
+and the two crossing positions. Packet choices and tie rules are
+unchanged. All reads stay within the input span.
 
 The previous Format80 encoder is preserved independently in
 test/format80_scalar_reference.cpp. Tests compare entire compressed

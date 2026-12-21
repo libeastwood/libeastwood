@@ -16,8 +16,8 @@ namespace eastwood {
 [[nodiscard]] std::vector<uint8_t> encodeFormat40(std::span<const uint8_t> previous,
                                                   std::span<const uint8_t> next);
 
-// Return a raw, self-terminating Format80 (LCW) stream. This encoder uses
-// literal blocks and byte runs; it does not search for backreferences.
+// Return a raw, self-terminating Format80 (LCW) stream. Keep the literal
+// and fill encoding unless backreferences produce a smaller stream.
 [[nodiscard]] std::vector<uint8_t> encodeFormat80(std::span<const uint8_t> bytes);
 
 } // namespace eastwood

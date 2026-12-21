@@ -83,7 +83,7 @@ int main()
 {
     constexpr std::array widths{
         1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17,
-        31, 32, 33, 63, 64, 65, 128
+        31, 32, 33, 63, 64, 65, 100, 128
     };
     constexpr std::array heights{1, 2, 3, 8, 17};
     constexpr std::array offsets{0u, 1u, 7u};

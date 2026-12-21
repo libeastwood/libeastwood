@@ -54,22 +54,17 @@ jobs:
           cmake --build build --parallel 2
           ctest --test-dir build --output-on-failure --no-tests=error
 
-      - name: Benchmark indexed and RGB24 HQ4x flat-region scaling
+      - name: Benchmark whole graphics operations on the same runner
         run: |
-          printf '%s\n' '### HQ4x scalar vs SIMD (synthetic inputs)' '```text' >> "$GITHUB_STEP_SUMMARY"
-          ./build/test/eastwood-hq4x-benchmark | tee -a "$GITHUB_STEP_SUMMARY"
-          printf '%s\n' '```' >> "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          for name in hq4x mmpx format80; do
+            printf '%s\n' "### $name benchmark (synthetic inputs)" '```text' >> "$GITHUB_STEP_SUMMARY"
+            "./build/test/eastwood-$name-benchmark" | tee -a "$GITHUB_STEP_SUMMARY"
+            printf '%s\n' '```' >> "$GITHUB_STEP_SUMMARY"
+          done
 
-      - name: Benchmark scalar and SIMD MMPX on the same runner
-        run: |
-          printf '%s\n' '### MMPX scalar vs SIMD (synthetic inputs)' '```text' >> "$GITHUB_STEP_SUMMARY"
-          ./build/test/eastwood-mmpx-benchmark | tee -a "$GITHUB_STEP_SUMMARY"
-          printf '%s\n' '```' >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Benchmark full Format80 encoder
-        run: |
-          printf '%s\n' '### Format80 scalar vs SIMD (synthetic inputs)' '```text' >> "$GITHUB_STEP_SUMMARY"
-          ./build/test/eastwood-format80-benchmark | tee -a "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' '### Format80 and Super-xBR on synthetic and repository inputs' '```text' >> "$GITHUB_STEP_SUMMARY"
+          ./build/test/eastwood-graphics-benchmark test | tee -a "$GITHUB_STEP_SUMMARY"
           printf '%s\n' '```' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Test the installed CLI outside the source tree
@@ -271,8 +266,6 @@ jobs:
           g++ -std=gnu++26 -O3 -Wall -Wextra -DEASTWOOD_PCM_STD_SIMD=1 test/pcm_benchmark.cpp -o /tmp/pcm-benchmark
           g++ -std=gnu++26 -O3 -Wall -Wextra -DEASTWOOD_PCM_STD_SIMD=1 test/vqp_benchmark.cpp -o /tmp/vqp-benchmark
           g++ -std=gnu++26 -O3 -Wall -Wextra -DEASTWOOD_PCM_STD_SIMD=1 test/pcm_mix_benchmark.cpp -o /tmp/pcm-mix-benchmark
-          # GraphicsCompression has no external dependencies; compile and
-          # test exact Format40 byte streams with GCC 16 standard SIMD enabled.
           # HQ4x uses AVX2/AVX-512 only for blocks whose 3x3 RGB/YUV
           # sample neighbourhoods are identical, and leaves the original
           # FFmpeg-derived interpolation cascade untouched.
@@ -313,6 +306,16 @@ jobs:
             test/format80_simd_test.cpp test/format80_scalar_reference.cpp src/GraphicsCompression.cpp \
             -o /tmp/format80-simd-san
           /tmp/format80-simd-san
+          # Exercise the standard SIMD path even on hosts with AVX2.
+          graphics_sources="test/graphics_parity_test.cpp test/format80_scalar_reference.cpp
+            test/superxbr_reference.cpp src/GraphicsCompression.cpp src/scaler/superxbr.cpp
+            src/Palette.cpp src/Exception.cpp"
+          g++ -std=gnu++26 -O3 -Wall -Wextra -Werror -DEASTWOOD_PCM_STD_SIMD=1 -Iinclude \
+            $graphics_sources -o /tmp/graphics-parity
+          /tmp/graphics-parity
+          g++ -std=gnu++26 -O1 -fsanitize=address,undefined -fno-sanitize-recover=all \
+            -DEASTWOOD_PCM_STD_SIMD=1 -Iinclude $graphics_sources -o /tmp/graphics-parity-san
+          /tmp/graphics-parity-san
           g++ -std=gnu++26 -O3 -Wall -Wextra -Werror -DEASTWOOD_PCM_STD_SIMD=1 -Iinclude test/graphics_scan_test.cpp src/GraphicsCompression.cpp -o /tmp/graphics-scan-test
           /tmp/graphics-scan-test
           g++ -std=gnu++26 -O3 -Wall -Wextra -Werror -DEASTWOOD_PCM_STD_SIMD=1 test/graphics_scan_benchmark.cpp -o /tmp/graphics-scan-benchmark

@@ -113,7 +113,53 @@ static std::size_t xorPrefixAvx512(const uint8_t* previous, const uint8_t* next,
     return matched + xorPrefixAvx2(previous + matched, next + matched,
                                    delta, count - matched);
 }
+
+// Bits i..i+2 are set together exactly when bytes i..i+3 form a fill.
+// Joining the masks before testing triples covers the AVX2 lane boundary.
+__attribute__((target("avx2"), noinline))
+static uint64_t adjacentMaskAvx2(const uint8_t* p) noexcept
+{
+    const auto a = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(p));
+    const auto b = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(p + 1));
+    const auto c = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(p + 32));
+    const auto d = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(p + 33));
+    const auto low = static_cast<uint32_t>(_mm256_movemask_epi8(_mm256_cmpeq_epi8(a, b)));
+    const auto high = static_cast<uint32_t>(_mm256_movemask_epi8(_mm256_cmpeq_epi8(c, d)));
+    return low | (uint64_t{high} << 32);
+}
+
+__attribute__((target("avx512f,avx512bw"), noinline))
+static uint64_t adjacentMaskAvx512(const uint8_t* p) noexcept
+{
+    return _mm512_cmpeq_epi8_mask(_mm512_loadu_si512(p), _mm512_loadu_si512(p + 1));
+}
 #endif
+
+// The first literal byte is known. With 65 bytes after it, a single
+// 64-bit mask tests all 62 remaining starts in a Format80 literal block.
+static inline std::size_t literalLength(const uint8_t* p, std::size_t remaining,
+                                        Backend backend) noexcept
+{
+    constexpr std::size_t limit = 63;
+#ifdef EASTWOOD_PCM_X86_TARGETS
+    if (remaining >= 66 && backend != Backend::scalar) {
+        const auto mask = backend == Backend::avx512 ? adjacentMaskAvx512(p + 1)
+                                                     : adjacentMaskAvx2(p + 1);
+        const auto starts = mask & (mask >> 1) & (mask >> 2);
+        return starts ? 1 + std::countr_zero(starts) : limit;
+    }
+#else
+    (void)backend;
+#endif
+    std::size_t length = 1;
+    while (length < limit && length < remaining) {
+        if (remaining - length >= 4 && p[length] == p[length + 1] &&
+            p[length] == p[length + 2] && p[length] == p[length + 3])
+            break;
+        ++length;
+    }
+    return length;
+}
 
 inline std::size_t differingPrefix(const uint8_t* previous, const uint8_t* next,
                                    std::size_t end, Backend backend) noexcept
