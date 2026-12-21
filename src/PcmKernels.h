@@ -10,7 +10,11 @@
 
 #if __has_include(<simd>) && __cplusplus > 202302L
 #include <simd>
-#if defined(__cpp_lib_simd) && __cpp_lib_simd >= 202411L
+// GCC 16 implements the subset used here but deliberately withholds
+// the public feature-test macro until the entire standard is supported.
+// Its own <simd> header gates the implementation on __glibcxx_simd.
+#if (defined(__cpp_lib_simd) && __cpp_lib_simd >= 202411L) || \
+    (defined(__glibcxx_simd) && __glibcxx_simd >= 202506L)
 #define EASTWOOD_PCM_STD_SIMD 1
 #endif
 #endif
