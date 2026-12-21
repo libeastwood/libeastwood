@@ -1,0 +1,34 @@
+name: PCM benchmark
+on:
+  pull_request:
+    paths:
+      - 'benchmark/**'
+      - 'src/PcmKernels.h'
+      - 'CMakeLists.txt'
+      - '.github/workflows/pcm-benchmark.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    name: GCC 16 PCM throughput
+    runs-on: ubuntu-24.04
+    container: gcc:16
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Measure standard SIMD and runtime backends
+        run: |
+          g++ -std=gnu++26 -O3 -Wall -Wextra -Werror -DEASTWOOD_PCM_REQUIRE_STD_SIMD benchmark/pcm_bench.cpp -o /tmp/pcm-bench
+          mkdir -p benchmark-results
+          g++ --version > benchmark-results/environment.txt
+          cat /proc/cpuinfo >> benchmark-results/environment.txt
+          /tmp/pcm-bench > benchmark-results/pcm.csv
+          cat benchmark-results/pcm.csv
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gcc16-pcm-benchmark
+          path: benchmark-results/
+          if-no-files-found: error
