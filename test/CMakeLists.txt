@@ -111,6 +111,15 @@ add_executable(eastwood-superxbr-test superxbr_test.cpp)
 target_link_libraries(eastwood-superxbr-test PRIVATE eastwood)
 add_test(NAME superxbr-rgb COMMAND eastwood-superxbr-test)
 
+add_executable(eastwood-superxbr-simd-test superxbr_simd_test.cpp superxbr_scalar_reference.cpp)
+target_link_libraries(eastwood-superxbr-simd-test PRIVATE eastwood)
+add_test(NAME superxbr-simd-bitexact COMMAND eastwood-superxbr-simd-test)
+if(LIBEASTWOOD_BUILD_BENCHMARKS)
+  add_executable(eastwood-superxbr-benchmark superxbr_benchmark.cpp superxbr_scalar_reference.cpp)
+  target_link_libraries(eastwood-superxbr-benchmark PRIVATE eastwood)
+endif()
+
+
 add_executable(eastwood-shp-test shp_test.cpp)
 target_link_libraries(eastwood-shp-test PRIVATE eastwood)
 add_test(NAME shp-shared-frames COMMAND eastwood-shp-test "${CMAKE_CURRENT_SOURCE_DIR}/einstein.shp")
