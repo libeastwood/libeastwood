@@ -9,5 +9,5 @@ Version: @PROJECT_VERSION@
 URL: https://launchpad.net/doonlunacy
 Cflags: -I${includedir}
 Libs: -L${libdir} -leastwood
-Requires.private: samplerate
+Requires.private: samplerate@LIBEASTWOOD_CPUINFO_PC@
 
