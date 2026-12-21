@@ -138,6 +138,21 @@ These benchmarks measure *kernels*, not whole-game frame rates. Their
 relative speeds depend on the CPU, input size, cache and clock behavior.
 Keep the independent parity tests enabled before accepting new kernels.
 
+Format40 graphics-delta encoding also uses runtime-selected AVX2/AVX-512BW
+scanners for equal trailing bytes and repeated XOR-delta runs. Only the scan
+is vectorized; the command decisions and encoded byte stream remain
+identical to the original scalar implementation. The unchanged-byte and
+XOR-run scanners use guarded unaligned loads, short scalar tails, and
+the same OS-safe feature dispatch as PCM. This helps WSA delta encoding
+without changing the decoder or file format.
+
+The independent Format40 regression test compares full compressed streams
+against a preserved scalar encoder on random patterns, sparse changes and
+run-boundary cases. To measure scanner throughput (hot-cache microbenchmark,
+not gameplay FPS), configure with LIBEASTWOOD_BUILD_BENCHMARKS=ON and run:
+
+    ./build-bench/test/eastwood-graphics-scan-benchmark
+
 On Windows, the CI-supported toolchain is MSYS2 UCRT64 with its GCC, CMake,
 Ninja, Python and libsamplerate packages. Configure and install using that
 toolchain; the DLL and command launcher go into the install prefix's bin
