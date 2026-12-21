@@ -13,6 +13,7 @@
 
 #include "eastwood/Exception.h"
 #include "PcmKernels.h"
+#include "PcmMixKernels.h"
 
 namespace eastwood {
 
@@ -229,13 +230,31 @@ Sound Sound::getResampled(uint8_t channels, uint32_t frequency, AudioFormat form
                     pcm::layout16<true>(input, output.get(), count, firstMask, secondMask);
             }
         } else if (inputBytes == 1) {
-            convertPcm<1,2>(input, output.get(), count, in, out);
+            pcm::expand8To16(input, output.get(), count,
+                             in.signedPcm != out.signedPcm, out.highByte == 0);
         } else {
-            convertPcm<2,1>(input, output.get(), count, in, out);
+            pcm::shrink16To8(input, output.get(), count,
+                             in.highByte == 0, in.signedPcm, out.signedPcm);
         }
         Sound result(static_cast<uint32_t>(size), output.get(), channels, frequency, format);
         output.release();
         return result;
+    }
+
+    if (_frequency == frequency && _channels == 2 && channels == 1) {
+        // Centered 8/16-bit PCM samples are exactly representable as binary32
+        // after scaling by 2^-7 or 2^-15. Their sum and half are also exact.
+        // Preserve the float path's lround ties-away-from-zero behavior using
+        // exact integer arithmetic and a vectorized AVX-512 implementation.
+        const auto size = inputFrames * outputBytes;
+        auto output = std::make_unique_for_overwrite<uint8_t[]>(size);
+        const auto in = encoding(_format), out = encoding(format);
+        pcm::mixStereo(input, output.get(), inputFrames,
+                       inputBytes == 2, in.highByte == 0, in.signedPcm,
+                       outputBytes == 2, out.highByte == 0, out.signedPcm);
+        Sound sound(static_cast<uint32_t>(size), output.get(), 1, frequency, format);
+        output.release();
+        return sound;
     }
 
     std::vector<float> inputFloats(inputFrames * channels);
