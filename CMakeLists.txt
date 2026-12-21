@@ -80,6 +80,26 @@ if(LIBEASTWOOD_USE_CPUINFO)
   set(LIBEASTWOOD_CPUINFO_PC " libcpuinfo")
 endif()
 
+# Do not infer C++26 std::simd from vendor/version macros. Some GCC 16
+# libstdc++ snapshots expose the actual API without __cpp_lib_simd.
+# Compile the exact operations that libeastwood uses instead.
+include(CheckCXXSourceCompiles)
+check_cxx_source_compiles([=[
+  #include <simd>
+  #include <span>
+  #include <cstdint>
+  int main() {
+    using V = std::simd::vec<uint16_t>;
+    uint16_t src[256]{}, dst[256]{};
+    auto v = std::simd::unchecked_load<V>(std::span(src, 256));
+    std::simd::unchecked_store((v << 8) | (v >> 8), std::span(dst, 256));
+    return dst[0];
+  }
+]=] EASTWOOD_HAS_STD_SIMD)
+if(EASTWOOD_HAS_STD_SIMD)
+  message(STATUS "C++26 std::simd verified by compilation")
+endif()
+
 SET(LIBEASTWOOD_PC_PREFIX "${CMAKE_INSTALL_PREFIX}")
 SET(LIBEASTWOOD_PC_LIBDIR "${CMAKE_INSTALL_FULL_LIBDIR}")
 SET(LIBEASTWOOD_PC_INCLUDEDIR "${CMAKE_INSTALL_FULL_INCLUDEDIR}")
