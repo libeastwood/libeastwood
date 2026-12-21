@@ -66,6 +66,12 @@ jobs:
           ./build/test/eastwood-mmpx-benchmark | tee -a "$GITHUB_STEP_SUMMARY"
           printf '%s\n' '```' >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Benchmark full Format80 encoder
+        run: |
+          printf '%s\n' '### Format80 scalar vs SIMD (synthetic inputs)' '```text' >> "$GITHUB_STEP_SUMMARY"
+          ./build/test/eastwood-format80-benchmark | tee -a "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' '```' >> "$GITHUB_STEP_SUMMARY"
+
       - name: Test the installed CLI outside the source tree
         run: |
           cmake --install build
@@ -296,6 +302,17 @@ jobs:
             test/mmpx_simd_test.cpp test/mmpx_scalar_reference.cpp src/scaler/mmpx.cpp src/Palette.cpp \
             -o /tmp/mmpx-simd-san
           /tmp/mmpx-simd-san
+          # Compare complete Format80 byte streams to the original encoder,
+          # including tails, unaligned data and run-boundary conditions.
+          g++ -std=gnu++26 -O3 -Wall -Wextra -Werror -DEASTWOOD_PCM_STD_SIMD=1 -Iinclude \
+            test/format80_simd_test.cpp test/format80_scalar_reference.cpp src/GraphicsCompression.cpp \
+            -o /tmp/format80-simd-test
+          /tmp/format80-simd-test
+          g++ -std=gnu++26 -O1 -fsanitize=address,undefined -fno-sanitize-recover=all \
+            -DEASTWOOD_PCM_STD_SIMD=1 -Iinclude \
+            test/format80_simd_test.cpp test/format80_scalar_reference.cpp src/GraphicsCompression.cpp \
+            -o /tmp/format80-simd-san
+          /tmp/format80-simd-san
           g++ -std=gnu++26 -O3 -Wall -Wextra -Werror -DEASTWOOD_PCM_STD_SIMD=1 -Iinclude test/graphics_scan_test.cpp src/GraphicsCompression.cpp -o /tmp/graphics-scan-test
           /tmp/graphics-scan-test
           g++ -std=gnu++26 -O3 -Wall -Wextra -Werror -DEASTWOOD_PCM_STD_SIMD=1 test/graphics_scan_benchmark.cpp -o /tmp/graphics-scan-benchmark
