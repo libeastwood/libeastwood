@@ -82,6 +82,65 @@ int main()
 #endif
         }
     }
+    // Exhaust the entire 16-bit PCM domain. Compare the SIMD implementation
+    // against the original signed integer rounding (ties away from zero).
+    const std::size_t samples = 65536;
+    std::vector<uint8_t> src16(samples * 2 + 64), result8(samples + 64, 0x5A);
+    for (bool big : {false, true}) {
+        for (bool inSigned : {false, true}) {
+            for (bool outSigned : {false, true}) {
+                for (unsigned i = 0; i < samples; ++i) {
+                    src16[2 * i + (big ? 0 : 1)] = static_cast<uint8_t>(i >> 8);
+                    src16[2 * i + (big ? 1 : 0)] = static_cast<uint8_t>(i);
+                }
+                shrink16To8(src16.data(), result8.data() + 3, samples,
+                            big, inSigned, outSigned);
+                for (unsigned i = 0; i < samples; ++i) {
+                    int value = static_cast<int>(i);
+                    if (!inSigned) value -= 32768;
+                    else if (value >= 32768) value -= 65536;
+                    value = (value + (value < 0 ? -128 : 128)) / 256;
+                    value = std::clamp(value, -128, 127);
+                    const uint8_t expected = static_cast<uint8_t>(
+                        value + (outSigned ? 0 : 128));
+                    require(result8[i + 3] == expected);
+                }
+#ifdef EASTWOOD_PCM_X86_TARGETS
+                if (selectedBackend() == Backend::avx512) {
+                    std::fill(result8.begin(), result8.end(), 0x5A);
+                    shrink16To8Avx512(src16.data(), result8.data() + 3, samples,
+                                       big, inSigned, outSigned);
+                    for (unsigned i = 0; i < samples; ++i) {
+                        int value = static_cast<int>(i);
+                        if (!inSigned) value -= 32768;
+                        else if (value >= 32768) value -= 65536;
+                        value = (value + (value < 0 ? -128 : 128)) / 256;
+                        const auto expected = static_cast<uint8_t>(
+                            std::clamp(value, -128, 127) + (outSigned ? 0 : 128));
+                        require(result8[i + 3] == expected);
+                    }
+                }
+#endif
+            }
+        }
+    }
+    for (bool inputSigned : {false, true})
+        for (bool outputSigned : {false, true})
+            for (bool big : {false, true}) {
+                std::vector<uint8_t> src(256 + 64), dst(512 + 64, 0xA5);
+                for (unsigned i = 0; i < 256; ++i) src[i] = static_cast<uint8_t>(i);
+                expand8To16(src.data(), dst.data() + 3, 256,
+                            inputSigned != outputSigned, big);
+                for (unsigned i = 0; i < 256; ++i) {
+                    int sample = static_cast<int>(i);
+                    if (inputSigned && sample >= 128) sample -= 256;
+                    if (!inputSigned) sample -= 128;
+                    int word = sample * 256 + (outputSigned ? 0 : 32768);
+                    const auto high = static_cast<uint8_t>(word >> 8);
+                    require(dst[3 + 2 * i + (big ? 0 : 1)] == high);
+                    require(dst[3 + 2 * i + (big ? 1 : 0)] == 0);
+                }
+            }
     constexpr auto max = std::numeric_limits<uint32_t>::max();
     static_assert(ceilResampleFrames(0, 44100, 48000) == 0);
     static_assert(ceilResampleFrames(44100, 44100, 48000) == 48000);
