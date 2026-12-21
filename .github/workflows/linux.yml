@@ -240,7 +240,15 @@ jobs:
       - name: Compile and exercise the mandatory standard SIMD backend
         run: |
           g++ --version
-          g++ -std=gnu++26 -O3 -Wall -Wextra -DEASTWOOD_PCM_REQUIRE_STD_SIMD test/pcm_simd_test.cpp -o /tmp/pcm-stdsimd
+          # Require the actual C++26 implementation, rather than assuming
+          # GCC 16 publishes the final __cpp_lib_simd feature-test macro.
+          g++ -std=gnu++26 -O3 -Wall -Wextra -Werror -DEASTWOOD_PCM_STD_SIMD=1 -DEASTWOOD_PCM_REQUIRE_STD_SIMD=1 test/pcm_simd_test.cpp -o /tmp/pcm-stdsimd
           /tmp/pcm-stdsimd
-          g++ -std=gnu++26 -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -DEASTWOOD_PCM_REQUIRE_STD_SIMD test/pcm_simd_test.cpp -o /tmp/pcm-stdsimd-san
+          g++ -std=gnu++26 -O3 -Wall -Wextra -Werror -DEASTWOOD_PCM_STD_SIMD=1 test/vqp_simd_test.cpp -o /tmp/vqp-stdsimd
+          /tmp/vqp-stdsimd
+          g++ -std=gnu++26 -O3 -Wall -Wextra -Werror -DEASTWOOD_PCM_STD_SIMD=1 test/pcm_mix_test.cpp -o /tmp/pcm-mix-stdsimd
+          /tmp/pcm-mix-stdsimd
+          g++ -std=gnu++26 -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -DEASTWOOD_PCM_STD_SIMD=1 test/pcm_simd_test.cpp -o /tmp/pcm-stdsimd-san
           /tmp/pcm-stdsimd-san
+          g++ -std=gnu++26 -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -DEASTWOOD_PCM_STD_SIMD=1 test/vqp_simd_test.cpp -o /tmp/vqp-stdsimd-san
+          /tmp/vqp-stdsimd-san
