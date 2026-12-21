@@ -103,11 +103,34 @@ std::vector<uint8_t> encodeFormat40(std::span<const uint8_t> previous,
 
 namespace {
 
-std::vector<uint8_t> encodeFormat80Literal(std::span<const uint8_t> bytes)
+// Format80 reads from immutable input, so equal spans may overlap.
+// Keep fixed-size comparisons for long matches on other architectures.
+std::size_t equalPrefix(const uint8_t* a, const uint8_t* b, std::size_t count,
+                        graphics_scan::Backend backend)
+{
+    if (backend != graphics_scan::Backend::scalar)
+        return graphics_scan::xorPrefix(a, b, 0, count, backend);
+
+    std::size_t n = 0;
+    while (count - n >= 16 && std::memcmp(a + n, b + n, 16) == 0)
+        n += 16;
+    while (n < count && a[n] == b[n])
+        ++n;
+    return n;
+}
+
+// Four equal bytes are already known. Count equal adjacent pairs so that
+// even an overlapping span stops at exactly the first different byte.
+std::size_t runLength(const uint8_t* start, std::size_t limit, graphics_scan::Backend backend)
+{
+    return 4 + equalPrefix(start + 3, start + 4, limit - 4, backend);
+}
+
+std::vector<uint8_t> encodeFormat80Literal(std::span<const uint8_t> bytes,
+                                           graphics_scan::Backend backend)
 {
     constexpr std::size_t minimumRun = 4;
     constexpr std::size_t maximumRun = 65535;
-    constexpr std::size_t maximumLiteral = 63;
 
     const auto startsRun = [&](std::size_t pos) {
         return bytes.size() - pos >= minimumRun &&
@@ -121,19 +144,15 @@ std::vector<uint8_t> encodeFormat80Literal(std::span<const uint8_t> bytes)
         const auto start = pos;
         if (startsRun(pos)) {
             const auto value = bytes[pos];
-            const auto limit = pos + std::min(maximumRun, bytes.size() - pos);
-            pos += minimumRun;
-            while (pos < limit && bytes[pos] == value)
-                ++pos;
-            const auto count = pos - start;
+            const auto count = runLength(bytes.data() + pos,
+                                         std::min(maximumRun, bytes.size() - pos), backend);
+            pos += count;
             encoded.push_back(0xfe);
             encoded.push_back(static_cast<uint8_t>(count & 0xff));
             encoded.push_back(static_cast<uint8_t>(count >> 8));
             encoded.push_back(value);
         } else {
-            do {
-                ++pos;
-            } while (pos - start < maximumLiteral && pos < bytes.size() && !startsRun(pos));
+            pos += graphics_scan::literalLength(bytes.data() + pos, bytes.size() - pos, backend);
             const auto literals = bytes.subspan(start, pos - start);
             encoded.push_back(static_cast<uint8_t>(0x80 | literals.size()));
             encoded.insert(encoded.end(), literals.begin(), literals.end());
@@ -152,8 +171,10 @@ std::vector<uint8_t> encodeFormat80(std::span<const uint8_t> bytes)
     constexpr std::size_t maxLiteral = 63;
     constexpr std::size_t missing = std::numeric_limits<std::size_t>::max();
     constexpr std::size_t historySize = maxDistance + 1;
+    constexpr unsigned maxProbes = 16;
 
-    auto baseline = encodeFormat80Literal(bytes);
+    const auto backend = graphics_scan::selectedBackend();
+    auto baseline = encodeFormat80Literal(bytes, backend);
     // A few bytes of potential savings do not justify a hash table.
     if (baseline.size() < 16)
         return baseline;
@@ -200,9 +221,7 @@ std::vector<uint8_t> encodeFormat80(std::span<const uint8_t> bytes)
         std::size_t indexedSlot = missing;
         if (maxLength >= 4 && bytes[pos] == bytes[pos + 1] &&
             bytes[pos] == bytes[pos + 2] && bytes[pos] == bytes[pos + 3]) {
-            length = 4;
-            while (length < maxLength && bytes[pos + length] == bytes[pos])
-                ++length;
+            length = runLength(bytes.data() + pos, maxLength, backend);
             flush(pos);
             encoded.push_back(0xfe);
             word(length);
@@ -220,17 +239,9 @@ std::vector<uint8_t> encodeFormat80(std::span<const uint8_t> bytes)
                 // Check that a collision has the same three-byte prefix.
                 if (matchLimit < 3 || prefix(candidate) != key)
                     return;
-                std::size_t match = 3;
-                const auto* target = bytes.data() + pos;
-                const auto* source = bytes.data() + candidate;
-                // Long matches are common on repeated graphic rows. Fixed-size
-                // comparisons let the compiler use wide loads without overread.
-                constexpr std::size_t block = 16;
-                while (matchLimit - match >= block &&
-                       std::memcmp(source + match, target + match, block) == 0)
-                    match += block;
-                while (match < matchLimit && source[match] == target[match])
-                    ++match;
+                const auto match = 3 + equalPrefix(
+                    bytes.data() + candidate + 3, bytes.data() + pos + 3,
+                    matchLimit - 3, backend);
                 const auto offer = [&](std::size_t size, std::size_t commandBytes) {
                     if (size > commandBytes && size - commandBytes > saving) {
                         length = size;
@@ -251,7 +262,7 @@ std::vector<uint8_t> encodeFormat80(std::span<const uint8_t> bytes)
             auto candidate = head[id];
             // The ring has one entry per recent position. Do not follow a
             // link after that entry may have been overwritten.
-            for (unsigned steps = 0; steps < 16 && candidate != missing &&
+            for (unsigned steps = 0; steps < maxProbes && candidate != missing &&
                                      pos - candidate <= maxDistance; ++steps) {
                 consider(candidate);
                 if (length == maxLength)
@@ -284,9 +295,21 @@ std::vector<uint8_t> encodeFormat80(std::span<const uint8_t> bytes)
         // No subsequent command can use the dictionary after the final one.
         if (next == bytes.size())
             break;
-        // Short probes already calculated this slot.
-        if (indexedSlot != missing)
+        if (indexedSlot != missing) {
             index(pos++, indexedSlot);
+        } else if (length >= 4) {
+            // A fill has length-2 identical triples. Preserve the oldest
+            // absolute candidate and the last maxProbes entries. Any earlier
+            // triple is unreachable within the lookup budget, even when
+            // this bucket also holds collisions. Index the two crossing
+            // triples below, since they may have different keys.
+            const auto id = slot(prefix(pos));
+            index(pos++, id);
+            if (length > maxProbes + 2)
+                pos = next - maxProbes - 2;
+            for (; pos < next - 2; ++pos)
+                index(pos, id);
+        }
         for (; pos < next; ++pos) {
             if (bytes.size() - pos >= 3)
                 index(pos, slot(prefix(pos)));

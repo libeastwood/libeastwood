@@ -91,8 +91,8 @@ static void check(int width, int height, unsigned pattern, unsigned offset)
 int main()
 {
     constexpr std::array widths{
-        1, 2, 3, 7, 15, 16, 17, 18, 31, 32, 33, 34,
-        63, 64, 65, 66, 127, 128, 129, 130, 256, 320
+        1, 2, 3, 7, 8, 9, 10, 11, 15, 16, 17, 18, 31, 32, 33, 34,
+        63, 64, 65, 66, 100, 127, 128, 129, 130, 256, 320
     };
     constexpr std::array heights{1, 2, 3, 5, 17, 24};
     constexpr std::array offsets{0u, 1u, 7u, 31u, 63u};

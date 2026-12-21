@@ -65,6 +65,27 @@ Additional Python operations:
 | FNT fonts | `FntFile(data).measure(text_bytes)`; `.render(text_bytes, surface)` returns a drawn copy |
 | INI configuration | `IniFile(data).get(section, key)`, `.set(section, key, value)` and `.saveINI()` |
 
+## Measuring Format80 and Super-xBR
+
+The graphics parity test compares compressed bytes and RGB24 output against
+the implementations from `f406492`. It also checks individual RGB components
+near vector boundaries and every possible start of a four-byte fill within
+a Format80 literal block.
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DLIBEASTWOOD_BUILD_BENCHMARKS=ON
+cmake --build build --target eastwood-graphics-parity-test eastwood-graphics-benchmark
+ctest --test-dir build -R graphics-format80-superxbr-parity --output-on-failure
+./build/test/eastwood-graphics-benchmark
+```
+
+The benchmark checks output first, then alternates the order of the old
+and current implementations for nine pairs. It reports the median time per
+operation on synthetic 320×200 frames. The ratio is the reference median
+divided by the current median. Values above one mean faster execution.
+Results include the full encoder or all three scaling passes. Frame rate
+in a game also depends on rendering, asset access and the mix of images.
+
 ## Scope
 
 - PCX reading and writing here is for 8-bit indexed images.

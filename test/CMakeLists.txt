@@ -1,5 +1,7 @@
 #include_directories(${LIBEASTWOOD_SOURCE_DIR}/include)
 
+option(LIBEASTWOOD_BUILD_BENCHMARKS "Build standalone audio and graphics benchmarks" OFF)
+
 #add_executable(testy test.cpp)
 #target_link_libraries(testy eastwood)
 
@@ -141,6 +143,23 @@ add_executable(eastwood-graphics-compression-test graphics_compression_test.cpp)
 target_link_libraries(eastwood-graphics-compression-test PRIVATE eastwood)
 add_test(NAME graphics-payload-encoding COMMAND eastwood-graphics-compression-test)
 
+# Preserve the old complete encoders/scalers as independent test oracles.
+set(graphics_references format80_reference.cpp superxbr_reference.cpp)
+add_executable(eastwood-graphics-parity-test graphics_parity_test.cpp ${graphics_references})
+target_link_libraries(eastwood-graphics-parity-test PRIVATE eastwood)
+add_test(NAME graphics-format80-superxbr-parity COMMAND eastwood-graphics-parity-test)
+if(EASTWOOD_HAS_STD_SIMD)
+  target_compile_definitions(eastwood-graphics-parity-test PRIVATE EASTWOOD_PCM_STD_SIMD=1)
+endif()
+if(LIBEASTWOOD_USE_CPUINFO)
+  target_compile_definitions(eastwood-graphics-parity-test PRIVATE LIBEASTWOOD_HAVE_CPUINFO=1)
+  target_link_libraries(eastwood-graphics-parity-test PRIVATE PkgConfig::DRAKX_CPUINFO)
+endif()
+if(LIBEASTWOOD_BUILD_BENCHMARKS)
+  add_executable(eastwood-graphics-benchmark graphics_benchmark.cpp ${graphics_references})
+  target_link_libraries(eastwood-graphics-benchmark PRIVATE eastwood)
+endif()
+
 add_executable(eastwood-vqp-test vqp_test.cpp)
 target_link_libraries(eastwood-vqp-test PRIVATE eastwood)
 add_test(NAME vqp-cxx-api COMMAND eastwood-vqp-test)
@@ -182,7 +201,6 @@ if(LIBEASTWOOD_USE_CPUINFO)
   target_link_libraries(eastwood-vqp-simd-test PRIVATE PkgConfig::DRAKX_CPUINFO)
 endif()
 
-option(LIBEASTWOOD_BUILD_BENCHMARKS "Build standalone PCM/VQP microbenchmarks" OFF)
 if(LIBEASTWOOD_BUILD_BENCHMARKS)
   add_executable(eastwood-pcm-benchmark pcm_benchmark.cpp)
   add_executable(eastwood-vqp-benchmark vqp_benchmark.cpp)
