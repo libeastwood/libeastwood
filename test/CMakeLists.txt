@@ -93,6 +93,20 @@ add_executable(eastwood-mmpx-test mmpx_test.cpp)
 target_link_libraries(eastwood-mmpx-test PRIVATE eastwood)
 add_test(NAME mmpx-indexed COMMAND eastwood-mmpx-test)
 
+# Compare the optimized SIMD scaler with the complete, unmodified
+# MIT-licensed scalar implementation across diverse boundary conditions.
+add_executable(eastwood-mmpx-simd-test mmpx_simd_test.cpp mmpx_scalar_reference.cpp)
+target_link_libraries(eastwood-mmpx-simd-test PRIVATE eastwood)
+add_test(NAME mmpx-simd-bitexact COMMAND eastwood-mmpx-simd-test)
+
+if(LIBEASTWOOD_BUILD_BENCHMARKS)
+  add_executable(eastwood-mmpx-benchmark mmpx_benchmark.cpp mmpx_scalar_reference.cpp)
+  target_link_libraries(eastwood-mmpx-benchmark PRIVATE eastwood)
+endif()
+
+
+
+
 add_executable(eastwood-superxbr-test superxbr_test.cpp)
 target_link_libraries(eastwood-superxbr-test PRIVATE eastwood)
 add_test(NAME superxbr-rgb COMMAND eastwood-superxbr-test)

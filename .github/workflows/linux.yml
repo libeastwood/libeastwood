@@ -60,6 +60,12 @@ jobs:
           ./build/test/eastwood-hq4x-benchmark | tee -a "$GITHUB_STEP_SUMMARY"
           printf '%s\n' '```' >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Benchmark scalar and SIMD MMPX on the same runner
+        run: |
+          printf '%s\n' '### MMPX scalar vs SIMD (synthetic inputs)' '```text' >> "$GITHUB_STEP_SUMMARY"
+          ./build/test/eastwood-mmpx-benchmark | tee -a "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' '```' >> "$GITHUB_STEP_SUMMARY"
+
       - name: Test the installed CLI outside the source tree
         run: |
           cmake --install build
@@ -276,6 +282,20 @@ jobs:
             test/hq4x_scalar_reference.cpp src/scaler/hq4x.cpp src/Palette.cpp \
             src/Exception.cpp -o /tmp/hq4x-simd-san
           /tmp/hq4x-simd-san
+          # MMPX keeps original MIT-licensed scalar code as an independent
+          # reference. Check actual SIMD instructions under GCC 16 and sanitizer.
+          g++ -std=gnu++26 -O3 -Wall -Wextra -DEASTWOOD_PCM_STD_SIMD=1 -Iinclude \
+            test/mmpx_simd_test.cpp test/mmpx_scalar_reference.cpp src/scaler/mmpx.cpp src/Palette.cpp \
+            -o /tmp/mmpx-simd-test
+          /tmp/mmpx-simd-test
+          g++ -std=gnu++26 -O3 -Wall -Wextra -DEASTWOOD_PCM_STD_SIMD=1 -Iinclude \
+            test/mmpx_benchmark.cpp test/mmpx_scalar_reference.cpp src/scaler/mmpx.cpp src/Palette.cpp \
+            -o /tmp/mmpx-simd-benchmark
+          g++ -std=gnu++26 -O1 -fsanitize=address,undefined -fno-sanitize-recover=all \
+            -DEASTWOOD_PCM_STD_SIMD=1 -Iinclude \
+            test/mmpx_simd_test.cpp test/mmpx_scalar_reference.cpp src/scaler/mmpx.cpp src/Palette.cpp \
+            -o /tmp/mmpx-simd-san
+          /tmp/mmpx-simd-san
           g++ -std=gnu++26 -O3 -Wall -Wextra -Werror -DEASTWOOD_PCM_STD_SIMD=1 -Iinclude test/graphics_scan_test.cpp src/GraphicsCompression.cpp -o /tmp/graphics-scan-test
           /tmp/graphics-scan-test
           g++ -std=gnu++26 -O3 -Wall -Wextra -Werror -DEASTWOOD_PCM_STD_SIMD=1 test/graphics_scan_benchmark.cpp -o /tmp/graphics-scan-benchmark
