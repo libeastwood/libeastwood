@@ -3,13 +3,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#if defined(_WIN32) && defined(EASTWOOD_BUILDING_DLL)
-#define EASTWOOD_C_PUBLIC __declspec(dllexport)
-#elif defined(_WIN32) && !defined(EASTWOOD_STATIC)
-#define EASTWOOD_C_PUBLIC __declspec(dllimport)
-#else
+// Rely on the existing MinGW/CMake DLL auto-export mechanism.
+// Explicit dllexport suppresses unrelated C++ exports in this project.
 #define EASTWOOD_C_PUBLIC
-#endif
 
 #ifdef __cplusplus
 extern "C" {
