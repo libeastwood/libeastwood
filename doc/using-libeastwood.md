@@ -124,3 +124,11 @@ benchmark (not a gameplay frame-rate test). Build with
 `./build/test/eastwood-format40-literal-benchmark`.
 The benchmark compares whole encoded streams before recording paired
 timings for five 320x200 synthetic XOR-delta patterns.
+
+## C encoder API, version 1
+
+The installed <eastwood/CApi.h> header compiles in C. The three
+eastwood_c_encode_format* functions return status codes and allocate
+eastwood_c_buffer results with malloc. Pass a fresh empty output buffer,
+then release it with eastwood_c_buffer_free(). No C++ exceptions cross the
+C boundary. eastwood_c_api_version() currently returns 1.
