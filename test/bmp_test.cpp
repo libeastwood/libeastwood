@@ -6,6 +6,7 @@
 #include <string>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 #include "eastwood/Surface.h"
 #include "eastwood/Exception.h"
@@ -40,7 +41,13 @@ void require(bool success, const char *message)
 
 void testRgbWidths()
 {
-    for (const int width : {1, 15, 16, 17, 31, 32, 33, 127, 128, 129, 170, 171, 639, 640, 641, 5461, 6001}) {
+    // Every width around successive 16-pixel vector boundaries, including
+    // different row pitches and BMP padding. Then exercise wide rows.
+    std::vector<int> widths;
+    for (int width = 1; width <= 129; ++width)
+        widths.push_back(width);
+    widths.insert(widths.end(), {170, 171, 639, 640, 641, 5461, 6001});
+    for (const int width : widths) {
         constexpr int height = 33;
         eastwood::Surface rgb(width, height, 24, eastwood::Palette(0));
         for (int y = 0; y < height; ++y) {

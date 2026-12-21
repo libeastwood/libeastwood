@@ -4,6 +4,10 @@
 #include <limits>
 #include <stdexcept>
 #include <vector>
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(_MSC_VER) && \
+    (defined(__i386__) || defined(__x86_64__))
+#include <tmmintrin.h>
+#endif
 #if defined(__aarch64__) && (defined(__ARM_NEON) || defined(__ARM_NEON__))
 #include <arm_neon.h>
 #define EASTWOOD_BMP_NEON 1
@@ -221,6 +225,29 @@ __attribute__((target("ssse3")))
 void convertRgbRowSsse3(char* __restrict output, const uint8_t* __restrict input,
                         std::size_t pixels) noexcept
 {
+    // Reverse RGB->BGR within groups of five pixels (15 bytes) using
+    // byte shuffles. Three *overlapping* 16-byte stores cover 45 bytes;
+    // the last pixel is handled exactly. All loads/stores stay within
+    // a 16-pixel, 48-byte input/output block, even at the final row.
+    // BMP export always uses separate input and output buffers.
+    const auto reverseTriples = _mm_setr_epi8(
+        2, 1, 0, 5, 4, 3, 8, 7, 6, 11, 10, 9, 14, 13, 12, static_cast<char>(-128));
+    while (pixels >= 16) {
+        for (std::size_t segment = 0; segment < 3; ++segment) {
+            const auto offset = segment * 15;
+            const auto data = _mm_loadu_si128(
+                reinterpret_cast<const __m128i*>(input + offset));
+            _mm_storeu_si128(
+                reinterpret_cast<__m128i*>(output + offset),
+                _mm_shuffle_epi8(data, reverseTriples));
+        }
+        output[45] = static_cast<char>(input[47]);
+        output[46] = static_cast<char>(input[46]);
+        output[47] = static_cast<char>(input[45]);
+        input += 48;
+        output += 48;
+        pixels -= 16;
+    }
     convertRgbRow(output, input, pixels);
 }
 #endif
