@@ -49,6 +49,7 @@ jobs:
             -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/eastwood-install" \
             -DPython3_EXECUTABLE="$PYTHON" \
             -DLIBEASTWOOD_BUILD_PYTHON=ON \
+            -DLIBEASTWOOD_BUILD_BENCHMARKS=ON \
             -DLIBEASTWOOD_PYTHON_INSTALL_DIR=lib/eastwood-ci-python
           cmake --build build --parallel 2
           ctest --test-dir build --output-on-failure --no-tests=error
@@ -248,6 +249,10 @@ jobs:
           /tmp/vqp-stdsimd
           g++ -std=gnu++26 -O3 -Wall -Wextra -Werror -DEASTWOOD_PCM_STD_SIMD=1 test/pcm_mix_test.cpp -o /tmp/pcm-mix-stdsimd
           /tmp/pcm-mix-stdsimd
+          # Compile the optional benchmark executables with the same standard-SIMD API.
+          g++ -std=gnu++26 -O3 -Wall -Wextra -DEASTWOOD_PCM_STD_SIMD=1 test/pcm_benchmark.cpp -o /tmp/pcm-benchmark
+          g++ -std=gnu++26 -O3 -Wall -Wextra -DEASTWOOD_PCM_STD_SIMD=1 test/vqp_benchmark.cpp -o /tmp/vqp-benchmark
+          g++ -std=gnu++26 -O3 -Wall -Wextra -DEASTWOOD_PCM_STD_SIMD=1 test/pcm_mix_benchmark.cpp -o /tmp/pcm-mix-benchmark
           g++ -std=gnu++26 -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -DEASTWOOD_PCM_STD_SIMD=1 test/pcm_simd_test.cpp -o /tmp/pcm-stdsimd-san
           /tmp/pcm-stdsimd-san
           g++ -std=gnu++26 -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -DEASTWOOD_PCM_STD_SIMD=1 test/vqp_simd_test.cpp -o /tmp/vqp-stdsimd-san
