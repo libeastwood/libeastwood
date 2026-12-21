@@ -115,45 +115,6 @@ void mmpxScale2x(const uint8_t* source, uint8_t* destination, int width, int hei
                 ((A ^ E) | (B ^ E) | (C ^ E) | (D ^ E) |
                  (F ^ E) | (G ^ E) | (H ^ E) | (I ^ E)) != 0;
 
-            // Early eight-pixel halo probe rejects noisy tiles cheaply,
-            // while still allowing a SIMD skip *within* 16x16 tile art.
-            // Any larger uniform block must also cover this right halo.
-            if (!hasEdge && flatBackend != mmpx::FlatBackend::scalar &&
-                srcX > 0 && srcX + 8 < width &&
-                rows[2][srcX + 8] == E &&
-                rows[3][srcX + 8] == E &&
-                rows[4][srcX + 8] == E) {
-                const auto block = mmpx::flatBlock(
-                    rows[2], rows[3], rows[4], srcX, width, E, flatBackend);
-                if (block) {
-                    // The 3x3 halo is uniform for every pixel in the block.
-                    // No MMPX edge rule can modify any of these four outputs.
-                    std::memset(top, E, 2 * block);
-                    std::memset(bottom, E, 2 * block);
-                    top += 2 * block;
-                    bottom += 2 * block;
-                    srcX += static_cast<int>(block);
-
-                    // The original loop carries A..I, Q and R between
-                    // pixels. Reconstruct them for the first *unprocessed*
-                    // column; do not carry stale values across a SIMD skip.
-                    if (srcX < width) {
-                        A = pixel(srcX - 1, -1);
-                        B = pixel(srcX, -1);
-                        C = pixel(srcX + 1, -1);
-                        Q = pixel(srcX - 2, 0);
-                        D = pixel(srcX - 1, 0);
-                        E = pixel(srcX, 0);
-                        F = pixel(srcX + 1, 0);
-                        R = pixel(srcX + 2, 0);
-                        G = pixel(srcX - 1, 1);
-                        H = pixel(srcX, 1);
-                        I = pixel(srcX + 1, 1);
-                    }
-                    continue;
-                }
-            }
-
             // Keep the original ordered 1:1, intersection and 2:1 rules
             // untouched for every nonuniform pixel.
             uint8_t J = E, K = E, L = E, M = E;
@@ -214,6 +175,45 @@ void mmpxScale2x(const uint8_t* source, uint8_t* destination, int width, int hei
                         }
                     } // F !== D
                 } // 2:1 slope
+            } else {
+                // Early eight-pixel halo probe rejects noisy tiles cheaply,
+                // while still allowing a SIMD skip *within* 16x16 tile art.
+                // Any larger uniform block must also cover this right halo.
+                if (flatBackend != mmpx::FlatBackend::scalar &&
+                    srcX > 0 && srcX + 8 < width &&
+                    rows[2][srcX + 8] == E &&
+                    rows[3][srcX + 8] == E &&
+                    rows[4][srcX + 8] == E) {
+                    const auto block = mmpx::flatBlock(
+                        rows[2], rows[3], rows[4], srcX, width, E, flatBackend);
+                    if (block) {
+                        // The 3x3 halo is uniform for every pixel in the block.
+                        // No MMPX edge rule can modify any of these four outputs.
+                        std::memset(top, E, 2 * block);
+                        std::memset(bottom, E, 2 * block);
+                        top += 2 * block;
+                        bottom += 2 * block;
+                        srcX += static_cast<int>(block);
+
+                        // The original loop carries A..I, Q and R between
+                        // pixels. Reconstruct them for the first *unprocessed*
+                        // column; do not carry stale values across a SIMD skip.
+                        if (srcX < width) {
+                            A = pixel(srcX - 1, -1);
+                            B = pixel(srcX, -1);
+                            C = pixel(srcX + 1, -1);
+                            Q = pixel(srcX - 2, 0);
+                            D = pixel(srcX - 1, 0);
+                            E = pixel(srcX, 0);
+                            F = pixel(srcX + 1, 0);
+                            R = pixel(srcX + 2, 0);
+                            G = pixel(srcX - 1, 1);
+                            H = pixel(srcX, 1);
+                            I = pixel(srcX + 1, 1);
+                        }
+                        continue;
+                    }
+                }
             }
 
             top[0] = J;
