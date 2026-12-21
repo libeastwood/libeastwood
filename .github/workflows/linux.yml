@@ -255,6 +255,21 @@ jobs:
           g++ -std=gnu++26 -O3 -Wall -Wextra -DEASTWOOD_PCM_STD_SIMD=1 test/pcm_mix_benchmark.cpp -o /tmp/pcm-mix-benchmark
           # GraphicsCompression has no external dependencies; compile and
           # test exact Format40 byte streams with GCC 16 standard SIMD enabled.
+          # HQ4x uses AVX2/AVX-512 only for blocks whose 3x3 RGB/YUV
+          # sample neighbourhoods are identical, and leaves the original
+          # FFmpeg-derived interpolation cascade untouched.
+          g++ -std=gnu++26 -O3 -Wall -Wextra -DEASTWOOD_PCM_STD_SIMD=1 -Iinclude \
+            test/hq4x_simd_test.cpp test/hq4x_scalar_reference.cpp src/scaler/hq4x.cpp \
+            src/Palette.cpp src/Exception.cpp -o /tmp/hq4x-simd-test
+          /tmp/hq4x-simd-test
+          g++ -std=gnu++26 -O3 -Wall -Wextra -DEASTWOOD_PCM_STD_SIMD=1 -Iinclude \
+            test/hq4x_benchmark.cpp test/hq4x_scalar_reference.cpp src/scaler/hq4x.cpp \
+            src/Palette.cpp src/Exception.cpp -o /tmp/hq4x-simd-benchmark
+          g++ -std=gnu++26 -O1 -fsanitize=address,undefined -fno-sanitize-recover=all \
+            -DEASTWOOD_PCM_STD_SIMD=1 -Iinclude test/hq4x_simd_test.cpp \
+            test/hq4x_scalar_reference.cpp src/scaler/hq4x.cpp src/Palette.cpp \
+            src/Exception.cpp -o /tmp/hq4x-simd-san
+          /tmp/hq4x-simd-san
           g++ -std=gnu++26 -O3 -Wall -Wextra -Werror -DEASTWOOD_PCM_STD_SIMD=1 -Iinclude test/graphics_scan_test.cpp src/GraphicsCompression.cpp -o /tmp/graphics-scan-test
           /tmp/graphics-scan-test
           g++ -std=gnu++26 -O3 -Wall -Wextra -Werror -DEASTWOOD_PCM_STD_SIMD=1 test/graphics_scan_benchmark.cpp -o /tmp/graphics-scan-benchmark
