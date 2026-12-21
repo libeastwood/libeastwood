@@ -189,6 +189,24 @@ SIMD effectiveness depends on the amount and size of uniform regions;
 random or highly detailed indexed artwork may not benefit. No change to
 the scaler's public API, format or palette conversion is required.
 
+Super-xBR pass one can skip expensive edge calculations for groups
+of 16 indexed source pixels when all four gathered source rows
+are an identical valid palette index. An SSE2 uniform detector checks
+the complete 4x4 source neighbourhood and both horizontal halos before
+writing the exact replicated 2x2 RGB24 seed pixels. Remaining cells and
+all RGB24 source paths still use the original code; the dependency-heavy
+cross pass and reverse in-place final pass remain completely unchanged.
+
+An independent copy of the original algorithm in
+test/superxbr_scalar_reference.cpp is used for exact pixel comparison
+on patterned, random and flat images, both indexed and RGB24. The
+optional full-scaler benchmark is:
+
+    ./build-bench/test/eastwood-superxbr-benchmark
+
+This is a conservative optimization and must be judged by measured
+end-to-end scaling performance. It introduces no API/ABI change.
+
 On Windows, the CI-supported toolchain is MSYS2 UCRT64 with its GCC, CMake,
 Ninja, Python and libsamplerate packages. Configure and install using that
 toolchain; the DLL and command launcher go into the install prefix's bin
