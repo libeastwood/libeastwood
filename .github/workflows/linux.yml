@@ -227,3 +227,20 @@ jobs:
           ctest --test-dir build-cpuinfo --output-on-failure --no-tests=error
           readelf -d build-cpuinfo/src/libeastwood.so | grep -E 'NEEDED.*libcpuinfo'
           ./build-cpuinfo/test/eastwood-pcm-simd-test
+
+  stdsimd:
+    name: GCC 16 C++26 standard SIMD
+    runs-on: ubuntu-24.04
+    container: gcc:16
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Compile and exercise the mandatory standard SIMD backend
+        run: |
+          g++ --version
+          g++ -std=gnu++26 -O3 -Wall -Wextra -DEASTWOOD_PCM_REQUIRE_STD_SIMD test/pcm_simd_test.cpp -o /tmp/pcm-stdsimd
+          /tmp/pcm-stdsimd
+          g++ -std=gnu++26 -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -DEASTWOOD_PCM_REQUIRE_STD_SIMD test/pcm_simd_test.cpp -o /tmp/pcm-stdsimd-san
+          /tmp/pcm-stdsimd-san
