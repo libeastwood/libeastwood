@@ -4,6 +4,7 @@ INCLUDE_DIRECTORIES(${LIBEASTWOOD_SOURCE_DIR}/include)
 SET( LIBEASTWOOD_HEADERS
   eastwood/AdlFile.h
   eastwood/AudFile.h
+  eastwood/BmpFile.h
   eastwood/Buffer.h
   eastwood/CpsFile.h
   eastwood/Decode.h
