@@ -1,3 +1,6 @@
+add_executable(eastwood-example-capi c-api.c)
+target_link_libraries(eastwood-example-capi PRIVATE eastwood)
+
 add_executable(eastwood-example-bmp bmp-info.cpp)
 target_link_libraries(eastwood-example-bmp PRIVATE eastwood)
 
