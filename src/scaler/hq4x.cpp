@@ -21,10 +21,13 @@
 // https://github.com/FFmpeg/FFmpeg/blob/n7.1.5/libavfilter/vf_hqx.c
 #include "eastwood/Palette.h"
 #include "eastwood/Exception.h"
+#include "Hq4xFlatKernels.h"
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <cstdlib>
 #include <iterator>
 #include <vector>
@@ -265,11 +268,10 @@ uint32_t rgb(uint8_t r, uint8_t g, uint8_t b)
 void hq4xScale(const uint8_t* source, uint8_t* destination,
                int width, int height, bool indexed, Palette& palette)
 {
-    struct Sample {
-        uint32_t rgb;
-        uint32_t yuv;
-    };
+    using Sample = hq4x::Sample;
     const auto sample = [](uint32_t color) { return Sample{color, rgbToYuv(color)}; };
+    const auto flatBackend = width >= 4 ? hq4x::selectedFlatBackend()
+                                        : hq4x::FlatBackend::scalar;
     const auto colorCount = palette.size();
     std::array<Sample, 256> colors{};
     if (indexed)
@@ -310,14 +312,47 @@ void hq4xScale(const uint8_t* source, uint8_t* destination,
         const auto* prev = rowAt(std::max(y - 1, 0));
         const auto* center = rowAt(y);
         const auto* next = rowAt(std::min(y + 1, height - 1));
-        for (int x = 0; x < width; ++x) {
+        for (int x = 0; x < width;) {
+            // This is the existing pixel-local HQ4x flat test, hoisted so
+            // that a whole 3x3-uniform block can take the SIMD fast path.
+            const auto centerSample = center[x + 1];
+            const auto v = centerSample.rgb;
+            const bool flatHere =
+                prev[x].rgb == v && prev[x + 1].rgb == v && prev[x + 2].rgb == v &&
+                center[x].rgb == v && center[x + 2].rgb == v &&
+                next[x].rgb == v && next[x + 1].rgb == v && next[x + 2].rgb == v;
+
+            if (flatHere && flatBackend != hq4x::FlatBackend::scalar) {
+                const auto count = hq4x::flatBlock(
+                    prev, center, next, x, width, centerSample, flatBackend);
+                if (count) {
+                    // Every 3x3 neighbourhood is the same RGB/YUV value.
+                    // Therefore all 16 HQ4x pixels per source pixel are
+                    // exactly this RGB triple. Do not evaluate any rules.
+                    std::array<uint8_t, 96> repeated{};
+                    for (std::size_t col = 0; col < 4 * count; ++col) {
+                        repeated[3 * col] = static_cast<uint8_t>(v >> 16);
+                        repeated[3 * col + 1] = static_cast<uint8_t>(v >> 8);
+                        repeated[3 * col + 2] = static_cast<uint8_t>(v);
+                    }
+                    for (std::size_t row = 0; row < 4; ++row) {
+                        auto* out = destination +
+                            (4 * static_cast<std::size_t>(y) + row) * pitch +
+                            12 * static_cast<std::size_t>(x);
+                        std::memcpy(out, repeated.data(), 12 * count);
+                    }
+                    x += static_cast<int>(count);
+                    continue;
+                }
+            }
+
             const uint32_t w[9] = {
                 prev[x].rgb, prev[x + 1].rgb, prev[x + 2].rgb,
                 center[x].rgb, center[x + 1].rgb, center[x + 2].rgb,
                 next[x].rgb, next[x + 1].rgb, next[x + 2].rgb
             };
             uint32_t block[16];
-            if (std::all_of(std::begin(w), std::end(w), [&](uint32_t color) { return color == w[4]; })) {
+            if (flatHere) {
                 // A flat neighborhood cannot be changed by any interpolation rule.
                 std::fill(std::begin(block), std::end(block), w[4]);
             } else {
@@ -347,6 +382,7 @@ void hq4xScale(const uint8_t* source, uint8_t* destination,
                     *out++ = static_cast<uint8_t>(value);
                 }
             }
+            ++x;
         }
     }
 }
