@@ -54,6 +54,12 @@ jobs:
           cmake --build build --parallel 2
           ctest --test-dir build --output-on-failure --no-tests=error
 
+      - name: Benchmark indexed and RGB24 HQ4x flat-region scaling
+        run: |
+          printf '%s\n' '### HQ4x scalar vs SIMD (synthetic inputs)' '```text' >> "$GITHUB_STEP_SUMMARY"
+          ./build/test/eastwood-hq4x-benchmark | tee -a "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' '```' >> "$GITHUB_STEP_SUMMARY"
+
       - name: Test the installed CLI outside the source tree
         run: |
           cmake --install build
