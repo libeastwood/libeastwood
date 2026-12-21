@@ -57,7 +57,7 @@ jobs:
       - name: Benchmark whole graphics operations on the same runner
         run: |
           set -euo pipefail
-          for name in hq4x mmpx format80; do
+          for name in hq4x mmpx format80 format40-literal; do
             printf '%s\n' "### $name benchmark (synthetic inputs)" '```text' >> "$GITHUB_STEP_SUMMARY"
             "./build/test/eastwood-$name-benchmark" | tee -a "$GITHUB_STEP_SUMMARY"
             printf '%s\n' '```' >> "$GITHUB_STEP_SUMMARY"

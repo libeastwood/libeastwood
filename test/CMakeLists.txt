@@ -250,3 +250,9 @@ if(LIBEASTWOOD_BUILD_BENCHMARKS)
     target_link_libraries(eastwood-graphics-scan-benchmark PRIVATE PkgConfig::DRAKX_CPUINFO)
   endif()
 endif()
+
+if(LIBEASTWOOD_BUILD_BENCHMARKS)
+  add_executable(eastwood-format40-literal-benchmark
+    format40_literal_benchmark.cpp format40_prior_reference.cpp)
+  target_link_libraries(eastwood-format40-literal-benchmark PRIVATE eastwood)
+endif()

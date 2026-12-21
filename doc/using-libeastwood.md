@@ -98,3 +98,20 @@ in a game also depends on rendering, asset access and the mix of images.
 - InstallShield supports single-volume version 3 archives, not later CAB variants.
 - The WSA writer produces original Dune II WSA with an external palette.
   The SHP writer targets Dune II rather than C&C SHP.
+
+## Format40 literal scanning
+
+The Format40 XOR delta encoder uses bounded AVX2 or AVX-512BW comparisons
+to locate the earliest unchanged byte or four-equal-byte XOR run in nonzero
+literal segments. Short segments and machines without those instruction sets
+use the scalar implementation. The command limits, order, output bytes and
+public API remain unchanged. The scanner checks an additional three bytes
+only when the input contains that lookahead; otherwise it uses scalar tails.
+
+The independent original Format40 encoder in
+`test/format40_prior_reference.cpp` is used by the optional full-encoder
+benchmark (not a gameplay frame-rate test). Build with
+`-DLIBEASTWOOD_BUILD_BENCHMARKS=ON` and run
+`./build/test/eastwood-format40-literal-benchmark`.
+The benchmark compares whole encoded streams before recording paired
+timings for five 320x200 synthetic XOR-delta patterns.

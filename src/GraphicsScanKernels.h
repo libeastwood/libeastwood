@@ -114,6 +114,105 @@ static std::size_t xorPrefixAvx512(const uint8_t* previous, const uint8_t* next,
                                    delta, count - matched);
 }
 
+#endif // EASTWOOD_PCM_X86_TARGETS
+
+// Find the first zero XOR delta or four-equal-byte XOR run in a literal.
+// The caller already consumed the first nonzero non-repeat byte. Each
+// vector checks every candidate including those crossing vector boundaries
+// by reading a guarded three-byte lookahead from both immutable inputs.
+inline std::size_t literalStopScalar(const uint8_t* a, const uint8_t* b,
+                                     std::size_t count, std::size_t lookahead) noexcept
+{
+    std::size_t i = 0;
+    for (; i < count; ++i) {
+        const uint8_t value = a[i] ^ b[i];
+        if (value == 0)
+            break;
+        if (lookahead - i >= 4 && value == uint8_t(a[i + 1] ^ b[i + 1]) &&
+            value == uint8_t(a[i + 2] ^ b[i + 2]) &&
+            value == uint8_t(a[i + 3] ^ b[i + 3]))
+            break;
+    }
+    return i;
+}
+
+#ifdef EASTWOOD_PCM_X86_TARGETS
+__attribute__((target("avx2"), noinline))
+static std::size_t literalStopAvx2(const uint8_t* a, const uint8_t* b,
+                                   std::size_t count, std::size_t lookahead) noexcept
+{
+    std::size_t i = 0;
+    const auto zero = _mm256_setzero_si256();
+    while (count - i >= 32 && lookahead - i >= 35) {
+        const auto d0 = _mm256_xor_si256(
+            _mm256_loadu_si256(reinterpret_cast<const __m256i*>(a + i)),
+            _mm256_loadu_si256(reinterpret_cast<const __m256i*>(b + i)));
+        const auto d1 = _mm256_xor_si256(
+            _mm256_loadu_si256(reinterpret_cast<const __m256i*>(a + i + 1)),
+            _mm256_loadu_si256(reinterpret_cast<const __m256i*>(b + i + 1)));
+        const auto d2 = _mm256_xor_si256(
+            _mm256_loadu_si256(reinterpret_cast<const __m256i*>(a + i + 2)),
+            _mm256_loadu_si256(reinterpret_cast<const __m256i*>(b + i + 2)));
+        const auto d3 = _mm256_xor_si256(
+            _mm256_loadu_si256(reinterpret_cast<const __m256i*>(a + i + 3)),
+            _mm256_loadu_si256(reinterpret_cast<const __m256i*>(b + i + 3)));
+        const auto run = _mm256_and_si256(_mm256_cmpeq_epi8(d0, d1),
+            _mm256_and_si256(_mm256_cmpeq_epi8(d0, d2),
+                             _mm256_cmpeq_epi8(d0, d3)));
+        const uint32_t mask = static_cast<uint32_t>(_mm256_movemask_epi8(
+            _mm256_or_si256(_mm256_cmpeq_epi8(d0, zero), run)));
+        if (mask)
+            return i + std::countr_zero(mask);
+        i += 32;
+    }
+    return i + literalStopScalar(a + i, b + i, count - i, lookahead - i);
+}
+
+__attribute__((target("avx512f,avx512bw"), noinline))
+static std::size_t literalStopAvx512(const uint8_t* a, const uint8_t* b,
+                                     std::size_t count, std::size_t lookahead) noexcept
+{
+    std::size_t i = 0;
+    while (count - i >= 64 && lookahead - i >= 67) {
+        const auto d0 = _mm512_xor_si512(_mm512_loadu_si512(a + i),
+                                          _mm512_loadu_si512(b + i));
+        const auto d1 = _mm512_xor_si512(_mm512_loadu_si512(a + i + 1),
+                                          _mm512_loadu_si512(b + i + 1));
+        const auto d2 = _mm512_xor_si512(_mm512_loadu_si512(a + i + 2),
+                                          _mm512_loadu_si512(b + i + 2));
+        const auto d3 = _mm512_xor_si512(_mm512_loadu_si512(a + i + 3),
+                                          _mm512_loadu_si512(b + i + 3));
+        const uint64_t mask =
+            _mm512_cmpeq_epi8_mask(d0, _mm512_setzero_si512()) |
+            (_mm512_cmpeq_epi8_mask(d0, d1) &
+             _mm512_cmpeq_epi8_mask(d0, d2) &
+             _mm512_cmpeq_epi8_mask(d0, d3));
+        if (mask)
+            return i + std::countr_zero(mask);
+        i += 64;
+    }
+    return i + literalStopAvx2(a + i, b + i, count - i, lookahead - i);
+}
+#endif
+
+// count is the remaining literal-command budget; lookahead is the remaining
+// input to the last nonmatching frame byte. Never read across either bound.
+inline std::size_t literalStop(const uint8_t* a, const uint8_t* b,
+                               std::size_t count, std::size_t lookahead,
+                               Backend backend) noexcept
+{
+#ifdef EASTWOOD_PCM_X86_TARGETS
+    if (backend == Backend::avx512 && count >= 64 && lookahead >= 67)
+        return literalStopAvx512(a, b, count, lookahead);
+    if (backend == Backend::avx2 && count >= 32 && lookahead >= 35)
+        return literalStopAvx2(a, b, count, lookahead);
+#else
+    (void)backend;
+#endif
+    return literalStopScalar(a, b, count, lookahead);
+}
+
+#ifdef EASTWOOD_PCM_X86_TARGETS
 // Bits i..i+2 are set together exactly when bytes i..i+3 form a fill.
 // Joining the masks before testing triples covers the AVX2 lane boundary.
 __attribute__((target("avx2"), noinline))
