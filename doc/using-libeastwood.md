@@ -124,3 +124,17 @@ benchmark (not a gameplay frame-rate test). Build with
 `./build/test/eastwood-format40-literal-benchmark`.
 The benchmark compares whole encoded streams before recording paired
 timings for five 320x200 synthetic XOR-delta patterns.
+
+## Offline XMIDI/OPL2 sound-effect rendering
+
+Include <eastwood/XmidiOpl.h> and call
+eastwood::renderXmidiOpl(xmiStream,trackIndex,sampleRate) for one
+XMIDI music or SFX track, or eastwood::renderMidiOpl(midiBytes,sampleRate)
+for standard format-0 MIDI. Both render synchronous mono, signed 16-bit
+PCM using libeastwood's existing OPL2 emulator. The output is a vector
+of individual samples, not a WAV file. Note-on, note-off, tempo,
+running status, a maximum of nine OPL2 voices and all-notes-off are
+supported. A bounded trailing release is included. The instrument
+is intentionally generic: GM bank changes, percussion mapping and
+Westwood-specific patch banks are not yet faithfully reproduced.
+The call is synchronous and never takes ownership of the input stream.

@@ -39,6 +39,7 @@ SET( LIBEASTWOOD_SRCS
   WsaFile.cpp
   #WsKey.cpp
   XmiFile.cpp
+  XmidiOpl.cpp
   adl/adlibemu.c
   adl/analopl.cpp
   adl/diskopl.cpp

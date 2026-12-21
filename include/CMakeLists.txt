@@ -39,6 +39,7 @@ SET( LIBEASTWOOD_HEADERS
   eastwood/VqpFile.h
   eastwood/WsaFile.h
   eastwood/XmiFile.h
+  eastwood/XmidiOpl.h
 )
 
 SET( LIBEASTWOOD_ADLIB_HEADERS

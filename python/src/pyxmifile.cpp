@@ -7,6 +7,7 @@
 
 #include "eastwood/Exception.h"
 #include "eastwood/XmiFile.h"
+#include "eastwood/XmidiOpl.h"
 #include "pybuffer.h"
 #include "pyinputstream.h"
 
@@ -95,8 +96,52 @@ PyObject* xmiSaveMIDI(PyObject* object, PyObject* args)
     return PyBytes_FromStringAndSize(bytes.data(), static_cast<Py_ssize_t>(bytes.size()));
 }
 
+PyObject* xmiRenderOpl(PyObject* object, PyObject* args, PyObject* kwargs)
+{
+    static char trackName[] = "track";
+    static char rateName[] = "sampleRate";
+    static char durationName[] = "maxDurationSeconds";
+    static char* keywords[] = {trackName, rateName, durationName, nullptr};
+    Py_ssize_t track=0;
+    unsigned rate=44100, maxSeconds=300;
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "|nII:renderOpl", keywords,
+                                      &track, &rate, &maxSeconds))
+        return nullptr;
+    const auto* tracks=xmiTracks(object);
+    if (!tracks) return nullptr;
+    if (track<0 || static_cast<std::size_t>(track)>=tracks->size()) {
+        PyErr_SetString(PyExc_IndexError, "XMI track index out of range");
+        return nullptr;
+    }
+    try {
+        const auto& midi=(*tracks)[static_cast<std::size_t>(track)];
+        const auto pcm=eastwood::renderMidiOpl(
+            {reinterpret_cast<const uint8_t*>(midi.data()),midi.size()},rate,maxSeconds);
+        // Deterministic, explicit signed little-endian 16-bit samples.
+        std::string bytes(pcm.size()*2,'\\0');
+        for(std::size_t i=0;i<pcm.size();++i) {
+            const auto value=static_cast<uint16_t>(pcm[i]);
+            bytes[2*i]=static_cast<char>(value);
+            bytes[2*i+1]=static_cast<char>(value>>8);
+        }
+        return PyBytes_FromStringAndSize(bytes.data(),static_cast<Py_ssize_t>(bytes.size()));
+    } catch (const std::bad_alloc&) {
+        PyErr_NoMemory();
+    } catch (const std::invalid_argument& error) {
+        PyErr_SetString(PyExc_ValueError,error.what());
+    } catch (const std::length_error& error) {
+        PyErr_SetString(PyExc_ValueError,error.what());
+    } catch (const std::exception& error) {
+        PyErr_SetString(PyExc_RuntimeError,error.what());
+    }
+    return nullptr;
+}
+
 PyMethodDef xmiMethods[] = {
     {"saveMIDI", xmiSaveMIDI, METH_VARARGS, "saveMIDI([track=0]): return one standard MIDI file."},
+    {"renderOpl", (PyCFunction)(void(*)(void))xmiRenderOpl,
+     METH_VARARGS | METH_KEYWORDS,
+     "renderOpl(track=0, sampleRate=44100, maxDurationSeconds=300): mono PCM16LE bytes."},
     {nullptr, nullptr, 0, nullptr},
 };
 
