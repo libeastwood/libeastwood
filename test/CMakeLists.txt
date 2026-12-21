@@ -175,3 +175,28 @@ if(LIBEASTWOOD_BUILD_BENCHMARKS)
     endforeach()
   endif()
 endif()
+
+
+# Exact Format40 bitstream verification: independent original scalar encoder,
+# deterministic patterns and boundary checks for 32/64-byte SIMD loads.
+add_executable(eastwood-graphics-scan-test graphics_scan_test.cpp)
+target_link_libraries(eastwood-graphics-scan-test PRIVATE eastwood)
+add_test(NAME graphics-format40-simd-parity COMMAND eastwood-graphics-scan-test)
+if(EASTWOOD_HAS_STD_SIMD)
+  target_compile_definitions(eastwood-graphics-scan-test PRIVATE EASTWOOD_PCM_STD_SIMD=1)
+endif()
+if(LIBEASTWOOD_USE_CPUINFO)
+  target_compile_definitions(eastwood-graphics-scan-test PRIVATE LIBEASTWOOD_HAVE_CPUINFO=1)
+  target_link_libraries(eastwood-graphics-scan-test PRIVATE PkgConfig::DRAKX_CPUINFO)
+endif()
+
+if(LIBEASTWOOD_BUILD_BENCHMARKS)
+  add_executable(eastwood-graphics-scan-benchmark graphics_scan_benchmark.cpp)
+  if(EASTWOOD_HAS_STD_SIMD)
+    target_compile_definitions(eastwood-graphics-scan-benchmark PRIVATE EASTWOOD_PCM_STD_SIMD=1)
+  endif()
+  if(LIBEASTWOOD_USE_CPUINFO)
+    target_compile_definitions(eastwood-graphics-scan-benchmark PRIVATE LIBEASTWOOD_HAVE_CPUINFO=1)
+    target_link_libraries(eastwood-graphics-scan-benchmark PRIVATE PkgConfig::DRAKX_CPUINFO)
+  endif()
+endif()
