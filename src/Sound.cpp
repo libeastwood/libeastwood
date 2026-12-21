@@ -12,6 +12,7 @@
 #include "eastwood/Sound.h"
 
 #include "eastwood/Exception.h"
+#include "PcmKernels.h"
 
 namespace eastwood {
 
@@ -156,26 +157,6 @@ void writeSample(uint8_t *sample, float value, AudioFormat format, unsigned byte
         writePcm<2>(sample, static_cast<int>(std::lround(clamped * 32768)), pcm);
 }
 
-// Equal-width PCM conversion changes only the sign bias and/or byte
-// order. Select the layout once so the loop has no per-sample branches.
-template<bool SwapBytes>
-void convertPcm16Layout(const uint8_t* input, uint8_t* output, std::size_t count,
-                        uint8_t firstMask, uint8_t secondMask)
-{
-    for (std::size_t i = 0; i < count; ++i) {
-        const auto first = input[2 * i] ^ firstMask;
-        const auto second = input[2 * i + 1] ^ secondMask;
-        output[2 * i + (SwapBytes ? 1 : 0)] = static_cast<uint8_t>(first);
-        output[2 * i + (SwapBytes ? 0 : 1)] = static_cast<uint8_t>(second);
-    }
-}
-
-void flipPcm8Bias(const uint8_t* input, uint8_t* output, std::size_t count)
-{
-    for (std::size_t i = 0; i < count; ++i)
-        output[i] = input[i] ^ 0x80;
-}
-
 template<unsigned InBytes, unsigned OutBytes>
 void convertPcm(const uint8_t* input, uint8_t* output, std::size_t count,
                 PcmEncoding inputFormat, PcmEncoding outputFormat)
@@ -221,7 +202,8 @@ Sound Sound::getResampled(uint8_t channels, uint32_t frequency, AudioFormat form
         static_cast<std::size_t>((std::numeric_limits<long>::max)()),
         std::vector<float>().max_size() / channels
     });
-    const double estimatedFrames = std::ceil(inputFrames * ratio);
+    const uint64_t estimatedFrames = pcm::ceilResampleFrames(
+        static_cast<uint32_t>(inputFrames), _frequency, frequency);
     if (estimatedFrames > maxFrames ||
         inputFrames > static_cast<std::size_t>((std::numeric_limits<long>::max)()) ||
         inputFrames > std::vector<float>().max_size() / channels)
@@ -236,15 +218,15 @@ Sound Sound::getResampled(uint8_t channels, uint32_t frequency, AudioFormat form
         if (inputBytes == outputBytes) {
             // Identical formats already returned above.
             if (inputBytes == 1) {
-                flipPcm8Bias(input, output.get(), count);
+                pcm::bias8(input, output.get(), count);
             } else {
                 const uint8_t bias = in.signedPcm == out.signedPcm ? 0 : 0x80;
                 const uint8_t firstMask = in.highByte == 0 ? bias : 0;
                 const uint8_t secondMask = in.highByte == 1 ? bias : 0;
                 if (in.highByte == out.highByte)
-                    convertPcm16Layout<false>(input, output.get(), count, firstMask, secondMask);
+                    pcm::layout16<false>(input, output.get(), count, firstMask, secondMask);
                 else
-                    convertPcm16Layout<true>(input, output.get(), count, firstMask, secondMask);
+                    pcm::layout16<true>(input, output.get(), count, firstMask, secondMask);
             }
         } else if (inputBytes == 1) {
             convertPcm<1,2>(input, output.get(), count, in, out);

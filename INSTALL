@@ -80,6 +80,26 @@ the CLI, the Python binding, and a separate non-LTO CMake consumer.
 The default build is unchanged. Use the standard build on Windows:
 the tested UCRT64 linker rejected an export from the LTO DLL.
 
+On GCC/Clang x86 builds, PCM sign-bias and byte-order conversions select
+SSE2 or AVX2 at runtime, with a portable scalar fallback. The baseline
+binary does not require AVX2 or -march=native. Other architectures and
+toolchains retain the existing portable kernels.
+
+To use DrakXtools/libcpuinfo as an additional runtime ISA/OS-state check,
+install that project's SDK (including libcpuinfo.pc), then configure with:
+
+    cmake -S . -B build-cpuinfo -DLIBEASTWOOD_USE_CPUINFO=ON
+    cmake --build build-cpuinfo
+    ctest --test-dir build-cpuinfo --output-on-failure
+
+For a custom dependency prefix, set PKG_CONFIG_PATH to its lib/pkgconfig
+directory and ensure the shared library is discoverable at runtime.
+The default OFF requires no additional library. ON requires the
+cpuinfo_can_use_feature API; it does not select Google's cpuinfo library.
+The PCM parity test compares available SIMD kernels to the scalar reference
+across vector boundaries and unaligned buffers. SIMD does not require
+-ffast-math; keep strict floating-point semantics for the resampling path.
+
 On Windows, the CI-supported toolchain is MSYS2 UCRT64 with its GCC, CMake,
 Ninja, Python and libsamplerate packages. Configure and install using that
 toolchain; the DLL and command launcher go into the install prefix's bin

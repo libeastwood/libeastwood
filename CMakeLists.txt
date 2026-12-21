@@ -54,6 +54,32 @@ IF(LIBEASTWOOD_BUILD_PYTHON)
     FIND_PACKAGE(Python3 3.9 REQUIRED COMPONENTS Interpreter Development.Module)
 ENDIF(LIBEASTWOOD_BUILD_PYTHON)
 
+# Optional DrakXtools/cpuinfo integration. Probe the exact API to avoid
+# accidentally selecting an unrelated library with the same name.
+option(LIBEASTWOOD_USE_CPUINFO "Use DrakXtools libcpuinfo for SIMD dispatch" OFF)
+set(LIBEASTWOOD_CPUINFO_PC "")
+if(LIBEASTWOOD_USE_CPUINFO)
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(DRAKX_CPUINFO REQUIRED IMPORTED_TARGET libcpuinfo)
+  include(CheckCXXSourceCompiles)
+  include(CMakePushCheckState)
+  cmake_push_check_state(RESET)
+  set(CMAKE_REQUIRED_LIBRARIES PkgConfig::DRAKX_CPUINFO)
+  check_cxx_source_compiles("
+    #include <cpuinfo.h>
+    int main() {
+      auto* cpu = cpuinfo_new();
+      int ok = cpuinfo_can_use_feature(cpu, CPUINFO_FEATURE_X86_AVX2);
+      cpuinfo_destroy(cpu);
+      return ok;
+    }" LIBEASTWOOD_CPUINFO_API_OK)
+  cmake_pop_check_state()
+  if(NOT LIBEASTWOOD_CPUINFO_API_OK)
+    message(FATAL_ERROR "DrakXtools libcpuinfo with cpuinfo_can_use_feature is required")
+  endif()
+  set(LIBEASTWOOD_CPUINFO_PC " libcpuinfo")
+endif()
+
 SET(LIBEASTWOOD_PC_PREFIX "${CMAKE_INSTALL_PREFIX}")
 SET(LIBEASTWOOD_PC_LIBDIR "${CMAKE_INSTALL_FULL_LIBDIR}")
 SET(LIBEASTWOOD_PC_INCLUDEDIR "${CMAKE_INSTALL_FULL_INCLUDEDIR}")
