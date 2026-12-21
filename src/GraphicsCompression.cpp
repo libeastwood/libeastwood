@@ -1,4 +1,5 @@
 #include "eastwood/GraphicsCompression.h"
+#include "GraphicsScanKernels.h"
 
 #include <algorithm>
 #include <bit>
@@ -34,10 +35,11 @@ std::vector<uint8_t> encodeFormat40(std::span<const uint8_t> previous,
     if (previous.size() != next.size())
         throw std::invalid_argument("Format40 requires equally sized frames");
 
-    // The terminator leaves an unchanged suffix intact.
-    std::size_t end = next.size();
-    while (end && previous[end - 1] == next[end - 1])
-        --end;
+    // The terminator leaves an unchanged suffix intact. The scanner returns
+    // exactly the same byte position as the former scalar loop.
+    const auto backend = graphics_scan::selectedBackend();
+    const std::size_t end = graphics_scan::differingPrefix(
+        previous.data(), next.data(), next.size(), backend);
 
     constexpr std::size_t shortCount = 0x7f;
     constexpr std::size_t maxSkip = 0x7fff;
@@ -61,9 +63,9 @@ std::vector<uint8_t> encodeFormat40(std::span<const uint8_t> previous,
         const auto first = pos;
         const auto value = mask(pos);
         if (value == 0) {
-            do {
-                ++pos;
-            } while (pos < end && pos - first < maxSkip && mask(pos) == 0);
+            pos += graphics_scan::xorPrefix(
+                previous.data() + pos, next.data() + pos, 0,
+                std::min(end - pos, maxSkip), backend);
             const auto count = pos - first;
             if (count <= shortCount)
                 encoded.push_back(static_cast<uint8_t>(0x80 | count));
@@ -71,8 +73,9 @@ std::vector<uint8_t> encodeFormat40(std::span<const uint8_t> previous,
                 extendedCommand(count);
         } else if (startsRepeat(pos)) {
             pos += minRepeat;
-            while (pos < end && pos - first < maxRun && mask(pos) == value)
-                ++pos;
+            pos += graphics_scan::xorPrefix(
+                previous.data() + pos, next.data() + pos, value,
+                std::min(end - pos, maxRun - (pos - first)), backend);
             const auto count = pos - first;
             if (count <= 0xff) {
                 encoded.push_back(0);
