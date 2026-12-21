@@ -241,6 +241,22 @@ class SmokeTest(unittest.TestCase):
                     start = pixel_offset + (surface.height - 1 - row) * stride
                     self.assertEqual(bmp[start:start + stride], scanline + bytes(stride - pitch))
 
+    def test_surface_from_bmp(self):
+        for bpp in (8, 24):
+            source = CpsFile((FIXTURES / "palette.cps").read_bytes()).getSurface()
+            if bpp == 24:
+                source = source.getScaled(SuperXbr2X)
+            bmp = source.saveBMP()
+            decoded = Surface.fromBMP(memoryview(bmp))
+            self.assertEqual((decoded.width, decoded.height, decoded.bpp),
+                             (source.width, source.height, source.bpp))
+            self.assertEqual(decoded.getPixels(), source.getPixels())
+            self.assertEqual(decoded.saveBMP(), bmp)
+            with self.assertRaises(ValueError):
+                Surface.fromBMP(bmp[:-1])
+            with self.assertRaises(ValueError):
+                Surface.fromBMP(b"not a bitmap")
+
     def test_surface_memoryview_lifetime_and_layout(self):
         data = (FIXTURES / "palette.cps").read_bytes()
         for scaler in (None, SuperXbr2X):
