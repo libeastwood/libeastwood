@@ -129,3 +129,8 @@ IF(LIBEASTWOOD_BUILD_PYTHON)
 ADD_SUBDIRECTORY( python )
 ENDIF(LIBEASTWOOD_BUILD_PYTHON)
 
+
+option(LIBEASTWOOD_BUILD_BENCHMARKS "Build optional performance benchmarks" OFF)
+if(LIBEASTWOOD_BUILD_BENCHMARKS)
+  add_subdirectory(benchmark)
+endif()
