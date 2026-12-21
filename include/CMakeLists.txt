@@ -23,6 +23,7 @@ SET( LIBEASTWOOD_HEADERS
   eastwood/IniFile.h
   eastwood/IOStream.h
   eastwood/IStream.h
+  eastwood/Log.h
   eastwood/MapFile.h
   eastwood/OStream.h
   eastwood/PakFile.h
