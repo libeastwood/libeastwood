@@ -191,3 +191,39 @@ jobs:
       # exercise fallback. All are compared with the upstream scalar output.
       - name: Run the native ARM64 tests
         run: ctest --test-dir build-arm64 --output-on-failure --no-tests=error
+
+  cpuinfo:
+    name: GNU++26 PCM SIMD with DrakXtools cpuinfo
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CC: gcc-14
+      CXX: g++-14
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-14 g++-14 libsamplerate0-dev pkg-config
+      - name: Build pinned DrakXtools CPUinfo SDK
+        run: |
+          set -euo pipefail
+          git clone https://github.com/DrakXtools/cpuinfo.git "$RUNNER_TEMP/cpuinfo"
+          cd "$RUNNER_TEMP/cpuinfo"
+          git checkout --detach e5b18274c6fbc0ed48707715bc2cb23561bb3fab
+          prefix="$RUNNER_TEMP/cpuinfo-sdk"
+          sh ./configure --prefix="$prefix" --libdir="$prefix/lib" --enable-shared --install-sdk --disable-perl --disable-python
+          make -j2
+          make install
+          echo "PKG_CONFIG_PATH=$prefix/lib/pkgconfig" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$prefix/lib" >> "$GITHUB_ENV"
+      - name: Build and test optional CPUinfo dispatch
+        run: |
+          cmake -S . -B build-cpuinfo -DCMAKE_BUILD_TYPE=Release \
+            -DLIBEASTWOOD_USE_CPUINFO=ON -DBUILD_TESTING=ON
+          cmake --build build-cpuinfo --parallel 2
+          ctest --test-dir build-cpuinfo --output-on-failure --no-tests=error
+          readelf -d build-cpuinfo/src/libeastwood.so | grep -E 'NEEDED.*libcpuinfo'
+          ./build-cpuinfo/test/eastwood-pcm-simd-test
