@@ -12,6 +12,11 @@
 #include <simd>
 #if defined(__cpp_lib_simd) && __cpp_lib_simd >= 202411L
 #define EASTWOOD_PCM_STD_SIMD 1
+// GCC 16 implements the needed <simd> subset without __cpp_lib_simd.
+// libstdc++ uses __glibcxx_simd to gate it on compiler and target support.
+#elif defined(__GLIBCXX__) && !defined(__cpp_lib_simd) && \
+      defined(__glibcxx_simd) && __glibcxx_simd >= 202506L
+#define EASTWOOD_PCM_STD_SIMD 1
 #endif
 #endif
 #if defined(EASTWOOD_PCM_REQUIRE_STD_SIMD) && !defined(EASTWOOD_PCM_STD_SIMD)
