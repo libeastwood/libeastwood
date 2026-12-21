@@ -264,3 +264,6 @@ add_test(NAME exception-format-safety COMMAND eastwood-exception-safety-test)
 add_executable(eastwood-bmp-read-test bmp_read_test.cpp)
 target_link_libraries(eastwood-bmp-read-test PRIVATE eastwood)
 add_test(NAME bmp-import-roundtrip COMMAND eastwood-bmp-read-test)
+
+add_executable(eastwood-logging-test logging_test.cpp)
+add_test(NAME logging-standalone COMMAND eastwood-logging-test)

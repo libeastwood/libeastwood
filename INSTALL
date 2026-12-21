@@ -255,3 +255,7 @@ configuration and output outside the source tree:
 The regular Linux Release CI build is configured from the unpacked CPack
 archive. It tests that archive's native and Python suites, the installed
 CLI, and separately built consumers of the installed library.
+
+Clang 18 is exercised separately in Linux CI with C++26 mode and the
+complete native regression suite. GCC remains the default compiler.
+The current Windows build uses MSYS2/UCRT64 GCC; MSVC is not certified.

@@ -169,6 +169,27 @@ jobs:
           cmake --build build-ubsan --parallel 2
           ctest --test-dir build-ubsan --output-on-failure --no-tests=error
 
+  clang:
+    name: Clang 18 C++26 (portable non-Python)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CC: clang-18
+      CXX: clang++-18
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Install Clang toolchain and build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-18 libsamplerate0-dev pkg-config
+      - name: Build the full native suite with Clang and run it
+        run: |
+          cmake -S . -B build-clang -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON             -DLIBEASTWOOD_BUILD_PYTHON=OFF
+          cmake --build build-clang --parallel 2
+          ctest --test-dir build-clang --output-on-failure --no-tests=error
+
   arm64:
     name: GNU++26 ARM64 (Scale2x NEON)
     runs-on: ubuntu-24.04-arm
