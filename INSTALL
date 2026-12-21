@@ -172,6 +172,23 @@ LIBEASTWOOD_BUILD_BENCHMARKS=ON:
 These are synthetic scaler measurements; actual gain depends on texture
 content and CPU architecture. No public API/ABI change is introduced.
 
+MMPX pixel-art scaling can skip entire *uniform* 3x3 neighbourhood
+blocks of 8/16/32/64 pixels using SSE2, AVX2 or AVX-512BW at runtime. This is not a rewrite of
+the MMPX algorithm: every pixel touching an edge still follows the
+original ordered slope/intersection rules, including clamped borders and
+the rolling neighbourhood state. The scalar reference implementation
+is retained in test/mmpx_scalar_reference.cpp for byte-for-byte
+differential testing on random, patterned and flat images.
+
+Optional MMPX full-scaler benchmarks, comparing against the preserved
+scalar reference, are built with LIBEASTWOOD_BUILD_BENCHMARKS=ON:
+
+    ./build-bench/test/eastwood-mmpx-benchmark
+
+SIMD effectiveness depends on the amount and size of uniform regions;
+random or highly detailed indexed artwork may not benefit. No change to
+the scaler's public API, format or palette conversion is required.
+
 On Windows, the CI-supported toolchain is MSYS2 UCRT64 with its GCC, CMake,
 Ninja, Python and libsamplerate packages. Configure and install using that
 toolchain; the DLL and command launcher go into the install prefix's bin
