@@ -11,6 +11,7 @@ SET( LIBEASTWOOD_SRCS
   CpsFile.cpp
   Decode.cpp
   Dune2File.cpp
+  EmcVm.cpp
   EmcFileAssemble.cpp
   EmcFileBase.cpp
   EmcFileDisassemble.cpp

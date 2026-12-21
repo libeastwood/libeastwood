@@ -124,3 +124,18 @@ benchmark (not a gameplay frame-rate test). Build with
 `./build/test/eastwood-format40-literal-benchmark`.
 The benchmark compares whole encoded streams before recording paired
 timings for five 320x200 synthetic XOR-delta patterns.
+
+## EMC interpreter (bounded scripting subset)
+
+Use the GPL-3.0-or-later EMC bytecode VM by loading a validated byte span
+into eastwood::EmcVm, then calling run(entryIndex,instructionBudget,onExecute).
+It understands the original FORM/EMC2/ORDR/DATA header and instruction
+word encoding used by the assembler and disassembler. The runtime implements
+bounded stack, registers, immediate and word pushes, jumps, conditional jumps,
+arithmetic, all-notes-independent return values and host execute callbacks.
+Unimplemented frame, stack-frame and engine-specific instructions report
+an error rather than silently changing game logic. A callback is mandatory
+for game-specific execute instructions. Entry points and branches must
+target instruction boundaries. The instruction budget defaults to 100,000.
+This is a conservative baseline interpreter, not a drop-in implementation
+of all original Dune II unit/building/team scripting semantics.
