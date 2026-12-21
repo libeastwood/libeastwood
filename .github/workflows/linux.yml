@@ -253,6 +253,13 @@ jobs:
           g++ -std=gnu++26 -O3 -Wall -Wextra -DEASTWOOD_PCM_STD_SIMD=1 test/pcm_benchmark.cpp -o /tmp/pcm-benchmark
           g++ -std=gnu++26 -O3 -Wall -Wextra -DEASTWOOD_PCM_STD_SIMD=1 test/vqp_benchmark.cpp -o /tmp/vqp-benchmark
           g++ -std=gnu++26 -O3 -Wall -Wextra -DEASTWOOD_PCM_STD_SIMD=1 test/pcm_mix_benchmark.cpp -o /tmp/pcm-mix-benchmark
+          # GraphicsCompression has no external dependencies; compile and
+          # test exact Format40 byte streams with GCC 16 standard SIMD enabled.
+          g++ -std=gnu++26 -O3 -Wall -Wextra -Werror -DEASTWOOD_PCM_STD_SIMD=1 -Iinclude test/graphics_scan_test.cpp src/GraphicsCompression.cpp -o /tmp/graphics-scan-test
+          /tmp/graphics-scan-test
+          g++ -std=gnu++26 -O3 -Wall -Wextra -Werror -DEASTWOOD_PCM_STD_SIMD=1 test/graphics_scan_benchmark.cpp -o /tmp/graphics-scan-benchmark
+          g++ -std=gnu++26 -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -DEASTWOOD_PCM_STD_SIMD=1 -Iinclude test/graphics_scan_test.cpp src/GraphicsCompression.cpp -o /tmp/graphics-scan-test-san
+          /tmp/graphics-scan-test-san
           g++ -std=gnu++26 -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -DEASTWOOD_PCM_STD_SIMD=1 test/pcm_simd_test.cpp -o /tmp/pcm-stdsimd-san
           /tmp/pcm-stdsimd-san
           g++ -std=gnu++26 -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -DEASTWOOD_PCM_STD_SIMD=1 test/vqp_simd_test.cpp -o /tmp/vqp-stdsimd-san
