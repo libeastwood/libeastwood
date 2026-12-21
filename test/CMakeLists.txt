@@ -268,3 +268,7 @@ add_test(NAME bmp-import-roundtrip COMMAND eastwood-bmp-read-test)
 add_executable(eastwood-logging-test logging_test.cpp)
 target_include_directories(eastwood-logging-test PRIVATE "${LIBEASTWOOD_SOURCE_DIR}/include")
 add_test(NAME logging-standalone COMMAND eastwood-logging-test)
+
+add_executable(eastwood-c-api-test c_api_test.c)
+target_link_libraries(eastwood-c-api-test PRIVATE eastwood)
+add_test(NAME c-encoder-api COMMAND eastwood-c-api-test)

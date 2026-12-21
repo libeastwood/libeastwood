@@ -6,6 +6,7 @@ SET( LIBEASTWOOD_HEADERS
   eastwood/AudFile.h
   eastwood/BmpFile.h
   eastwood/Buffer.h
+  eastwood/CApi.h
   eastwood/CpsFile.h
   eastwood/Decode.h
   eastwood/Dune2File.h
