@@ -81,9 +81,14 @@ The default build is unchanged. Use the standard build on Windows:
 the tested UCRT64 linker rejected an export from the LTO DLL.
 
 On GCC/Clang x86 builds, PCM sign-bias and byte-order conversions select
-SSE2 or AVX2 at runtime, with a portable scalar fallback. The baseline
-binary does not require AVX2 or -march=native. Other architectures and
-toolchains retain the existing portable kernels.
+SSE2, AVX2 or AVX-512F/BW at runtime, with a portable scalar fallback.
+The baseline binary does not require AVX2, AVX-512 or -march=native.
+When C++26 <simd> is available, standard SIMD supplies a portable baseline
+backend; runtime-specialized x86 kernels remain available. GCC 16 CI
+requires the standard SIMD backend to compile and pass PCM parity tests.
+AVX-512 is selected only with AVX2, AVX-512F and AVX-512BW support;
+short buffers use the narrower kernels. Older standard libraries retain
+the existing intrinsic and scalar implementations.
 
 To use DrakXtools/libcpuinfo as an additional runtime ISA/OS-state check,
 install that project's SDK (including libcpuinfo.pc), then configure with:
