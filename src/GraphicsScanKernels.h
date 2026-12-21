@@ -114,6 +114,8 @@ static std::size_t xorPrefixAvx512(const uint8_t* previous, const uint8_t* next,
                                    delta, count - matched);
 }
 
+#endif // EASTWOOD_PCM_X86_TARGETS
+
 // Find the first zero XOR delta or four-equal-byte XOR run in a literal.
 // The caller already consumed the first nonzero non-repeat byte. Each
 // vector checks every candidate including those crossing vector boundaries
@@ -210,6 +212,7 @@ inline std::size_t literalStop(const uint8_t* a, const uint8_t* b,
     return literalStopScalar(a, b, count, lookahead);
 }
 
+#ifdef EASTWOOD_PCM_X86_TARGETS
 // Bits i..i+2 are set together exactly when bytes i..i+3 form a fill.
 // Joining the masks before testing triples covers the AVX2 lane boundary.
 __attribute__((target("avx2"), noinline))
