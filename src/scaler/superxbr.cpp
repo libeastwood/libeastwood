@@ -27,10 +27,12 @@ SOFTWARE.
 
 #include "eastwood/Palette.h"
 #include "eastwood/Exception.h"
+#include "SuperXbrFlatKernels.h"
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstring>
 #include <cstdlib>
 
 namespace eastwood {
@@ -114,6 +116,15 @@ void superXbrScale2x(const uint8_t* source, uint8_t* dest, int width, int height
     constexpr int diagonalWeight = 129633;
     constexpr int crossWeight = 175068;
     const int outWidth = width * 2, outHeight = height * 2;
+    // The first pass is independent across source cells. The cross pass
+    // and reverse in-place final pass must retain their original order.
+    const bool haveSse2 = [] {
+#ifdef EASTWOOD_PCM_X86_TARGETS
+        return pcm::selectedBackend() != pcm::Backend::scalar;
+#else
+        return false;
+#endif
+    }();
     const auto colorCount = palette.size();
     std::array<Pixel, 256> colors{};
     if (indexed)
@@ -147,13 +158,35 @@ void superXbrScale2x(const uint8_t* source, uint8_t* dest, int width, int height
 
     // Seed the grid and interpolate the center of each source cell.
     for (int y = 0; y < height; ++y)
-        for (int x = 0; x < width; ++x) {
+        for (int x = 0; x < width;) {
+            if (indexed && haveSse2 && x + 18 < width &&
+                source[static_cast<std::size_t>(y) * width + x] < colorCount &&
+                superxbr::isUniform16(
+                    source, width, height, x, y,
+                    source[static_cast<std::size_t>(y) * width + x], haveSse2)) {
+                const auto color = readInput(x, y);
+                std::array<uint8_t, 96> blockBytes{};
+                for (unsigned i = 0; i < 32; ++i) {
+                    blockBytes[3 * i] = color[0];
+                    blockBytes[3 * i + 1] = color[1];
+                    blockBytes[3 * i + 2] = color[2];
+                }
+                // 16 source cells create 32 adjacent pixels on each of
+                // two rows. All original 4x4 gathered source windows are
+                // the same valid palette index, so interpolation clamps
+                // to this exact RGB value.
+                std::memcpy(dest + posOut(2*x, 2*y), blockBytes.data(), blockBytes.size());
+                std::memcpy(dest + posOut(2*x, 2*y + 1), blockBytes.data(), blockBytes.size());
+                x += 16;
+                continue;
+            }
             const auto block = gather([&](int i, int j) { return readInput(x + i, y + j); });
             const auto& center = block[1][1];
             write(2*x, 2*y, center);
             write(2*x + 1, 2*y, center);
             write(2*x, 2*y + 1, center);
             write(2*x + 1, 2*y + 1, interpolate<diagonalWeights, diagonalWeight>(block, block));
+            ++x;
         }
 
     // Fill the cross samples in reference order: the second sees the first.
