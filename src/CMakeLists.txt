@@ -7,6 +7,7 @@ SET( LIBEASTWOOD_SRCS
   AudFile.cpp
   #  ArchiveManager.cpp
   #BlowFish.cpp
+  EmcVm.cpp
   BmpFile.cpp
   CApi.cpp
   CpsFile.cpp
@@ -40,6 +41,7 @@ SET( LIBEASTWOOD_SRCS
   WsaFile.cpp
   #WsKey.cpp
   XmiFile.cpp
+  XmidiOpl.cpp
   adl/adlibemu.c
   adl/analopl.cpp
   adl/diskopl.cpp

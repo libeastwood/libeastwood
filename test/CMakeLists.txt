@@ -272,3 +272,11 @@ add_test(NAME logging-standalone COMMAND eastwood-logging-test)
 add_executable(eastwood-c-api-test c_api_test.c)
 target_link_libraries(eastwood-c-api-test PRIVATE eastwood)
 add_test(NAME c-encoder-api COMMAND eastwood-c-api-test)
+
+add_executable(eastwood-xmidi-opl-test xmidi_opl_test.cpp)
+target_link_libraries(eastwood-xmidi-opl-test PRIVATE eastwood)
+add_test(NAME xmidi-opl-rendering COMMAND eastwood-xmidi-opl-test)
+
+add_executable(eastwood-emc-vm-test emc_vm_test.cpp)
+target_link_libraries(eastwood-emc-vm-test PRIVATE eastwood)
+add_test(NAME emc-bytecode-interpreter COMMAND eastwood-emc-vm-test)

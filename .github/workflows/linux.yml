@@ -186,9 +186,30 @@ jobs:
           sudo apt-get install -y clang-18 libsamplerate0-dev pkg-config
       - name: Build the full native suite with Clang and run it
         run: |
-          cmake -S . -B build-clang -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON             -DLIBEASTWOOD_BUILD_PYTHON=OFF
+          cmake -S . -B build-clang -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON             -DLIBEASTWOOD_BUILD_PYTHON=OFF -DLIBEASTWOOD_BUILD_EXAMPLES=ON
           cmake --build build-clang --parallel 2
           ctest --test-dir build-clang --output-on-failure --no-tests=error
+
+  gpl-dunemap:
+    name: GPL Dune II map add-on (opt-in)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      CC: gcc-14
+      CXX: g++-14
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Install project-level configuration dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsamplerate0-dev pkg-config
+      - name: Build only the GPL add-on and verify historical terrain parity
+        run: |
+          cmake -S . -B build-gpl -DLIBEASTWOOD_BUILD_GPL_DUNEMAP=ON             -DLIBEASTWOOD_BUILD_PYTHON=OFF
+          cmake --build build-gpl --target eastwood-dunemap-test --parallel 2
+          ctest --test-dir build-gpl -R dune-map-seed-parity --output-on-failure
 
   arm64:
     name: GNU++26 ARM64 (Scale2x NEON)

@@ -132,3 +132,55 @@ eastwood_c_encode_format* functions return status codes and allocate
 eastwood_c_buffer results with malloc. Pass a fresh empty output buffer,
 then release it with eastwood_c_buffer_free(). No C++ exceptions cross the
 C boundary. eastwood_c_api_version() currently returns 1.
+
+## Dune II seeded terrain (optional GPL add-on)
+
+The Dune Legacy-derived seed algorithm cannot silently be relicensed to LGPL.
+The independent eastwood-dunemap static library is an optional
+GPL-2.0-or-later component and is not included in the default build.
+Configure with -DLIBEASTWOOD_BUILD_GPL_DUNEMAP=ON, link the separate
+eastwood-dunemap library, and include <eastwood/DuneMapSeed.h> to call
+eastwood::generateDune2Map(seed). It has no SDL dependency and returns
+all 4,096 tile words using independent PRNG state per call.
+Review GPL obligations before distributing software linked against it.
+
+## Offline XMIDI/OPL2 sound-effect rendering
+
+Include <eastwood/XmidiOpl.h> and call
+eastwood::renderXmidiOpl(xmiStream,trackIndex,sampleRate) for one
+XMIDI music or SFX track, or eastwood::renderMidiOpl(midiBytes,sampleRate)
+for standard format-0 MIDI. Both render synchronous mono, signed 16-bit
+PCM using libeastwood's existing OPL2 emulator. The output is a vector
+of individual samples, not a WAV file. Note-on, note-off, tempo,
+running status, a maximum of nine OPL2 voices and all-notes-off are
+supported. A bounded trailing release is included. The instrument
+is intentionally generic: GM bank changes, percussion mapping and
+Westwood-specific patch banks are not yet faithfully reproduced.
+The call is synchronous and never takes ownership of the input stream.
+
+## EMC interpreter (bounded scripting subset)
+
+Use the GPL-3.0-or-later EMC bytecode VM by loading a validated byte span
+into eastwood::EmcVm, then calling run(entryIndex,instructionBudget,onExecute).
+It understands the original FORM/EMC2/ORDR/DATA header and instruction
+word encoding used by the assembler and disassembler. The runtime implements
+bounded stack, registers, immediate and word pushes, jumps, conditional jumps,
+arithmetic, return values and host execute callbacks.
+Unimplemented frame, stack-frame and engine-specific instructions report
+an error rather than silently changing game logic. A callback is mandatory
+for game-specific execute instructions. Entry points and branches must
+target instruction boundaries. The instruction budget defaults to 100,000.
+This is a conservative baseline interpreter, not a drop-in implementation
+of all original Dune II unit/building/team scripting semantics.
+
+## Executable API examples
+
+Opt in with -DLIBEASTWOOD_BUILD_EXAMPLES=ON and build the examples targets:
+eastwood-example-bmp prints dimensions/pixel depth of a BMP;
+eastwood-example-capi demonstrates the ISO C encoder and buffer ownership;
+eastwood-example-xmi converts an XMIDI track to mono PCM16 WAV using OPL2;
+eastwood-example-emc safely runs an EMC program's supported scalar subset.
+When the optional GPL Dune map component is also enabled,
+eastwood-example-dune-map prints the first and last tile for a seed.
+All examples fail explicitly on invalid inputs. They do not include
+copyrighted game assets.

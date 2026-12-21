@@ -1415,6 +1415,20 @@ class SmokeTest(unittest.TestCase):
     def midi_track(events, division=60):
         return b"MThd" + struct.pack(">IHHH", 6, 0, 1, division) + b"MTrk" + struct.pack(">I", len(events)) + events
 
+    def test_xmi_render_opl_sound_effect(self):
+        # Synthetic C-major sound effect: note 60 with a four-tick duration.
+        events = bytes.fromhex("c0 00 90 3c 64 04 04 ff 2f 00")
+        source = XmiFile(self.xmi_form(events))
+        pcm = source.renderOpl(sampleRate=16000)
+        self.assertIs(type(pcm), bytes)
+        self.assertGreater(len(pcm), 2000)
+        self.assertEqual(len(pcm) % 2, 0)
+        self.assertNotEqual(pcm, bytes(len(pcm)))
+        with self.assertRaises(IndexError):
+            source.renderOpl(track=1)
+        with self.assertRaises(ValueError):
+            source.renderOpl(sampleRate=0)
+
     def test_xmi_converts_tracks_with_independent_tempos(self):
         first = bytes.fromhex("ff 51 03 07 a1 20 c0 05 ff 51 03 06 1a 80 04 ff 2f 00")
         second = bytes.fromhex("ff 51 03 06 1a 80 c1 08 07 ff 2f 00")
