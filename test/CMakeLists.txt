@@ -109,6 +109,16 @@ add_executable(eastwood-hq4x-test hq4x_test.cpp)
 target_link_libraries(eastwood-hq4x-test PRIVATE eastwood)
 add_test(NAME hq4x-rgb COMMAND eastwood-hq4x-test)
 
+add_executable(eastwood-hq4x-simd-test hq4x_simd_test.cpp hq4x_scalar_reference.cpp)
+target_link_libraries(eastwood-hq4x-simd-test PRIVATE eastwood)
+add_test(NAME hq4x-simd-bitexact COMMAND eastwood-hq4x-simd-test)
+
+if(LIBEASTWOOD_BUILD_BENCHMARKS)
+  add_executable(eastwood-hq4x-benchmark hq4x_benchmark.cpp hq4x_scalar_reference.cpp)
+  target_link_libraries(eastwood-hq4x-benchmark PRIVATE eastwood)
+endif()
+
+
 add_executable(eastwood-palette-test palette_test.cpp)
 target_link_libraries(eastwood-palette-test PRIVATE eastwood)
 add_test(NAME palette-pal-export COMMAND eastwood-palette-test)

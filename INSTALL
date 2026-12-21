@@ -153,6 +153,25 @@ not gameplay FPS), configure with LIBEASTWOOD_BUILD_BENCHMARKS=ON and run:
 
     ./build-bench/test/eastwood-graphics-scan-benchmark
 
+HQ4x pixel-art scaling has a SIMD flat-region recognition path for
+indexed and RGB24 images on AVX2/AVX-512 CPUs. It compares complete
+cached RGB/YUV samples from three neighboring scanlines and checks the
+left/right halo; all-flat groups of four or eight source pixels are
+expanded as exact 4x4 RGB24 nearest-neighbor blocks. The full
+FFmpeg-derived HQ4x interpolation rules remain unchanged for all other
+pixels and on CPUs without the optional SIMD features.
+
+The original HQ4x implementation (including its ISC license) is
+preserved in test/hq4x_scalar_reference.cpp and tested against the
+optimized output across indexed/RGB24 formats, dimensions, boundaries,
+random artwork and repeated textures. Benchmark both full scalers with
+LIBEASTWOOD_BUILD_BENCHMARKS=ON:
+
+    ./build-bench/test/eastwood-hq4x-benchmark
+
+These are synthetic scaler measurements; actual gain depends on texture
+content and CPU architecture. No public API/ABI change is introduced.
+
 On Windows, the CI-supported toolchain is MSYS2 UCRT64 with its GCC, CMake,
 Ninja, Python and libsamplerate packages. Configure and install using that
 toolchain; the DLL and command launcher go into the install prefix's bin
