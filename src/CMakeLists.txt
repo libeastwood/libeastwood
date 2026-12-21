@@ -7,6 +7,7 @@ SET( LIBEASTWOOD_SRCS
   AudFile.cpp
   #  ArchiveManager.cpp
   #BlowFish.cpp
+  BmpFile.cpp
   CpsFile.cpp
   Decode.cpp
   Dune2File.cpp

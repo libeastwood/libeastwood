@@ -14,6 +14,7 @@
 #include <structmember.h>
 
 #include "eastwood/StdDef.h"
+#include "eastwood/BmpFile.h"
 #include "eastwood/CpsFile.h"
 #include "eastwood/PcxFile.h"
 #include "eastwood/Exception.h"
@@ -306,7 +307,33 @@ Surface_fromPixels(PyObject*, PyObject* args, PyObject* kwargs)
     return nullptr;
 }
 
+PyDoc_STRVAR(Surface_fromBMP__doc__,
+"fromBMP(data) -> Surface\n"
+"Decode uncompressed 8-bit indexed or 24-bit RGB BMP bytes.\n");
+
+static PyObject* Surface_fromBMP(PyObject*, PyObject* args)
+{
+    pyEastwood::Buffer source;
+    if (!PyArg_ParseTuple(args, "y*:fromBMP", &source.view))
+        return nullptr;
+    try {
+        const std::string bytes(static_cast<const char*>(source.view.buf),
+                                static_cast<std::size_t>(source.view.len));
+        std::istringstream input(bytes, std::ios::binary | std::ios::in);
+        return Surface_wrap(new Surface(BmpFile(input).getSurface()));
+    } catch (const eastwood::Exception& error) {
+        PyErr_Format(PyExc_ValueError, "%s: %s",
+                     error.getLocation().c_str(), error.getMessage().c_str());
+    } catch (const std::bad_alloc&) {
+        PyErr_NoMemory();
+    } catch (const std::exception& error) {
+        PyErr_SetString(PyExc_RuntimeError, error.what());
+    }
+    return nullptr;
+}
+
 static PyMethodDef Surface_methods[] = {
+    {"fromBMP", Surface_fromBMP, METH_VARARGS | METH_STATIC, Surface_fromBMP__doc__},
     {"fromPixels", (PyCFunction)(void(*)(void))Surface_fromPixels, METH_VARARGS | METH_KEYWORDS | METH_STATIC,
      Surface_fromPixels__doc__},
     {"getPixels", (PyCFunction)Surface_getPixels, METH_NOARGS, Surface_getPixels__doc__},

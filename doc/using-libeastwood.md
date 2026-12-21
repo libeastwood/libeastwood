@@ -29,9 +29,10 @@ Use `Path.read_bytes()` for a standalone file.
 
 ```python
 from pathlib import Path
-from pyeastwood import AudFile, PcxFile, XmiFile
+from pyeastwood import AudFile, PcxFile, Surface, XmiFile
 
 image = PcxFile(Path("INPUT.PCX").read_bytes()).getSurface()
+bmp_image = Surface.fromBMP(Path("INPUT.BMP").read_bytes())
 Path("OUTPUT.BMP").write_bytes(image.saveBMP())
 
 sound = AudFile(Path("INPUT.AUD").read_bytes()).getSound()
@@ -88,6 +89,14 @@ prepared before timing Format80. The ratio is the reference median
 divided by the current median. Values above one mean faster execution.
 Results include the full encoder or all three scaling passes. Frame rate
 in a game also depends on rendering, asset access and the mix of images.
+
+## Bitmap decoding
+
+`eastwood::BmpFile(stream).getSurface()` reads uncompressed Windows BMP
+(8-bit indexed or 24-bit RGB, including bottom-up and top-down rows) without
+requiring a seekable input stream. In Python use `Surface.fromBMP(data)` with
+bytes-like input. Other BMP depths and compression methods are intentionally
+rejected rather than silently misdecoded.
 
 ## Scope
 
