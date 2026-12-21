@@ -147,6 +147,68 @@ static void checkScanKernels()
         }
 }
 
+// Check each scanner independently rather than relying on runtime dispatch.
+// Compare every candidate against the exact scalar rules at both vector ends.
+static void checkLiteralStop()
+{
+    std::mt19937 rng(20261221 + 40);
+    std::size_t checks = 0;
+    for (std::size_t size : std::array<std::size_t,35>{0,1,2,3,4,7,15,16,31,32,33,34,
+                             35,36,62,63,64,65,66,67,68,95,96,97,127,128,
+                             129,130,255,256,257,512,16382,16383,16384}) {
+        for (unsigned offset : {0u,1u,7u,15u,31u,63u}) {
+            std::vector<uint8_t> previous(size + offset + 8);
+            std::vector<uint8_t> next(previous);
+            for (auto& c : previous)
+                c = static_cast<uint8_t>(rng());
+            for (int mode = 0; mode < 9; ++mode) {
+                next = previous;
+                for (std::size_t i=0; i<size; ++i) {
+                    uint8_t delta = 0x55;
+                    if (mode == 0) delta = static_cast<uint8_t>((i * 17 + 1) % 251 + 1);
+                    if (mode == 1) delta = static_cast<uint8_t>(rng() | 1);
+                    if (mode == 2) delta = i == 31 ? 0 : static_cast<uint8_t>((i % 7) + 1);
+                    if (mode == 3) delta = i == 32 ? 0 : static_cast<uint8_t>((i % 11) + 1);
+                    if (mode == 4) delta = i == 63 ? 0 : static_cast<uint8_t>((i % 13) + 1);
+                    if (mode == 5) delta = i == 64 ? 0 : static_cast<uint8_t>((i % 17) + 1);
+                    if (mode == 6) delta = static_cast<uint8_t>((i % 3) + 1);
+                    if (mode == 7) delta = static_cast<uint8_t>((i / 31) % 17 + 1);
+                    if (mode == 8) delta = 0x5a;
+                    next[offset + i] = previous[offset + i] ^ delta;
+                }
+                // Insert four-byte nonzero repeated XORs at every vector edge.
+                if (mode >= 2 && mode <= 5 && size >= 4) {
+                    const std::size_t run = std::min(size - 4, std::size_t(mode == 2 ? 29u :
+                        mode == 3 ? 31u : mode == 4 ? 61u : 63u));
+                    for (std::size_t j=run; j<run+4; ++j)
+                        next[offset+j] = previous[offset+j] ^ 0x79;
+                }
+                const auto* a=previous.data()+offset;
+                const auto* b=next.data()+offset;
+                for (std::size_t budget : {size, std::min(size,std::size_t{31}),
+                                           std::min(size,std::size_t{63}),
+                                           std::min(size,std::size_t{128})}) {
+                    const std::size_t expected = scan::literalStopScalar(a,b,budget,size);
+                    require(scan::literalStop(a,b,budget,size,Backend::scalar)==expected,
+                            "literal stop scalar");
+#ifdef EASTWOOD_PCM_X86_TARGETS
+                    if (scan::selectedBackend()!=Backend::scalar) {
+                        require(scan::literalStopAvx2(a,b,budget,size)==expected,
+                                "literal stop AVX2");
+                    }
+                    if (scan::selectedBackend()==Backend::avx512) {
+                        require(scan::literalStopAvx512(a,b,budget,size)==expected,
+                                "literal stop AVX-512");
+                    }
+#endif
+                    ++checks;
+                }
+            }
+        }
+    }
+    std::cout << "Format40 literal scanner parity: " << checks << " cases passed\n";
+}
+
 static void checkFormat40()
 {
     std::mt19937 rng(20261221);
@@ -202,5 +264,6 @@ static void checkFormat40()
 int main()
 {
     checkScanKernels();
+    checkLiteralStop();
     checkFormat40();
 }

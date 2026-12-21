@@ -86,9 +86,11 @@ std::vector<uint8_t> encodeFormat40(std::span<const uint8_t> previous,
             }
             encoded.push_back(value);
         } else {
-            do {
-                ++pos;
-            } while (pos < end && pos - first < maxRun && mask(pos) && !startsRepeat(pos));
+            ++pos; // The first literal byte was already classified.
+            pos += graphics_scan::literalStop(
+                previous.data() + pos, next.data() + pos,
+                std::min(end - pos, maxRun - (pos - first)),
+                end - pos, backend);
             const auto count = pos - first;
             if (count <= shortCount)
                 encoded.push_back(static_cast<uint8_t>(count));
