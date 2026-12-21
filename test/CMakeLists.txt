@@ -143,8 +143,16 @@ add_executable(eastwood-graphics-compression-test graphics_compression_test.cpp)
 target_link_libraries(eastwood-graphics-compression-test PRIVATE eastwood)
 add_test(NAME graphics-payload-encoding COMMAND eastwood-graphics-compression-test)
 
+add_executable(eastwood-format80-simd-test format80_simd_test.cpp format80_scalar_reference.cpp)
+target_link_libraries(eastwood-format80-simd-test PRIVATE eastwood)
+add_test(NAME format80-byteexact COMMAND eastwood-format80-simd-test)
+if(LIBEASTWOOD_BUILD_BENCHMARKS)
+  add_executable(eastwood-format80-benchmark format80_benchmark.cpp format80_scalar_reference.cpp)
+  target_link_libraries(eastwood-format80-benchmark PRIVATE eastwood)
+endif()
+
 # Preserve the old complete encoders/scalers as independent test oracles.
-set(graphics_references format80_reference.cpp superxbr_reference.cpp)
+set(graphics_references format80_scalar_reference.cpp superxbr_reference.cpp)
 add_executable(eastwood-graphics-parity-test graphics_parity_test.cpp ${graphics_references})
 target_link_libraries(eastwood-graphics-parity-test PRIVATE eastwood)
 add_test(NAME graphics-format80-superxbr-parity COMMAND eastwood-graphics-parity-test)

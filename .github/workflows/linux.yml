@@ -57,11 +57,15 @@ jobs:
       - name: Benchmark whole graphics operations on the same runner
         run: |
           set -euo pipefail
-          for name in hq4x mmpx graphics; do
+          for name in hq4x mmpx format80; do
             printf '%s\n' "### $name benchmark (synthetic inputs)" '```text' >> "$GITHUB_STEP_SUMMARY"
             "./build/test/eastwood-$name-benchmark" | tee -a "$GITHUB_STEP_SUMMARY"
             printf '%s\n' '```' >> "$GITHUB_STEP_SUMMARY"
           done
+
+          printf '%s\n' '### Format80 and Super-xBR on synthetic and repository inputs' '```text' >> "$GITHUB_STEP_SUMMARY"
+          ./build/test/eastwood-graphics-benchmark test | tee -a "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' '```' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Test the installed CLI outside the source tree
         run: |
@@ -291,8 +295,19 @@ jobs:
             test/mmpx_simd_test.cpp test/mmpx_scalar_reference.cpp src/scaler/mmpx.cpp src/Palette.cpp \
             -o /tmp/mmpx-simd-san
           /tmp/mmpx-simd-san
+          # Compare complete Format80 byte streams to the original encoder,
+          # including tails, unaligned data and run-boundary conditions.
+          g++ -std=gnu++26 -O3 -Wall -Wextra -Werror -DEASTWOOD_PCM_STD_SIMD=1 -Iinclude \
+            test/format80_simd_test.cpp test/format80_scalar_reference.cpp src/GraphicsCompression.cpp \
+            -o /tmp/format80-simd-test
+          /tmp/format80-simd-test
+          g++ -std=gnu++26 -O1 -fsanitize=address,undefined -fno-sanitize-recover=all \
+            -DEASTWOOD_PCM_STD_SIMD=1 -Iinclude \
+            test/format80_simd_test.cpp test/format80_scalar_reference.cpp src/GraphicsCompression.cpp \
+            -o /tmp/format80-simd-san
+          /tmp/format80-simd-san
           # Exercise the standard SIMD path even on hosts with AVX2.
-          graphics_sources="test/graphics_parity_test.cpp test/format80_reference.cpp
+          graphics_sources="test/graphics_parity_test.cpp test/format80_scalar_reference.cpp
             test/superxbr_reference.cpp src/GraphicsCompression.cpp src/scaler/superxbr.cpp
             src/Palette.cpp src/Exception.cpp"
           g++ -std=gnu++26 -O3 -Wall -Wextra -Werror -DEASTWOOD_PCM_STD_SIMD=1 -Iinclude \

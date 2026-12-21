@@ -76,12 +76,15 @@ a Format80 literal block.
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DLIBEASTWOOD_BUILD_BENCHMARKS=ON
 cmake --build build --target eastwood-graphics-parity-test eastwood-graphics-benchmark
 ctest --test-dir build -R graphics-format80-superxbr-parity --output-on-failure
-./build/test/eastwood-graphics-benchmark
+./build/test/eastwood-graphics-benchmark test
 ```
 
 The benchmark checks output first, then alternates the order of the old
 and current implementations for nine pairs. It reports the median time per
-operation on synthetic 320×200 frames. The ratio is the reference median
+operation on synthetic 320×200 frames. Passing the optional `test` directory
+also measures two CPS images, a PCX image and all 11 frames of the WSA
+fixture. The WSA result covers the complete batch, with Format40 deltas
+prepared before timing Format80. The ratio is the reference median
 divided by the current median. Values above one mean faster execution.
 Results include the full encoder or all three scaling passes. Frame rate
 in a game also depends on rendering, asset access and the mix of images.

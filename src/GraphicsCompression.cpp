@@ -1,5 +1,6 @@
 #include "eastwood/GraphicsCompression.h"
 #include "GraphicsScanKernels.h"
+#include "Format80RunKernels.h"
 
 #include <algorithm>
 #include <bit>
@@ -105,8 +106,8 @@ namespace {
 
 // Format80 reads from immutable input, so equal spans may overlap.
 // Keep fixed-size comparisons for long matches on other architectures.
-std::size_t equalPrefix(const uint8_t* a, const uint8_t* b, std::size_t count,
-                        graphics_scan::Backend backend)
+std::size_t matchPrefix(const uint8_t* a, const uint8_t* b, std::size_t count,
+                         graphics_scan::Backend backend)
 {
     if (backend != graphics_scan::Backend::scalar)
         return graphics_scan::xorPrefix(a, b, 0, count, backend);
@@ -117,13 +118,6 @@ std::size_t equalPrefix(const uint8_t* a, const uint8_t* b, std::size_t count,
     while (n < count && a[n] == b[n])
         ++n;
     return n;
-}
-
-// Four equal bytes are already known. Count equal adjacent pairs so that
-// even an overlapping span stops at exactly the first different byte.
-std::size_t runLength(const uint8_t* start, std::size_t limit, graphics_scan::Backend backend)
-{
-    return 4 + equalPrefix(start + 3, start + 4, limit - 4, backend);
 }
 
 std::vector<uint8_t> encodeFormat80Literal(std::span<const uint8_t> bytes,
@@ -144,9 +138,11 @@ std::vector<uint8_t> encodeFormat80Literal(std::span<const uint8_t> bytes,
         const auto start = pos;
         if (startsRun(pos)) {
             const auto value = bytes[pos];
-            const auto count = runLength(bytes.data() + pos,
-                                         std::min(maximumRun, bytes.size() - pos), backend);
-            pos += count;
+            const auto limit = pos + std::min(maximumRun, bytes.size() - pos);
+            pos += minimumRun;
+            pos += format80::equalPrefix(
+                bytes.data() + pos, limit - pos, value, backend);
+            const auto count = pos - start;
             encoded.push_back(0xfe);
             encoded.push_back(static_cast<uint8_t>(count & 0xff));
             encoded.push_back(static_cast<uint8_t>(count >> 8));
@@ -221,7 +217,9 @@ std::vector<uint8_t> encodeFormat80(std::span<const uint8_t> bytes)
         std::size_t indexedSlot = missing;
         if (maxLength >= 4 && bytes[pos] == bytes[pos + 1] &&
             bytes[pos] == bytes[pos + 2] && bytes[pos] == bytes[pos + 3]) {
-            length = runLength(bytes.data() + pos, maxLength, backend);
+            length = 4;
+            length += format80::equalPrefix(
+                bytes.data() + pos + length, maxLength - length, bytes[pos], backend);
             flush(pos);
             encoded.push_back(0xfe);
             word(length);
@@ -239,7 +237,7 @@ std::vector<uint8_t> encodeFormat80(std::span<const uint8_t> bytes)
                 // Check that a collision has the same three-byte prefix.
                 if (matchLimit < 3 || prefix(candidate) != key)
                     return;
-                const auto match = 3 + equalPrefix(
+                const auto match = 3 + matchPrefix(
                     bytes.data() + candidate + 3, bytes.data() + pos + 3,
                     matchLimit - 3, backend);
                 const auto offer = [&](std::size_t size, std::size_t commandBytes) {

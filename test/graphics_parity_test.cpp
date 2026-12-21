@@ -111,7 +111,7 @@ int checkFormat80()
     int cases = 0;
     const auto check = [&](const Bytes& input, int mode) {
         const auto before = input;
-        const auto expected = eastwood::encodeFormat80Reference(input);
+        const auto expected = eastwood::encodeFormat80ScalarReference(input);
         const auto actual = eastwood::encodeFormat80(input);
         if (actual != expected || input != before)
             fail("format80 stream", int(input.size()), mode, cases);
