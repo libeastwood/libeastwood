@@ -118,6 +118,10 @@ static std::size_t xorPrefixAvx512(const uint8_t* previous, const uint8_t* next,
 inline std::size_t differingPrefix(const uint8_t* previous, const uint8_t* next,
                                    std::size_t end, Backend backend) noexcept
 {
+    // High-entropy frames often differ in the last byte: avoid loading a
+    // vector if a single scalar comparison already determines the answer.
+    if (!end || previous[end - 1] != next[end - 1])
+        return end;
 #ifdef EASTWOOD_PCM_X86_TARGETS
     if (backend == Backend::avx512 && end >= 64)
         return differingPrefixAvx512(previous, next, end);
@@ -132,15 +136,25 @@ inline std::size_t differingPrefix(const uint8_t* previous, const uint8_t* next,
 inline std::size_t xorPrefix(const uint8_t* previous, const uint8_t* next,
                              uint8_t delta, std::size_t count, Backend backend) noexcept
 {
+    // Format40's *maximum* run can be long even when the *actual* XOR run
+    // ends immediately. A four-byte scalar probe avoids a full AVX-512
+    // load for these common short runs in noisy graphics.
+    const auto probe = count < 4 ? count : std::size_t{4};
+    const auto prefix = xorPrefixScalar(previous, next, delta, probe);
+    if (prefix != probe || prefix == count)
+        return prefix;
 #ifdef EASTWOOD_PCM_X86_TARGETS
-    if (backend == Backend::avx512 && count >= 64)
-        return xorPrefixAvx512(previous, next, delta, count);
-    if (backend != Backend::scalar && count >= 32)
-        return xorPrefixAvx2(previous, next, delta, count);
+    if (backend == Backend::avx512 && count - prefix >= 64)
+        return prefix + xorPrefixAvx512(previous + prefix, next + prefix,
+                                       delta, count - prefix);
+    if (backend != Backend::scalar && count - prefix >= 32)
+        return prefix + xorPrefixAvx2(previous + prefix, next + prefix,
+                                     delta, count - prefix);
 #else
     (void)backend;
 #endif
-    return xorPrefixScalar(previous, next, delta, count);
+    return prefix + xorPrefixScalar(previous + prefix, next + prefix,
+                                    delta, count - prefix);
 }
 
 } // namespace eastwood::graphics_scan
