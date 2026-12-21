@@ -1,5 +1,5 @@
 #include "eastwood/GraphicsCompression.h"
-#include "GraphicsScanKernels.h"
+#include "../src/GraphicsScanKernels.h"
 
 #include <algorithm>
 #include <bit>
