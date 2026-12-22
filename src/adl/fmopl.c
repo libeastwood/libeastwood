@@ -36,6 +36,7 @@
 #define HAS_YM3812	1
 
 #include <stdio.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
@@ -512,12 +513,38 @@ INLINE void OPL_CALC_CH(OPL_CH *channel, OPLModulation lfo)
     outd[0] += render_carrier(channel, lfo, feedback2);
 }
 
-/* ---------- calcrate rythm block ---------- */
-#define WHITE_NOISE_db 6.0
-INLINE void OPL_CALC_RH(OPL_CH *CH, OPLModulation lfo)
+/* Keep the noise state private to this allocation without changing the
+ * published FM_OPL structure. The chip is always the first member. */
+typedef struct {
+    FM_OPL chip;
+    UINT32 noise;
+    uint64_t noise_phase;
+} OPLState;
+
+/* OPL2 percussion uses a 23-bit noise generator clocked at clock / 72.
+ * Keep the fractional tick across buffers, including at 96 kHz. */
+INLINE unsigned rhythm_noise(FM_OPL *chip)
 {
+    OPLState *state = (OPLState *)chip;
+    const unsigned bit = state->noise & 1u;
+    if (chip->rate > 0 && chip->clock > 0) {
+        const uint64_t period = (uint64_t)chip->rate * 72u;
+        state->noise_phase += (unsigned)chip->clock;
+        while (state->noise_phase >= period) {
+            state->noise_phase -= period;
+            state->noise = (state->noise >> 1) ^ ((state->noise & 1u) ? 0x400181u : 0u);
+        }
+    }
+    return bit;
+}
+
+/* ---------- calculate rhythm block ---------- */
+#define WHITE_NOISE_db 6.0
+INLINE void OPL_CALC_RH(FM_OPL *chip, OPLModulation lfo)
+{
+	OPL_CH *CH = chip->P_CH;
 	UINT32 env_tam,env_sd,env_top,env_hh;
-	int whitenoise = (rand()&1)*(WHITE_NOISE_db/EG_STEP);
+	int whitenoise = rhythm_noise(chip)*(WHITE_NOISE_db/EG_STEP);
 	INT32 tone8;
 
 	OPL_SLOT *hi_hat = &CH[7].SLOT[SLOT1];
@@ -1001,13 +1028,14 @@ INLINE OPLModulation sample_modulation(UINT32 *am_count, UINT32 *vib_count)
     return lfo;
 }
 
-INLINE void render_fm_channels(OPL_CH *channels, int rhythm, OPLModulation lfo)
+INLINE void render_fm_channels(FM_OPL *chip, int rhythm, OPLModulation lfo)
 {
+    OPL_CH *channels = chip->P_CH;
     OPL_CH *end = channels + (rhythm ? 6 : 9);
     for (OPL_CH *channel = channels; channel < end; ++channel)
         OPL_CALC_CH(channel, lfo);
     if (rhythm)
-        OPL_CALC_RH(channels, lfo);
+        OPL_CALC_RH(chip, lfo);
 }
 #endif
 
@@ -1025,7 +1053,6 @@ void YM3812UpdateOne(FM_OPL *OPL, INT16 *buffer, int length)
 	UINT32 amsCnt  = OPL->amsCnt;
 	UINT32 vibCnt  = OPL->vibCnt;
 	UINT8 rythm = OPL->rythm&0x20;
-	OPL_CH *channels = OPL->P_CH;
 
 	select_legacy_render_cache(OPL);
     for( i=0; i < length ; i++ )
@@ -1034,7 +1061,7 @@ void YM3812UpdateOne(FM_OPL *OPL, INT16 *buffer, int length)
 		/* LFO */
 		const OPLModulation lfo = sample_modulation(&amsCnt, &vibCnt);
 		outd[0] = 0;
-		render_fm_channels(channels, rythm, lfo);
+		render_fm_channels(OPL, rythm, lfo);
 		/* limit check */
 		data = Limit( outd[0] , OPL_MAXOUT, OPL_MINOUT );
 		/* store to sound buffer */
@@ -1064,7 +1091,6 @@ void Y8950UpdateOne(FM_OPL *OPL, INT16 *buffer, int length)
 	UINT32 amsCnt  = OPL->amsCnt;
 	UINT32 vibCnt  = OPL->vibCnt;
 	UINT8 rythm = OPL->rythm&0x20;
-	OPL_CH *channels = OPL->P_CH;
 	YM_DELTAT *DELTAT = OPL->deltat;
 
 	/* setup DELTA-T unit */
@@ -1080,7 +1106,7 @@ void Y8950UpdateOne(FM_OPL *OPL, INT16 *buffer, int length)
 		/* deltaT ADPCM */
 		if( DELTAT->portstate )
 			YM_DELTAT_ADPCM_CALC(DELTAT);
-		render_fm_channels(channels, rythm, lfo);
+		render_fm_channels(OPL, rythm, lfo);
 		/* limit check */
 		data = Limit( outd[0] , OPL_MAXOUT, OPL_MINOUT );
 		/* store to sound buffer */
@@ -1101,6 +1127,8 @@ void OPLResetChip(FM_OPL *OPL)
 	int i;
 
 	/* reset chip */
+	((OPLState *)OPL)->noise = 1;
+	((OPLState *)OPL)->noise_phase = 0;
 	OPL->mode   = 0;	/* normal mode */
 	OPL_STATUS_RESET(OPL,0x7f);
 	/* reset with register write */
@@ -1149,7 +1177,7 @@ FM_OPL *OPLCreate(int type, int clock, int rate)
 
 	if (!retain_shared_tables()) return NULL;
 	/* allocate OPL state space */
-	state_size  = sizeof(FM_OPL);
+	state_size  = sizeof(OPLState);
 	state_size += sizeof(OPL_CH)*max_ch;
 #if BUILD_Y8950
 	if(type&OPL_TYPE_ADPCM) state_size+= sizeof(YM_DELTAT);
@@ -1162,7 +1190,7 @@ FM_OPL *OPLCreate(int type, int clock, int rate)
 	}
 	/* clear */
 	memset(ptr,0,state_size);
-	OPL        = (FM_OPL *)ptr; ptr+=sizeof(FM_OPL);
+	OPL        = &((OPLState *)ptr)->chip; ptr+=sizeof(OPLState);
 	OPL->P_CH  = (OPL_CH *)ptr; ptr+=sizeof(OPL_CH)*max_ch;
 #if BUILD_Y8950
 	if(type&OPL_TYPE_ADPCM) OPL->deltat = (YM_DELTAT *)ptr; ptr+=sizeof(YM_DELTAT);

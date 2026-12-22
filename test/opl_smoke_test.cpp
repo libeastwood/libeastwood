@@ -50,8 +50,6 @@ Trace melodicTrace(bool repeatKeyWrites)
 
 Trace rhythmTrace(bool repeatKeyWrites)
 {
-    // The legacy percussion synth draws noise from the process RNG.
-    std::srand(1);
     eastwood::CEmuopl opl(44100, true, false);
     programVoice(opl, 6, 16, 0xa3);
     programVoice(opl, 7, 17, 0x95);
@@ -303,7 +301,15 @@ int main()
         return 1;
     }
     const auto melody = melodicTrace(false);
+    // Rendering must not consume random numbers owned by the application.
+    std::srand(42);
+    const auto expected = std::rand();
+    std::srand(42);
     const auto percussion = rhythmTrace(false);
+    if (std::rand() != expected) {
+        std::cerr << "OPL percussion consumed the application RNG\n";
+        return 1;
+    }
     if (!audible(melody) || !audible(percussion) ||
         melody != melodicTrace(true) || percussion != rhythmTrace(true)) {
         std::cerr << "OPL notes or percussion changed when key registers were rewritten\n";

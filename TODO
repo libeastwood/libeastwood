@@ -53,6 +53,9 @@ Implemented and checked, retaining the original ABI where possible:
   and CLI audio output with synthetic fixtures.
 * [x] Stream MIDI and XMIDI as bounded PCM blocks with cancellation and an
   optional SDL3 playback example. Keep SDL out of the library.
+* [x] Support opt-in IBK/SBI transposition, fixed drum pitches and the
+  five OPL2 rhythm voices. Compare PCM with direct emulator register writes
+  at five rates. Keep percussion noise independent per chip.
 * [x] EMC bytecode interpreter with nested calls, local variables, parameters,
   arithmetic and host callbacks. The VM and disassembler share instruction
   decoding. Tests cover stack and execution limits and assembly round trips.
@@ -61,8 +64,8 @@ Implemented and checked, retaining the original ABI where possible:
 
 Further optional enhancements (not implied by the initial implementation):
 
-* Evaluate IBK transposition, fixed percussion pitch and OPL rhythm mode
-  against reference playback. Current imports use the register bytes only.
+* Compare OPL2 rhythm synthesis with independent hardware captures.
+  Direct register tests cover the MIDI mapping on the built-in emulator.
 * Verify unit, building and team callbacks against actual game behavior.
   Engine state and scheduling remain the responsibility of the host.
 * Replace Doon Lunacy's internal seed generator with the optional GPL add-on

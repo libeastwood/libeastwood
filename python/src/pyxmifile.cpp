@@ -106,24 +106,41 @@ std::span<const uint8_t> oplData(const pyEastwood::Buffer& input)
     return {static_cast<const uint8_t*>(input.view.buf), static_cast<std::size_t>(input.view.len)};
 }
 
-PyObject* patchBytes(const eastwood::OplPatch& patch)
+PyObject* patchBytes(const eastwood::OplPatch& patch,
+                     const eastwood::OplPatchSettings* settings = nullptr)
 {
-    return PyBytes_FromStringAndSize(reinterpret_cast<const char*>(patch.registers.data()),
-                                     static_cast<Py_ssize_t>(patch.registers.size()));
+    const auto n = patch.registers.size();
+    auto* bytes = PyBytes_FromStringAndSize(nullptr, static_cast<Py_ssize_t>(n + (settings ? 3 : 0)));
+    if (!bytes) return nullptr;
+    auto* data = reinterpret_cast<uint8_t*>(PyBytes_AS_STRING(bytes));
+    std::memcpy(data, patch.registers.data(), n);
+    if (settings) {
+        data[n] = settings->voice;
+        data[n + 1] = static_cast<uint8_t>(settings->transpose);
+        data[n + 2] = settings->pitch;
+    }
+    return bytes;
 }
 
-PyObject* xmiReadOplIbk(PyObject*, PyObject* args)
+PyObject* xmiReadOplIbk(PyObject*, PyObject* args, PyObject* kwargs)
 {
+    static char dataName[] = "data";
+    static char metadataName[] = "metadata";
+    static char* keywords[] = {dataName, metadataName, nullptr};
     pyEastwood::Buffer input;
-    if (!PyArg_ParseTuple(args, "y*:readOplIbk", &input.view))
+    int metadata = 0;
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "y*|$p:readOplIbk", keywords,
+                                     &input.view, &metadata))
         return nullptr;
     try {
-        const auto bank = eastwood::readOplIbk(oplData(input));
+        std::array<eastwood::OplPatchSettings, 128> settings;
+        const auto data = oplData(input);
+        const auto bank = metadata ? eastwood::readOplIbk(data, settings) : eastwood::readOplIbk(data);
         auto* result = PyDict_New();
         if (!result) return nullptr;
         for (std::size_t i = 0; i < bank.size(); ++i) {
             auto* key = PyLong_FromSize_t(i);
-            auto* value = key ? patchBytes(bank[i]) : nullptr;
+            auto* value = key ? patchBytes(bank[i], metadata ? &settings[i] : nullptr) : nullptr;
             const bool ok = value && PyDict_SetItem(result, key, value) == 0;
             Py_XDECREF(value);
             Py_XDECREF(key);
@@ -139,13 +156,22 @@ PyObject* xmiReadOplIbk(PyObject*, PyObject* args)
     }
 }
 
-PyObject* xmiReadOplSbi(PyObject*, PyObject* args)
+PyObject* xmiReadOplSbi(PyObject*, PyObject* args, PyObject* kwargs)
 {
+    static char dataName[] = "data";
+    static char metadataName[] = "metadata";
+    static char* keywords[] = {dataName, metadataName, nullptr};
     pyEastwood::Buffer input;
-    if (!PyArg_ParseTuple(args, "y*:readOplSbi", &input.view))
+    int metadata = 0;
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "y*|$p:readOplSbi", keywords,
+                                     &input.view, &metadata))
         return nullptr;
     try {
-        return patchBytes(eastwood::readOplSbi(oplData(input)));
+        const auto data = oplData(input);
+        if (!metadata) return patchBytes(eastwood::readOplSbi(data));
+        eastwood::OplPatchSettings settings;
+        const auto patch = eastwood::readOplSbi(data, settings);
+        return patchBytes(patch, &settings);
     } catch (...) {
         translateXmiError();
         return nullptr;
@@ -172,7 +198,8 @@ PyObject* xmiReadOplAdl(PyObject*, PyObject* args, PyObject* kwargs)
     }
 }
 
-bool loadPatches(PyObject* mapping, std::array<eastwood::OplPatch, 128>& patches)
+bool loadPatches(PyObject* mapping, std::array<eastwood::OplPatch, 128>& patches,
+                 std::array<eastwood::OplPatchSettings, 128>& settings)
 {
     if (mapping == Py_None) return true;
     if (!PyDict_Check(mapping)) {
@@ -192,12 +219,18 @@ bool loadPatches(PyObject* mapping, std::array<eastwood::OplPatch, 128>& patches
             PyErr_SetString(PyExc_ValueError, "Patch number must be between 0 and 127");
             return false;
         }
-        auto& registers = patches[static_cast<std::size_t>(number)].registers;
-        if (PyBytes_GET_SIZE(value) != static_cast<Py_ssize_t>(registers.size())) {
-            PyErr_SetString(PyExc_ValueError, "An OPL2 patch must contain exactly 11 bytes");
+        const auto index = static_cast<std::size_t>(number);
+        auto& registers = patches[index].registers;
+        const auto n = registers.size();
+        const auto size = static_cast<std::size_t>(PyBytes_GET_SIZE(value));
+        if (size != n && size != n + 3) {
+            PyErr_SetString(PyExc_ValueError, "Expected 11 OPL register bytes or 14 bytes with metadata");
             return false;
         }
-        std::memcpy(registers.data(), PyBytes_AS_STRING(value), registers.size());
+        const auto* data = reinterpret_cast<const uint8_t*>(PyBytes_AS_STRING(value));
+        std::memcpy(registers.data(), data, n);
+        if (size != n)
+            settings[index] = {data[n], static_cast<int8_t>(data[n + 1]), data[n + 2]};
     }
     return true;
 }
@@ -209,12 +242,14 @@ PyObject* xmiRenderOpl(PyObject* object, PyObject* args, PyObject* kwargs)
     static char durationName[] = "maxDurationSeconds";
     static char programsName[] = "programs";
     static char percussionName[] = "percussion";
+    static char rhythmName[] = "rhythmMode";
     static char* keywords[] = {trackName, rateName, durationName, programsName,
-                               percussionName, nullptr};
+                               percussionName, rhythmName, nullptr};
+    int rhythm = 0;
     Py_ssize_t track = 0, rate = 44100, maxSeconds = 300;
     PyObject *programs = Py_None, *percussion = Py_None;
-    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "|nnn$OO:renderOpl", keywords,
-                                     &track, &rate, &maxSeconds, &programs, &percussion))
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "|nnn$OOp:renderOpl", keywords,
+                                     &track, &rate, &maxSeconds, &programs, &percussion, &rhythm))
         return nullptr;
     const auto* tracks = xmiTracks(object);
     if (!tracks) return nullptr;
@@ -227,12 +262,15 @@ PyObject* xmiRenderOpl(PyObject* object, PyObject* args, PyObject* kwargs)
         return nullptr;
     }
     eastwood::OplBank bank;
-    if (!loadPatches(programs, bank.programs) || !loadPatches(percussion, bank.percussion))
+    eastwood::OplBankSettings settings;
+    settings.rhythmMode = rhythm != 0;
+    if (!loadPatches(programs, bank.programs, settings.programs)
+        || !loadPatches(percussion, bank.percussion, settings.percussion))
         return nullptr;
     try {
         const auto& midi = (*tracks)[static_cast<std::size_t>(track)];
         const auto pcm = eastwood::renderMidiOpl(
-            {reinterpret_cast<const uint8_t*>(midi.data()), midi.size()}, bank,
+            {reinterpret_cast<const uint8_t*>(midi.data()), midi.size()}, bank, settings,
             static_cast<uint32_t>(rate), static_cast<uint32_t>(maxSeconds));
         // Fill the only Python allocation directly, including on big-endian hosts.
         auto* result = PyBytes_FromStringAndSize(nullptr, static_cast<Py_ssize_t>(pcm.size() * 2));
@@ -251,10 +289,12 @@ PyObject* xmiRenderOpl(PyObject* object, PyObject* args, PyObject* kwargs)
 }
 
 PyMethodDef xmiMethods[] = {
-    {"readOplIbk", xmiReadOplIbk, METH_VARARGS | METH_STATIC,
-     "readOplIbk(data) returns a dictionary of 128 OPL patches for renderOpl."},
-    {"readOplSbi", xmiReadOplSbi, METH_VARARGS | METH_STATIC,
-     "readOplSbi(data) returns the 11 register bytes of a single SBI instrument."},
+    {"readOplIbk", (PyCFunction)(void(*)(void))xmiReadOplIbk,
+     METH_VARARGS | METH_KEYWORDS | METH_STATIC,
+     "readOplIbk(data, *, metadata=False) returns 128 OPL patches, optionally with playback fields."},
+    {"readOplSbi", (PyCFunction)(void(*)(void))xmiReadOplSbi,
+     METH_VARARGS | METH_KEYWORDS | METH_STATIC,
+     "readOplSbi(data, *, metadata=False) returns 11 register bytes plus optional playback fields."},
     {"readOplAdl", (PyCFunction)(void(*)(void))xmiReadOplAdl,
      METH_VARARGS | METH_KEYWORDS | METH_STATIC,
      "readOplAdl(data, instrument, tableEntries=250) extracts a Westwood ADL patch."},
@@ -262,7 +302,7 @@ PyMethodDef xmiMethods[] = {
     {"renderOpl", (PyCFunction)(void(*)(void))xmiRenderOpl,
      METH_VARARGS | METH_KEYWORDS,
      "renderOpl(track=0, sampleRate=44100, maxDurationSeconds=300, *, programs=None, "
-     "percussion=None) returns PCM16LE. Patch dictionaries map 0..127 to 11 register bytes."},
+     "percussion=None, rhythmMode=False) returns PCM16LE. Map 0..127 to 11 or 14 bytes."},
     {nullptr, nullptr, 0, nullptr},
 };
 

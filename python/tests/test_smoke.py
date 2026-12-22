@@ -1495,6 +1495,74 @@ class SmokeTest(unittest.TestCase):
             with self.assertRaises((ValueError, OverflowError)):
                 XmiFile.readOplAdl(*args)
 
+    def test_opl_metadata_and_rhythm(self):
+        patch, ibk, sbi, _ = self.opl_files()
+        bank = bytearray(ibk)
+        bank[4 + 16 * 5 + 12] = 0xf4
+        bank[4 + 16 * 60 + 11:4 + 16 * 60 + 14] = bytes((6, 0, 48))
+        plain = XmiFile.readOplIbk(bank)
+        tuned = XmiFile.readOplIbk(bank, metadata=True)
+        self.assertEqual(plain[5], patch)
+        self.assertEqual(tuned[5], patch + b"\x00\xf4\x00")
+        self.assertEqual(tuned[60], patch + b"\x06\x00\x30")
+        melodic = XmiFile(self.xmi_form(bytes.fromhex("c0 05 90 3c 64 04 04 ff 2f 00")))
+        down = XmiFile(self.xmi_form(bytes.fromhex("c0 05 90 30 64 04 04 ff 2f 00")))
+        drum = XmiFile(self.xmi_form(bytes.fromhex("99 3c 64 04 04 ff 2f 00")))
+        expected = down.renderOpl(programs=plain)
+        self.assertNotEqual(melodic.renderOpl(programs=plain), expected)
+        self.assertEqual(melodic.renderOpl(programs=tuned), expected)
+        self.assertEqual(drum.renderOpl(percussion=tuned), expected)
+
+        sbi = sbi[:47] + bytes((6, 0, 48))
+        self.assertEqual(XmiFile.readOplSbi(sbi), patch)
+        self.assertEqual(XmiFile.readOplSbi(sbi[:47], metadata=True), patch + bytes(3))
+        self.assertEqual(XmiFile.readOplSbi(sbi, metadata=True), tuned[60])
+        hardware = drum.renderOpl(percussion=tuned, rhythmMode=True)
+        self.assertNotEqual(hardware, expected)
+        self.assertTrue(any(hardware))
+        self.assertEqual(len(hardware), len(expected))
+        for bad in (sbi[:-1], sbi[:47] + bytes((7, 0, 128)), sbi[:47] + bytes((11, 0, 1))):
+            self.assertEqual(XmiFile.readOplSbi(bad), patch)
+            with self.assertRaises(ValueError):
+                XmiFile.readOplSbi(bad, metadata=True)
+            with self.assertRaises(ValueError):
+                drum.renderOpl(percussion={60: bad[36:]}, rhythmMode=True)
+        bank[4 + 16 * 127 + 11] = 1
+        with self.assertRaises(ValueError):
+            XmiFile.readOplIbk(bank, metadata=True)
+        self.assertEqual(drum.renderOpl(percussion=tuned, rhythmMode=True), hardware)
+
+    def test_xmi_cli_rhythm(self):
+        patch, ibk, sbi, _ = self.opl_files()
+        source = self.directory / "kit.xmi"
+        bank = self.directory / "kit.ibk"
+        single = self.directory / "kick.sbi"
+        output = self.directory / "kit.wav"
+        source.write_bytes(self.xmi_form(bytes.fromhex("99 3c 64 04 04 ff 2f 00")))
+        metadata = bytes((6, 0, 48))
+        single.write_bytes(sbi[:47] + metadata)
+        data = bytearray(ibk)
+        data[4 + 16 * 60 + 11:4 + 16 * 60 + 14] = metadata
+        bank.write_bytes(data)
+        track = XmiFile(source.read_bytes())
+        for options, value, rhythm in (
+                (("--drum-ibk", bank), patch, False),
+                (("--drum-ibk", bank, "--opl-metadata"), patch + metadata, False),
+                (("--drum-ibk", bank, "--opl-rhythm"), patch + metadata, True),
+                (("--drum-sbi", 60, single, "--opl-rhythm"), patch + metadata, True)):
+            self.run_cli("--xmi", source, "--opl", *options, "-o", output)
+            with wave.open(str(output), "rb") as wav:
+                self.assertEqual(wav.readframes(wav.getnframes()),
+                                 track.renderOpl(percussion={60: value}, rhythmMode=rhythm))
+        single.write_bytes(sbi[:47] + b"\x06")
+        for args in (("--opl-rhythm",), ("--opl-metadata",), ("--drum-sbi", 60, single),
+                     ("--opl", "--opl-rhythm", "--drum-sbi", 60, single)):
+            before = output.read_bytes()
+            result = self.run_cli("--xmi", source, *args, "-o", output, check=False)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+            self.assertEqual(output.read_bytes(), before)
+
     def test_xmi_cli_instrument_import(self):
         patch, ibk, sbi, adl = self.opl_files()
         source = self.directory / "sound.xmi"

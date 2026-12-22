@@ -70,15 +70,32 @@ struct Voice {
 };
 
 constexpr OplBank defaultBank{};
+constexpr OplBankSettings defaultSettings{};
+
+struct Drum {
+    uint8_t mask;
+    uint8_t channel;
+    uint8_t op; // 0 modulator, 1 carrier. Bass drum uses both.
+};
+
+// IBK voices 6..10, in order of descending bits in register BD.
+constexpr std::array<Drum, 5> drums{{
+    {0x10, 6, 0}, {0x08, 7, 1}, {0x04, 8, 0}, {0x02, 8, 1}, {0x01, 7, 0}
+}};
 
 class Opl {
 public:
-    Opl(uint32_t rate, const OplBank& bank)
-        : synth_(static_cast<int>(rate), true, false), bank_(bank)
+    Opl(uint32_t rate, const OplBank& bank, const OplBankSettings& settings)
+        : synth_(static_cast<int>(rate), true, false), bank_(bank), settings_(settings),
+          melodicVoices_(settings.rhythmMode ? 6 : 9)
     {
+        if (&settings != &defaultSettings) {
+            for (const auto& entry : settings.programs) entry.validate();
+            for (const auto& entry : settings.percussion) entry.validate();
+        }
         synth_.settype(Copl::TYPE_OPL2);
         synth_.init();
-        synth_.write(0xbd,0);
+        synth_.write(0xbd, settings.rhythmMode ? 0x20 : 0);
         synth_.write(0x01, 0x20); // Enable waveform selection.
     }
 
@@ -89,7 +106,11 @@ public:
 
     void noteOff(uint8_t channel, uint8_t note)
     {
-        for (unsigned v=0;v<9;++v) {
+        if (channel == 9 && activeDrums_) {
+            for (std::size_t i = 0; i < drums.size(); ++i)
+                if (drumNotes_[i] == note) releaseDrum(drums[i]);
+        }
+        for (unsigned v=0;v<melodicVoices_;++v) {
             auto& voice=voices_[v];
             if (voice.active && voice.note==note && voice.channel==channel) {
                 synth_.write(0xb0+v,voice.reg);
@@ -100,7 +121,11 @@ public:
 
     void allOff(int channel=-1)
     {
-        for (unsigned v=0;v<9;++v) {
+        if ((channel == -1 || channel == 9) && activeDrums_) {
+            activeDrums_ = 0;
+            synth_.write(0xbd, 0x20);
+        }
+        for (unsigned v=0;v<melodicVoices_;++v) {
             auto& voice=voices_[v];
             if (voice.active && (channel==-1 || channel==voice.channel)) {
                 synth_.write(0xb0+v,voice.reg);
@@ -113,30 +138,28 @@ public:
     {
         if (velocity==0) { noteOff(channel,note); return; }
         noteOff(channel,note);
+        const bool percussion = channel == 9;
+        const auto program = programs_[channel];
+        const auto& patch = percussion ? bank_.percussion[note] : bank_.programs[program];
+        const auto& tuning = percussion ? settings_.percussion[note] : settings_.programs[program];
+        const bool fixed = percussion && tuning.voice != 0;
+        const int base = fixed ? tuning.pitch : note;
+        const int pitch = std::clamp(base + tuning.transpose, 0, 127);
+        if (fixed && settings_.rhythmMode) {
+            triggerDrum(tuning.voice - 6, note, pitch, patch, velocity);
+            return;
+        }
         unsigned v=0;
-        for (;v<9;++v) if(!voices_[v].active)break;
-        if(v==9) {
+        for (;v<melodicVoices_;++v) if(!voices_[v].active)break;
+        if(v==melodicVoices_) {
             v=0;
-            for(unsigned i=1;i<9;++i)
+            for(unsigned i=1;i<melodicVoices_;++i)
                 if(voices_[i].age<voices_[v].age) v=i;
             synth_.write(0xb0+v, voices_[v].reg);
         }
-        constexpr double internalClock=3579545.0/72.0;
-        const double hz=440.0*std::exp2((static_cast<int>(note)-69)/12.0);
-        int block=0;
-        double fnum=hz*1048576.0/internalClock;
-        while(fnum>1023.0 && block<7) {
-            fnum/=2.0;
-            ++block;
-        }
-        const auto rounded=std::clamp(static_cast<int>(std::lround(fnum)),1,1023);
-        const uint8_t low=static_cast<uint8_t>(rounded);
-        const uint8_t hi=static_cast<uint8_t>(((block&7)<<2)|(rounded>>8));
-        const auto& patch = channel == 9 ? bank_.percussion[note]
-                                         : bank_.programs[programs_[channel]];
         programVoice(v, patch, velocity);
-        synth_.write(0xa0+v,low);
-        synth_.write(0xb0+v,hi|0x20);
+        const auto hi = setPitch(v, pitch, true);
+        // Releases and retriggers are always matched against the MIDI key.
         voices_[v]={true,note,channel,hi,++generation_};
     }
 
@@ -154,30 +177,78 @@ public:
 
 private:
     static constexpr std::array<int,9> operators_{0,1,2,8,9,10,16,17,18};
-    void programVoice(unsigned voice, const OplPatch& patch, uint8_t velocity)
+    uint8_t setPitch(unsigned v, int pitch, bool keyOn)
+    {
+        constexpr double internalClock=3579545.0/72.0;
+        const double hz=440.0*std::exp2((pitch-69)/12.0);
+        int block=0;
+        double fnum=hz*1048576.0/internalClock;
+        while(fnum>1023.0 && block<7) {
+            fnum/=2.0;
+            ++block;
+        }
+        const auto rounded=std::clamp(static_cast<int>(std::lround(fnum)),1,1023);
+        const uint8_t low=static_cast<uint8_t>(rounded);
+        const uint8_t hi=static_cast<uint8_t>(((block&7)<<2)|(rounded>>8));
+        synth_.write(0xa0+v, low);
+        synth_.write(0xb0+v, hi | (keyOn ? 0x20 : 0));
+        return hi;
+    }
+
+    void programOperator(unsigned voice, unsigned op, const OplPatch& patch,
+                         uint8_t velocity, bool audible)
     {
         const auto& r = patch.registers;
-        const int mod = operators_[voice], car = mod + 3;
-        // Preserve the operator's key-scale bits. In FM mode the modulator's
-        // level controls timbre. Only attenuate operators routed to output.
-        const auto level = [velocity](uint8_t value) {
-            return (value & 0xc0) | std::min(63, (value & 63) + (127 - velocity) / 4);
-        };
-        synth_.write(0x20 + mod, r[0]);
-        synth_.write(0x20 + car, r[1]);
-        synth_.write(0x40 + mod, (r[10] & 1) ? level(r[2]) : r[2]);
-        synth_.write(0x40 + car, level(r[3]));
-        synth_.write(0x60 + mod, r[4]);
-        synth_.write(0x60 + car, r[5]);
-        synth_.write(0x80 + mod, r[6]);
-        synth_.write(0x80 + car, r[7]);
-        synth_.write(0xe0 + mod, r[8] & 3);
-        synth_.write(0xe0 + car, r[9] & 3);
-        synth_.write(0xc0 + voice, r[10] & 15);
+        const int offset = operators_[voice] + 3 * op;
+        // Only attenuate operators routed to the output. Keep the key-scale bits.
+        const auto level = r[2 + op];
+        const auto volume = (level & 0xc0) | std::min(63, (level & 63) + (127 - velocity) / 4);
+        synth_.write(0x20 + offset, r[op]);
+        synth_.write(0x40 + offset, audible ? volume : level);
+        synth_.write(0x60 + offset, r[4 + op]);
+        synth_.write(0x80 + offset, r[6 + op]);
+        synth_.write(0xe0 + offset, r[8 + op] & 3);
+    }
+
+    void programVoice(unsigned voice, const OplPatch& patch, uint8_t velocity)
+    {
+        programOperator(voice, 0, patch, velocity, patch.registers[10] & 1);
+        programOperator(voice, 1, patch, velocity, true);
+        synth_.write(0xc0 + voice, patch.registers[10] & 15);
+    }
+
+    void releaseDrum(Drum drum)
+    {
+        if (!(activeDrums_ & drum.mask)) return;
+        activeDrums_ &= ~drum.mask;
+        synth_.write(0xbd, 0x20 | activeDrums_);
+    }
+
+    void triggerDrum(std::size_t index, uint8_t note, int pitch, const OplPatch& patch,
+                     uint8_t velocity)
+    {
+        const auto drum = drums[index];
+        // Two keys may share a drum. Give it a fresh rising edge and keep
+        // its new owner so a late note-off cannot cut off the retrigger.
+        releaseDrum(drum);
+        if (drum.channel == 6)
+            programVoice(drum.channel, patch, velocity);
+        else
+            programOperator(drum.channel, drum.op, patch, velocity, true);
+        // Snare/hi-hat and tom/cymbal share frequency registers. Only the
+        // selected operator is reprogrammed. The latest pitch wins.
+        setPitch(drum.channel, pitch, false);
+        drumNotes_[index] = note;
+        activeDrums_ |= drum.mask;
+        synth_.write(0xbd, 0x20 | activeDrums_);
     }
 
     CEmuopl synth_;
     const OplBank& bank_;
+    const OplBankSettings& settings_;
+    const unsigned melodicVoices_;
+    std::array<uint8_t, drums.size()> drumNotes_{};
+    uint8_t activeDrums_{};
     std::array<uint8_t, 16> programs_{};
     std::array<Voice,9> voices_{};
     uint64_t generation_{0};
@@ -208,13 +279,27 @@ std::vector<int16_t> renderMidiOpl(std::span<const uint8_t> midi,
 std::vector<int16_t> renderMidiOpl(std::span<const uint8_t> midi, const OplBank& bank,
                                    uint32_t rate, uint32_t maxSeconds)
 {
+    return renderMidiOpl(midi, bank, defaultSettings, rate, maxSeconds);
+}
+
+std::vector<int16_t> renderMidiOpl(
+    std::span<const uint8_t> midi, const OplBank& bank, const OplBankSettings& settings,
+    uint32_t rate, uint32_t maxSeconds)
+{
     std::vector<int16_t> samples;
-    (void)streamMidiOpl(midi, bank, collectSamples(samples), rate, maxSeconds);
+    (void)streamMidiOpl(midi, bank, settings, collectSamples(samples), rate, maxSeconds);
     return samples;
 }
 
 bool streamMidiOpl(std::span<const uint8_t> midi, const OplBank& bank,
                    const OplSampleSink& sink, uint32_t rate, uint32_t maxSeconds)
+{
+    return streamMidiOpl(midi, bank, defaultSettings, sink, rate, maxSeconds);
+}
+
+bool streamMidiOpl(
+    std::span<const uint8_t> midi, const OplBank& bank, const OplBankSettings& settings,
+    const OplSampleSink& sink, uint32_t rate, uint32_t maxSeconds)
 {
     checkRate(rate,maxSeconds);
     if (!sink) throw std::invalid_argument("Missing OPL sample sink");
@@ -238,7 +323,7 @@ bool streamMidiOpl(std::span<const uint8_t> midi, const OplBank& bank,
     uint32_t tempo=500000;
     uint8_t running=0;
     uint64_t emitted = 0;
-    Opl opl(rate, bank);
+    Opl opl(rate, bank, settings);
     bool sawEnd=false;
     while(events.remaining()) {
         const uint32_t delta=events.vlq();
@@ -317,13 +402,27 @@ std::vector<int16_t> renderXmidiOpl(std::istream& xmi,std::size_t track,
 std::vector<int16_t> renderXmidiOpl(std::istream& xmi, const OplBank& bank,
                                     std::size_t track, uint32_t rate, uint32_t maxSeconds)
 {
+    return renderXmidiOpl(xmi, bank, defaultSettings, track, rate, maxSeconds);
+}
+
+std::vector<int16_t> renderXmidiOpl(
+    std::istream& xmi, const OplBank& bank, const OplBankSettings& settings,
+    std::size_t track, uint32_t rate, uint32_t maxSeconds)
+{
     std::vector<int16_t> samples;
-    (void)streamXmidiOpl(xmi, bank, collectSamples(samples), track, rate, maxSeconds);
+    (void)streamXmidiOpl(xmi, bank, settings, collectSamples(samples), track, rate, maxSeconds);
     return samples;
 }
 
 bool streamXmidiOpl(std::istream& xmi, const OplBank& bank, const OplSampleSink& sink,
                     std::size_t track, uint32_t rate, uint32_t maxSeconds)
+{
+    return streamXmidiOpl(xmi, bank, defaultSettings, sink, track, rate, maxSeconds);
+}
+
+bool streamXmidiOpl(
+    std::istream& xmi, const OplBank& bank, const OplBankSettings& settings,
+    const OplSampleSink& sink, std::size_t track, uint32_t rate, uint32_t maxSeconds)
 {
     checkRate(rate,maxSeconds);
     if (!sink) throw std::invalid_argument("Missing OPL sample sink");
@@ -333,7 +432,7 @@ bool streamXmidiOpl(std::istream& xmi, const OplBank& bank, const OplSampleSink&
     const auto& midi=tracks[track];
     return streamMidiOpl(
         {reinterpret_cast<const uint8_t*>(midi.data()), midi.size()},
-        bank, sink, rate, maxSeconds);
+        bank, settings, sink, rate, maxSeconds);
 }
 
 } // namespace eastwood

@@ -171,7 +171,7 @@ and `0xe0`. The last byte sets feedback and connection at `0xc0`. Velocity
 attenuates the operators routed to the output. Unmapped entries retain the
 generic sound. The synthesizer supports nine melodic voices, running status,
 tempo changes and controllers 120 and 123. Drum patches also use melodic
-voices. Supply your own instrument data to change their sound.
+voices by default. Supply your own instrument data to change their sound.
 
 Python accepts dictionaries of 11-byte patches and returns signed mono
 PCM16LE bytes. This example changes program 5 and percussion note 60.
@@ -200,8 +200,8 @@ eastwood --xmi INPUT.XMI --opl --ibk MELODY.IBK --drum-ibk DRUMS.IBK \
 
 All instrument options accept standalone files and PAK members. The CLI
 applies the IBK bank first, then repeated `--sbi` overrides and finally
-`--adl` overrides. The last assignment in each group wins. To assign
-a single instrument to a drum note, use the Python or C++ API.
+`--adl` overrides. The last assignment in each group wins. Use
+`--drum-sbi NOTE FILE` to override one percussion note after `--drum-ibk`.
 
 ```python
 programs = XmiFile.readOplIbk(Path("MELODY.IBK").read_bytes())
@@ -223,9 +223,8 @@ custom.percussion[60] = eastwood::readOplAdl(adlBytes, 7);
 The reader for [IBK files](https://moddingwiki.shikadi.net/wiki/IBK_Format) expects
 3,204 bytes including the name table. [SBI files](https://moddingwiki.shikadi.net/wiki/SBI_Format)
 may omit up to five padding bytes (47 to 52 bytes total). Both readers
-import the 11 OPL2 register bytes only. Names, transposition, fixed pitch
-and hardware rhythm-mode metadata are ignored. Program order comes from
-the supplied bank. No General MIDI mapping is inferred.
+import the 11 OPL2 register bytes by default. Program order comes from
+the supplied bank. Names are ignored and no General MIDI mapping is inferred.
 
 [Westwood ADL](https://moddingwiki.shikadi.net/wiki/ADL_Format) lacks a layout
 signature. Supply the number of pointers per table as the third argument
@@ -234,6 +233,67 @@ layout or 500 for the layout with a 500-byte primary index. The reader checks
 the selected instrument pointer and record bounds. It does not execute track
 commands or validate unrelated entries. Choosing the wrong layout can still
 produce a plausible offset.
+
+### Instrument tuning and rhythm mode
+
+Use `--opl-metadata` to apply signed semitone offsets from IBK or extended
+SBI records. A marked drum on MIDI channel 10 starts from its fixed pitch
+(including zero), then applies the offset. Other notes start at the incoming
+key. The result is clamped to 0..127 before the chip's frequency limits.
+Note-off still matches the original MIDI key. Use the default register-only
+import with banks that store unrelated data in the optional fields.
+
+`--opl-rhythm` also enables metadata and reserves OPL channels 6, 7 and 8
+for five percussion voices for the whole track. Six melodic voices remain.
+Untagged drums use the melodic voice pool. With metadata alone, all nine
+melodic voices remain available and tagged drums still use their fixed pitch.
+
+```sh
+eastwood --xmi INPUT.XMI --opl --ibk GM.IBK --drum-ibk KIT.IBK \
+  --drum-sbi 36 KICK.SBI --opl-rhythm -o SONG.WAV
+```
+
+| IBK/SBI voice | Instrument | OPL channel (zero-based) | Operator |
+| --- | --- | --- | --- |
+| 6 | Bass drum | 6 | Both |
+| 7 | Snare | 7 | Carrier |
+| 8 | Tom | 8 | Modulator |
+| 9 | Cymbal | 8 | Carrier |
+| 10 | Hi-hat | 7 | Modulator |
+
+Snare and hi-hat share a pitch, as do tom and cymbal. The latest hit
+sets that channel's pitch. Each drum has a separate gate. When different
+MIDI keys trigger the same drum, only the most recent key can release it.
+The emulator now generates percussion noise per chip. Raw rhythm playback
+can therefore differ from earlier builds that consumed the process RNG.
+The tests compare playback with direct register writes on the same emulator.
+
+In Python, `metadata=True` returns 14 bytes per patch. The extra bytes
+are the voice (0 for melodic, or 6..10), signed transpose and fixed pitch.
+The renderer accepts both 11- and 14-byte patches in the same dictionary.
+A tagged drum must have a pitch in 0..127. Malformed metadata raises
+`ValueError` in Python or `std::invalid_argument` in C++.
+
+```python
+programs = XmiFile.readOplIbk(Path("GM.IBK").read_bytes(), metadata=True)
+drums = XmiFile.readOplIbk(Path("KIT.IBK").read_bytes(), metadata=True)
+drums[36] = XmiFile.readOplSbi(Path("KICK.SBI").read_bytes(), metadata=True)
+pcm = track.renderOpl(programs=programs, percussion=drums, rhythmMode=True)
+```
+
+The C++ readers can fill a separate settings table. Keep settings and
+patches together when replacing an entry. Clear that entry's settings
+when replacing it with a register-only patch.
+
+```cpp
+eastwood::OplBank kit;
+eastwood::OplBankSettings settings;
+kit.programs = eastwood::readOplIbk(programBytes, settings.programs);
+kit.percussion = eastwood::readOplIbk(drumBytes, settings.percussion);
+kit.percussion[36] = eastwood::readOplSbi(kickBytes, settings.percussion[36]);
+settings.rhythmMode = true;
+auto audio = eastwood::renderMidiOpl(midiBytes, kit, settings, 44100);
+```
 
 ### Stream audio
 
@@ -258,12 +318,13 @@ Run synthesis on a producer thread because decoding and the emulator can
 allocate or block.
 
 The standalone playback example requires SDL3 3.2 or newer. Only this
-executable links to SDL3. The optional second argument is an IBK bank.
+executable links to SDL3. The optional second argument is an IBK program
+bank. The player also accepts `--drum-ibk`, `--opl-metadata` and `--opl-rhythm`.
 
 ```sh
 cmake -S . -B build -DLIBEASTWOOD_BUILD_EXAMPLES=ON -DLIBEASTWOOD_BUILD_SDL3_PLAYER=ON
 cmake --build build --target eastwood-example-play
-./build/examples/eastwood-example-play INPUT.XMI MELODY.IBK
+./build/examples/eastwood-example-play INPUT.XMI MELODY.IBK --drum-ibk KIT.IBK --opl-rhythm
 ```
 
 ## EMC interpreter
