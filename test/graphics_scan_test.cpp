@@ -110,7 +110,7 @@ static void checkScanKernels()
                     a.data() + offset, b.data() + offset, count);
                 require(scan::differingPrefix(a.data() + offset, b.data() + offset,
                     count, scan::selectedBackend()) == expected, "suffix dispatch");
-#ifdef EASTWOOD_PCM_X86_TARGETS
+#ifdef EASTWOOD_SIMD_X86_TARGETS
                 if (scan::selectedBackend() != Backend::scalar)
                     require(scan::differingPrefixAvx2(a.data() + offset,
                         b.data() + offset, count) == expected, "suffix AVX2");
@@ -132,7 +132,7 @@ static void checkScanKernels()
                     require(scan::xorPrefix(a.data() + offset, b.data() + offset,
                         value, count, scan::selectedBackend()) == expected,
                         "XOR prefix dispatch");
-#ifdef EASTWOOD_PCM_X86_TARGETS
+#ifdef EASTWOOD_SIMD_X86_TARGETS
                     if (scan::selectedBackend() != Backend::scalar)
                         require(scan::xorPrefixAvx2(a.data() + offset, b.data() + offset,
                             value, count) == expected, "XOR prefix AVX2");
@@ -191,7 +191,7 @@ static void checkLiteralStop()
                     const std::size_t expected = scan::literalStopScalar(a,b,budget,size);
                     require(scan::literalStop(a,b,budget,size,Backend::scalar)==expected,
                             "literal stop scalar");
-#ifdef EASTWOOD_PCM_X86_TARGETS
+#ifdef EASTWOOD_SIMD_X86_TARGETS
                     if (scan::selectedBackend()!=Backend::scalar) {
                         require(scan::literalStopAvx2(a,b,budget,size)==expected,
                                 "literal stop AVX2");

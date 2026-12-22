@@ -1,11 +1,16 @@
 #ifndef EASTWOOD_VQP_KERNELS_H
 #define EASTWOOD_VQP_KERNELS_H
 
-#include "PcmKernels.h" // Reuse the OS-safe ISA check, including optional cpuinfo.
+#include "SimdDispatch.h" // Reuse the OS-safe ISA check, including optional cpuinfo.
 #include <algorithm>
 #include <array>
 #include <cstdint>
 #include <limits>
+
+#ifdef EASTWOOD_PCM_STD_SIMD
+#include <simd>
+#include <span>
+#endif
 
 namespace eastwood::vqp {
 
@@ -98,7 +103,7 @@ inline uint8_t bestStandard(const PaletteChannels& pal, int r, int g, int b) noe
 }
 #endif
 
-#ifdef EASTWOOD_PCM_X86_TARGETS
+#ifdef EASTWOOD_SIMD_X86_TARGETS
 template<bool RedMean>
 __attribute__((target("avx512f"), noinline))
 uint8_t bestAvx512(const PaletteChannels& pal, int r, int g, int b) noexcept
@@ -151,8 +156,8 @@ uint8_t bestAvx512(const PaletteChannels& pal, int r, int g, int b) noexcept
 template<bool RedMean>
 inline uint8_t best(const PaletteChannels& pal, int r, int g, int b) noexcept
 {
-#ifdef EASTWOOD_PCM_X86_TARGETS
-    if (pcm::selectedBackend() == pcm::Backend::avx512)
+#ifdef EASTWOOD_SIMD_X86_TARGETS
+    if (simd::selectedBackend() == simd::Backend::avx512)
         return bestAvx512<RedMean>(pal, r, g, b);
 #endif
 #ifdef EASTWOOD_PCM_STD_SIMD

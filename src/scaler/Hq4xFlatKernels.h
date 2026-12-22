@@ -5,7 +5,7 @@
 // helper only recognizes contiguous 3x3 neighbourhoods whose cached
 // RGB/YUV samples are byte-identical, so their 4x4 output blocks are
 // necessarily copies of the central RGB value.
-#include "../PcmKernels.h"
+#include "../SimdDispatch.h"
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -24,10 +24,10 @@ enum class FlatBackend { scalar, avx2, avx512 };
 
 inline FlatBackend selectedFlatBackend()
 {
-#ifdef EASTWOOD_PCM_X86_TARGETS
-    switch (pcm::selectedBackend()) {
-    case pcm::Backend::avx512: return FlatBackend::avx512;
-    case pcm::Backend::avx2: return FlatBackend::avx2;
+#ifdef EASTWOOD_SIMD_X86_TARGETS
+    switch (simd::selectedBackend()) {
+    case simd::Backend::avx512: return FlatBackend::avx512;
+    case simd::Backend::avx2: return FlatBackend::avx2;
     default: break;
     }
 #endif
@@ -54,7 +54,7 @@ inline bool halosEqual(const Sample* above, const Sample* center,
            sameSample(below[x + block + 1], value);
 }
 
-#ifdef EASTWOOD_PCM_X86_TARGETS
+#ifdef EASTWOOD_SIMD_X86_TARGETS
 __attribute__((target("avx2"), noinline))
 static bool uniform4(const Sample* above, const Sample* center,
                      const Sample* below, int x, Sample value) noexcept
@@ -91,7 +91,7 @@ inline unsigned flatBlock(const Sample* above, const Sample* center,
                           const Sample* below, int x, int width,
                           Sample value, FlatBackend backend) noexcept
 {
-#ifdef EASTWOOD_PCM_X86_TARGETS
+#ifdef EASTWOOD_SIMD_X86_TARGETS
     if (backend == FlatBackend::avx512 &&
         halosEqual(above, center, below, x, width, 8, value) &&
         uniform8(above, center, below, x, value))

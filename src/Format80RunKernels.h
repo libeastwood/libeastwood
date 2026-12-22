@@ -19,7 +19,7 @@ inline std::size_t equalPrefixScalar(const uint8_t* bytes, std::size_t count,
     return i;
 }
 
-#ifdef EASTWOOD_PCM_X86_TARGETS
+#ifdef EASTWOOD_SIMD_X86_TARGETS
 __attribute__((target("avx2"), noinline))
 static std::size_t equalPrefixAvx2(const uint8_t* bytes, std::size_t count,
                                    uint8_t value) noexcept
@@ -66,7 +66,7 @@ inline std::size_t equalPrefix(const uint8_t* bytes, std::size_t count,
     const auto prefix = equalPrefixScalar(bytes, probe, value);
     if (prefix != probe || prefix == count)
         return prefix;
-#ifdef EASTWOOD_PCM_X86_TARGETS
+#ifdef EASTWOOD_SIMD_X86_TARGETS
     if (backend == graphics_scan::Backend::avx512 && count - prefix >= 64)
         return prefix + equalPrefixAvx512(bytes + prefix, count - prefix, value);
     if (backend != graphics_scan::Backend::scalar && count - prefix >= 32)
