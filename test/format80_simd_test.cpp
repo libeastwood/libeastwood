@@ -96,6 +96,29 @@ int main()
             ++compared;
         }
     }
+    // Deliberately exercise hash collisions, short backward matches,
+    // absolute-offset candidates and strict first-winner saving ties.
+    // The reference uses the original unpruned 16-probe search.
+    for (unsigned seed = 0; seed < 96; ++seed) {
+        std::mt19937 adversarial(0x80c0ffeeu + seed);
+        const std::size_t size = seed < 64 ? 4096 : 70000;
+        std::vector<uint8_t> input(size);
+        for (std::size_t i = 0; i < size; ++i) {
+            // Only 32 possible 3-byte keys, making chained collisions
+            // and overwritten history entries common.
+            const unsigned value = adversarial() & 31u;
+            if (seed % 4 == 0)
+                input[i] = static_cast<uint8_t>(value);
+            else if (seed % 4 == 1)
+                input[i] = static_cast<uint8_t>((i / 8 + value) & 31);
+            else if (seed % 4 == 2)
+                input[i] = static_cast<uint8_t>(i % 17);
+            else
+                input[i] = static_cast<uint8_t>((i % 127) ^ (value & 3));
+        }
+        runOne(input);
+        ++compared;
+    }
     std::cout << "Format80 full byte-stream parity: " << compared
               << " cases, backend=" << static_cast<int>(backend) << '\n';
 }
