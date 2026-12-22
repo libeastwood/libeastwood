@@ -28,6 +28,10 @@ void translateXmiError()
     } catch (const eastwood::Exception& error) {
         PyErr_Format(PyExc_ValueError, "%s: %s", error.getLocation().c_str(),
                      error.getMessage().c_str());
+    } catch (const std::invalid_argument& error) {
+        PyErr_SetString(PyExc_ValueError, error.what());
+    } catch (const std::length_error& error) {
+        PyErr_SetString(PyExc_ValueError, error.what());
     } catch (const std::bad_alloc&) {
         PyErr_NoMemory();
     } catch (const std::ios_base::failure& error) {
@@ -95,6 +99,77 @@ PyObject* xmiSaveMIDI(PyObject* object, PyObject* args)
     }
     const auto& bytes = (*tracks)[static_cast<std::size_t>(track)];
     return PyBytes_FromStringAndSize(bytes.data(), static_cast<Py_ssize_t>(bytes.size()));
+}
+
+std::span<const uint8_t> oplData(const pyEastwood::Buffer& input)
+{
+    return {static_cast<const uint8_t*>(input.view.buf), static_cast<std::size_t>(input.view.len)};
+}
+
+PyObject* patchBytes(const eastwood::OplPatch& patch)
+{
+    return PyBytes_FromStringAndSize(reinterpret_cast<const char*>(patch.registers.data()),
+                                     static_cast<Py_ssize_t>(patch.registers.size()));
+}
+
+PyObject* xmiReadOplIbk(PyObject*, PyObject* args)
+{
+    pyEastwood::Buffer input;
+    if (!PyArg_ParseTuple(args, "y*:readOplIbk", &input.view))
+        return nullptr;
+    try {
+        const auto bank = eastwood::readOplIbk(oplData(input));
+        auto* result = PyDict_New();
+        if (!result) return nullptr;
+        for (std::size_t i = 0; i < bank.size(); ++i) {
+            auto* key = PyLong_FromSize_t(i);
+            auto* value = key ? patchBytes(bank[i]) : nullptr;
+            const bool ok = value && PyDict_SetItem(result, key, value) == 0;
+            Py_XDECREF(value);
+            Py_XDECREF(key);
+            if (!ok) {
+                Py_DECREF(result);
+                return nullptr;
+            }
+        }
+        return result;
+    } catch (...) {
+        translateXmiError();
+        return nullptr;
+    }
+}
+
+PyObject* xmiReadOplSbi(PyObject*, PyObject* args)
+{
+    pyEastwood::Buffer input;
+    if (!PyArg_ParseTuple(args, "y*:readOplSbi", &input.view))
+        return nullptr;
+    try {
+        return patchBytes(eastwood::readOplSbi(oplData(input)));
+    } catch (...) {
+        translateXmiError();
+        return nullptr;
+    }
+}
+
+PyObject* xmiReadOplAdl(PyObject*, PyObject* args, PyObject* kwargs)
+{
+    static char dataName[] = "data";
+    static char instrumentName[] = "instrument";
+    static char entriesName[] = "tableEntries";
+    static char* keywords[] = {dataName, instrumentName, entriesName, nullptr};
+    pyEastwood::Buffer input;
+    Py_ssize_t instrument, entries = 250;
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "y*n|n:readOplAdl", keywords,
+                                     &input.view, &instrument, &entries))
+        return nullptr;
+    try {
+        return patchBytes(eastwood::readOplAdl(oplData(input), static_cast<std::size_t>(instrument),
+                                               static_cast<std::size_t>(entries)));
+    } catch (...) {
+        translateXmiError();
+        return nullptr;
+    }
 }
 
 bool loadPatches(PyObject* mapping, std::array<eastwood::OplPatch, 128>& patches)
@@ -169,10 +244,6 @@ PyObject* xmiRenderOpl(PyObject* object, PyObject* args, PyObject* kwargs)
             bytes[2 * i + 1] = static_cast<char>(value >> 8);
         }
         return result;
-    } catch (const std::invalid_argument& error) {
-        PyErr_SetString(PyExc_ValueError, error.what());
-    } catch (const std::length_error& error) {
-        PyErr_SetString(PyExc_ValueError, error.what());
     } catch (...) {
         translateXmiError();
     }
@@ -180,6 +251,13 @@ PyObject* xmiRenderOpl(PyObject* object, PyObject* args, PyObject* kwargs)
 }
 
 PyMethodDef xmiMethods[] = {
+    {"readOplIbk", xmiReadOplIbk, METH_VARARGS | METH_STATIC,
+     "readOplIbk(data) returns a dictionary of 128 OPL patches for renderOpl."},
+    {"readOplSbi", xmiReadOplSbi, METH_VARARGS | METH_STATIC,
+     "readOplSbi(data) returns the 11 register bytes of a single SBI instrument."},
+    {"readOplAdl", (PyCFunction)(void(*)(void))xmiReadOplAdl,
+     METH_VARARGS | METH_KEYWORDS | METH_STATIC,
+     "readOplAdl(data, instrument, tableEntries=250) extracts a Westwood ADL patch."},
     {"saveMIDI", xmiSaveMIDI, METH_VARARGS, "saveMIDI([track=0]): return one standard MIDI file."},
     {"renderOpl", (PyCFunction)(void(*)(void))xmiRenderOpl,
      METH_VARARGS | METH_KEYWORDS,
