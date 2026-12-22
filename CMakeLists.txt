@@ -123,6 +123,7 @@ install(FILES "${LIBEASTWOOD_BINARY_DIR}/include/eastwood/Version.h"
 
 INSTALL( FILES ${LIBEASTWOOD_SOURCE_DIR}/cmake/modules/FindLibEastwood.cmake DESTINATION ${CMAKE_INSTALL_DATADIR}/cmake/Modules )
 
+find_package(Threads REQUIRED)
 ADD_SUBDIRECTORY( src )
 ADD_SUBDIRECTORY( include )
 

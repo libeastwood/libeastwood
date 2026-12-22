@@ -1,4 +1,4 @@
-// Interpret the bounded scalar/control subset of a script.
+// Run a bounded EMC script without any engine callbacks.
 #include <eastwood/EmcVm.h>
 #include <cstdint>
 #include <fstream>

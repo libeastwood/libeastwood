@@ -1209,8 +1209,11 @@ void OPLDestroy(FM_OPL *OPL)
 		opl_dbg_fp = NULL;
 	}
 #endif
-	release_shared_tables();
-	free(OPL);
+    /* A new chip can reuse this address at a different sample rate. */
+    if (cur_chip == OPL)
+        cur_chip = NULL;
+    release_shared_tables();
+    free(OPL);
 }
 
 /* ----------  Option handlers ----------       */

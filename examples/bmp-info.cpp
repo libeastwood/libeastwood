@@ -3,6 +3,7 @@
 #include <eastwood/Exception.h>
 #include <fstream>
 #include <iostream>
+#include <stdexcept>
 
 int main(int argc,char** argv)
 {
@@ -17,6 +18,9 @@ int main(int argc,char** argv)
         std::cout<<image.width()<<" x "<<image.height()<<" / "
                  <<int(image.bpp())<<"bpp / "<<image.pixels().size()
                  <<" pixel bytes\n";
+    } catch(const eastwood::Exception& e) {
+        std::cerr<<e.getMessage()<<'\n';
+        return 1;
     } catch(const std::exception& e) {
         std::cerr<<e.what()<<'\n';
         return 1;

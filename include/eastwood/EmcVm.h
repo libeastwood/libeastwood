@@ -12,10 +12,11 @@
 
 namespace eastwood {
 
-// Interpreter state for the documented scalar/control-flow EMC subset.
+// Interpreter state for the documented EMC bytecode operations.
 // A host callback can implement game-specific execute functions.
 struct EmcVmState {
     std::array<uint16_t,16> registers{};
+    // Last element is the top. Saved frame metadata stays private to run().
     std::vector<uint16_t> stack;
     uint16_t returnValue{0};
     std::size_t executed{0};
@@ -33,6 +34,7 @@ public:
         const EmcVmExecute& onExecute = {}) const;
 
 private:
+    void checkTarget(std::size_t pc) const;
     std::vector<uint16_t> entries_;
     std::vector<uint16_t> code_;
     std::vector<uint8_t> boundary_;

@@ -1429,6 +1429,29 @@ class SmokeTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             source.renderOpl(sampleRate=0)
 
+    def test_xmi_opl_patch_selection(self):
+        patch = bytes.fromhex("01 02 3f 00 f2 f2 77 77 00 00 01")
+        melodic = XmiFile(self.xmi_form(bytes.fromhex("c0 05 90 3c 64 04 04 ff 2f 00")))
+        drum = XmiFile(self.xmi_form(bytes.fromhex("99 3c 64 04 04 ff 2f 00")))
+        default = melodic.renderOpl()
+        changed = melodic.renderOpl(programs={5: patch})
+        self.assertEqual(len(changed), len(default))
+        self.assertNotEqual(changed, default)
+        self.assertEqual(drum.renderOpl(percussion={60: patch}), changed)
+        self.assertEqual(melodic.renderOpl(programs={6: patch}), default)
+        self.assertEqual(melodic.renderOpl(), default)
+        for invalid in ({128: patch}, {-1: patch}, {5: patch[:-1]}, {0: patch + b"x"}):
+            with self.assertRaises(ValueError):
+                melodic.renderOpl(programs=invalid)
+        for invalid in ([], {"5": patch}, {5: "invalid"}):
+            with self.assertRaises(TypeError):
+                melodic.renderOpl(percussion=invalid)
+        for rate in (-1, 96001, 2**32 + 44100):
+            with self.assertRaises((ValueError, OverflowError)):
+                melodic.renderOpl(sampleRate=rate)
+        with self.assertRaises((ValueError, OverflowError)):
+            melodic.renderOpl(maxDurationSeconds=2**32 + 1)
+
     def test_xmi_converts_tracks_with_independent_tempos(self):
         first = bytes.fromhex("ff 51 03 07 a1 20 c0 05 ff 51 03 06 1a 80 04 ff 2f 00")
         second = bytes.fromhex("ff 51 03 06 1a 80 c1 08 07 ff 2f 00")
@@ -1476,6 +1499,27 @@ class SmokeTest(unittest.TestCase):
         member = f"{archive}:{source.name}"
         self.run_cli("--xmi", member, "-i", 1, "-o", output)
         self.assertEqual(output.read_bytes(), second)
+
+    def test_xmi_cli_opl_export(self):
+        source = self.directory / "fx.xmi"
+        output = self.directory / "fx.wav"
+        data = self.xmi_form(bytes.fromhex("c0 00 90 3c 64 04 04 ff 2f 00"))
+        source.write_bytes(data)
+        self.run_cli("--xmi", source, "--opl", "--sample-rate", 16000,
+                     "--max-duration", 1, "-o", output)
+        with wave.open(str(output), "rb") as wav:
+            self.assertEqual((wav.getnchannels(), wav.getsampwidth(), wav.getframerate()),
+                             (1, 2, 16000))
+            self.assertEqual(wav.readframes(wav.getnframes()), XmiFile(data).renderOpl(0, 16000, 1))
+        before = output.read_bytes()
+        for args in (("--opl", "--sample-rate", 0), ("--opl", "--index", 1),
+                     ("--opl", "--max-duration", 301), ("--sample-rate", 16000)):
+            failure = self.run_cli("--xmi", source, *args, "-o", output, check=False)
+            self.assertEqual(failure.returncode, 2)
+            self.assertNotIn("Traceback", failure.stderr)
+            self.assertEqual(output.read_bytes(), before)
+        self.assertEqual(self.run_cli("--xmi", source, "--opl", "-o", source, check=False).returncode, 2)
+        self.assertEqual(source.read_bytes(), data)
 
     def test_xmi_midi_variable_lengths_and_running_status(self):
         for ticks, delta, end in ((42, b"\x7e", 6), (43, b"\x81\x01", 3)):

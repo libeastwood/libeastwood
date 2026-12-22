@@ -1,7 +1,8 @@
 // This example links the separately GPL-licensed optional terrain library.
 #include <eastwood/DuneMapSeed.h>
 #include <cstdint>
-#include <cstdlib>
+#include <charconv>
+#include <string_view>
 #include <iostream>
 #include <stdexcept>
 
@@ -12,9 +13,13 @@ int main(int argc,char** argv)
         return 2;
     }
     try {
-        const auto raw=std::stoull(argv[1]);
-        if(raw>UINT32_MAX) throw std::out_of_range("Seed exceeds 32 bits");
-        const auto terrain=eastwood::generateDune2Map(static_cast<uint32_t>(raw));
+        const std::string_view text(argv[1]);
+        uint32_t seed;
+        const auto end = text.data() + text.size();
+        const auto parsed = std::from_chars(text.data(), end, seed);
+        if (parsed.ec != std::errc{} || parsed.ptr != end)
+            throw std::invalid_argument("Expected an unsigned 32-bit decimal seed");
+        const auto terrain=eastwood::generateDune2Map(seed);
         std::cout<<"Generated 64 x 64 Dune II map; first tile: "
                  <<terrain[0]<<", last tile: "<<terrain.back()<<'\n';
     } catch(const std::exception& e) {

@@ -12,6 +12,7 @@ eastwood --pcx INPUT.PCX --scale 2x -o OUTPUT.BMP
 eastwood --aud INPUT.AUD -o OUTPUT.WAV
 eastwood --xmi INPUT.XMI --count
 eastwood --xmi INPUT.XMI --index 0 -o OUTPUT.MID
+eastwood --xmi INPUT.XMI --index 0 --opl --sample-rate 44100 -o OUTPUT.WAV
 eastwood --iso DISC.ISO --list
 eastwood --isz DATA.Z --read SUBDIR/FILE.BIN > FILE.BIN
 ```
@@ -127,60 +128,124 @@ timings for five 320x200 synthetic XOR-delta patterns.
 
 ## C encoder API, version 1
 
-The installed <eastwood/CApi.h> header compiles in C. The three
-eastwood_c_encode_format* functions return status codes and allocate
-eastwood_c_buffer results with malloc. Pass a fresh empty output buffer,
-then release it with eastwood_c_buffer_free(). No C++ exceptions cross the
-C boundary. eastwood_c_api_version() currently returns 1.
+The installed `eastwood/CApi.h` header compiles in C. The three
+`eastwood_c_encode_format*` functions return status codes and allocate
+`eastwood_c_buffer` results with `malloc`. Pass a fresh empty output buffer,
+then release it with `eastwood_c_buffer_free()`. The API translates exceptions
+into error codes. `eastwood_c_api_version()` currently returns 1.
 
 ## Dune II seeded terrain (optional GPL add-on)
 
-The Dune Legacy-derived seed algorithm cannot silently be relicensed to LGPL.
-The independent eastwood-dunemap static library is an optional
-GPL-2.0-or-later component and is not included in the default build.
-Configure with -DLIBEASTWOOD_BUILD_GPL_DUNEMAP=ON, link the separate
-eastwood-dunemap library, and include <eastwood/DuneMapSeed.h> to call
-eastwood::generateDune2Map(seed). It has no SDL dependency and returns
-all 4,096 tile words using independent PRNG state per call.
-Review GPL obligations before distributing software linked against it.
+Configure with `-DLIBEASTWOOD_BUILD_GPL_DUNEMAP=ON` to build the separate
+GPL-2.0-or-later static library `eastwood-dunemap`. The default build leaves
+it out. Include `<eastwood/DuneMapSeed.h>` and link that library explicitly.
+`eastwood::generateDune2Map(seed)` returns all 4,096 tile words in row order.
+Each call has independent PRNG state and requires no SDL runtime.
 
-## Offline XMIDI/OPL2 sound-effect rendering
+## MIDI and XMIDI sound effects
 
-Include <eastwood/XmidiOpl.h> and call
-eastwood::renderXmidiOpl(xmiStream,trackIndex,sampleRate) for one
-XMIDI music or SFX track, or eastwood::renderMidiOpl(midiBytes,sampleRate)
-for standard format-0 MIDI. Both render synchronous mono, signed 16-bit
-PCM using libeastwood's existing OPL2 emulator. The output is a vector
-of individual samples, not a WAV file. Note-on, note-off, tempo,
-running status, a maximum of nine OPL2 voices and all-notes-off are
-supported. A bounded trailing release is included. The instrument
-is intentionally generic: GM bank changes, percussion mapping and
-Westwood-specific patch banks are not yet faithfully reproduced.
-The call is synchronous and never takes ownership of the input stream.
+The CLI normally exports MIDI. Use `--opl` to render a mono PCM16 WAV file
+directly from a standalone XMI file or a PAK member. `--sample-rate` accepts
+8,000 to 96,000 Hz (default 44,100). `--max-duration` sets a limit of 1 to
+300 seconds (default 300). A longer score raises an error before the CLI opens
+the output. The final release lasts up to 160 ms within that limit.
 
-## EMC interpreter (bounded scripting subset)
+In C++, include `<eastwood/XmidiOpl.h>`. Both functions run synchronously
+and return `std::vector<int16_t>`. The caller retains ownership of the input.
+`renderMidiOpl` accepts format-0 MIDI with a ticks-per-quarter-note timebase.
+`renderXmidiOpl` converts one zero-based XMIDI track before synthesis.
 
-Use the GPL-3.0-or-later EMC bytecode VM by loading a validated byte span
-into eastwood::EmcVm, then calling run(entryIndex,instructionBudget,onExecute).
-It understands the original FORM/EMC2/ORDR/DATA header and instruction
-word encoding used by the assembler and disassembler. The runtime implements
-bounded stack, registers, immediate and word pushes, jumps, conditional jumps,
-arithmetic, return values and host execute callbacks.
-Unimplemented frame, stack-frame and engine-specific instructions report
-an error rather than silently changing game logic. A callback is mandatory
-for game-specific execute instructions. Entry points and branches must
-target instruction boundaries. The instruction budget defaults to 100,000.
-This is a conservative baseline interpreter, not a drop-in implementation
-of all original Dune II unit/building/team scripting semantics.
+```cpp
+eastwood::OplBank bank;
+bank.programs[5].registers[1] = 2; // Double the carrier multiplier.
+bank.percussion[60] = bank.programs[5];
+auto samples = eastwood::renderXmidiOpl(inputStream, bank, 0, 44100);
+auto effect = eastwood::renderMidiOpl(midiBytes, bank, 16000);
+```
+
+Omit the bank for a generic instrument. Program changes affect subsequent
+notes on that channel. MIDI channel 10 uses a separate table indexed by note.
+Each table has 128 entries numbered 0 to 127. The first ten bytes of a patch
+are modulator/carrier pairs for registers `0x20`, `0x40`, `0x60`, `0x80`
+and `0xe0`. The last byte sets feedback and connection at `0xc0`. Velocity
+attenuates the operators routed to the output. Unmapped entries retain the
+generic sound. The synthesizer supports nine melodic voices, running status,
+tempo changes and controllers 120 and 123. Drum patches also use melodic
+voices. No original bank files or real-time playback devices are supplied.
+
+Python accepts dictionaries of 11-byte patches and returns signed mono
+PCM16LE bytes. This example changes program 5 and percussion note 60.
+
+```python
+from pathlib import Path
+from pyeastwood import XmiFile
+
+track = XmiFile(Path("INPUT.XMI").read_bytes())
+patch = bytes.fromhex("01 02 3f 00 f2 f2 77 77 00 00 01")
+pcm = track.renderOpl(track=0, sampleRate=16000, maxDurationSeconds=10,
+                      programs={5: patch}, percussion={60: patch})
+```
+
+## EMC interpreter
+
+Construct `eastwood::EmcVm` from a byte span containing an EMC2 file with
+ORDR and DATA chunks. `run(entryIndex, instructionBudget, onExecute)` returns
+the register values, stack, return value and instruction count. Each run
+starts fresh. The default budget is 100,000 instructions. The stack holds
+up to 1,024 words including two reserved words per call. The VM checks
+entry points and branch destinations against instruction boundaries.
+
+`pushOp 1` followed by a compact `goto` starts a call. Arguments remain
+on the caller's stack. `pushframePluArg 1` reads the last argument.
+`spsub n` reserves zeroed locals, `pushframeMinArg 1` reads the first
+and `spadd n` discards them. Use the corresponding `popframe` instructions
+to store values. Balance the stack before returning from a nested call.
+
+`popret` stores a result and continues. `pushOp 0` reads that result.
+`popret (Return)` restores a saved frame. At the outermost level this
+operation takes the top value and ends the run. `return` instead pops a
+result and a word address to resume at. This small Team script returns 42.
+
+```text
+[Team]
+[Normal]
+push 21
+pushOp 1
+goto twice
+spadd 1
+pushOp 0
+popret (Return)
+twice:
+pushframePluArg 1
+push 2
+evaluate Multiply
+popret
+popret (Return)
+```
+
+Byte immediates are sign-extended. Use `pushWord 255` for positive 255.
+Historical listing names for evaluation operations 0 and 1 mean logical AND
+and OR. Operations 4 through 7 produce `<`, `<=`, `>` and `>=` respectively.
+The opcode conventions were cross-checked against the
+[OpenDUNE script engine](https://github.com/OpenDUNE/OpenDUNE/blob/master/src/script/script.c).
+
+An `execute` instruction needs a trusted host callback. Its arguments are
+the function number and a mutable `EmcVmState`. It may read the stack and
+set `returnValue`. The instruction budget applies to bytecode only. Callbacks
+run directly in the host and are responsible for their own resource limits.
+Unit, structure and team behavior depends on the host's game state.
 
 ## Executable API examples
 
-Opt in with -DLIBEASTWOOD_BUILD_EXAMPLES=ON and build the examples targets:
-eastwood-example-bmp prints dimensions/pixel depth of a BMP;
-eastwood-example-capi demonstrates the ISO C encoder and buffer ownership;
-eastwood-example-xmi converts an XMIDI track to mono PCM16 WAV using OPL2;
-eastwood-example-emc safely runs an EMC program's supported scalar subset.
-When the optional GPL Dune map component is also enabled,
-eastwood-example-dune-map prints the first and last tile for a seed.
-All examples fail explicitly on invalid inputs. They do not include
-copyrighted game assets.
+Configure with `-DLIBEASTWOOD_BUILD_EXAMPLES=ON` to build the consumers.
+
+| Program | Operation |
+| --- | --- |
+| `eastwood-example-bmp` | Prints dimensions and pixel depth |
+| `eastwood-example-capi` | Encodes a buffer in C and releases it |
+| `eastwood-example-xmi` | Writes an OPL2 PCM16 WAV file |
+| `eastwood-example-emc` | Runs an EMC entry without engine callbacks |
+| `eastwood-example-dune-map` | Prints the first and last tile of an optional GPL map |
+
+With testing enabled, run `ctest --test-dir build -R example- --output-on-failure`.
+The reader tests generate their own input files using the Python standard library.

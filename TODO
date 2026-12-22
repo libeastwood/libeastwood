@@ -45,21 +45,21 @@ Implemented and checked, retaining the original ABI where possible:
 * [x] Port historical seeded Dune II map generation as a separately
   GPL-2.0+-licensed, optional library without an SDL dependency. Check full
   tile hashes and reentrant calls.
-* [x] Offline MIDI/XMIDI sound effects through OPL2 and Python, with a
-  bounded nine-voice renderer. The bundled patch is generic; original sound
-  banks are not emulated.
-* [x] Safe EMC bytecode VM with assembler-produced fixtures, stack and
-  execution limits, and host game callbacks. Unsupported instructions fail
-  explicitly rather than changing in-game behavior silently.
+* [x] Offline MIDI/XMIDI synthesis with nine OPL2 voices, user-supplied
+  patches for 128 programs and 128 percussion notes, Python PCM16LE
+  output and direct WAV export from the CLI.
+* [x] EMC bytecode interpreter with nested calls, local variables, parameters,
+  arithmetic and host callbacks. The VM and disassembler share instruction
+  decoding. Tests cover stack and execution limits and assembly round trips.
 * [x] Expand doc/using-libeastwood.md with C++, Python and C API guidance
   and executable consumer examples.
 
 Further optional enhancements (not implied by the initial implementation):
 
-* Faithful Westwood/General MIDI instrument mapping and real-time audio
-  device integration, beyond the generic offline OPL2 renderer.
-* Additional EMC frame/engine opcodes and complete Dune II game callback
-  semantics, to be implemented against verified game-script behavior.
+* Import and verify specific Westwood/General MIDI banks from user data.
+  Add real-time audio output for consumers that need it.
+* Verify unit, building and team callbacks against actual game behavior.
+  Engine state and scheduling remain the responsibility of the host.
 * Replace Doon Lunacy's internal seed generator with the optional GPL add-on
   after confirming the downstream project accepts its license and ABI.
 * Qualify MSVC once the required C++26 library features are available on
