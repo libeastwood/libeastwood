@@ -1,4 +1,5 @@
 #include <eastwood/Palette.h>
+#include "../src/scaler/MmpxFlatKernels.h"
 
 #include <algorithm>
 #include <array>
@@ -90,6 +91,37 @@ static void check(int width, int height, unsigned pattern, unsigned offset)
 
 int main()
 {
+#ifdef EASTWOOD_MMPX_ARM64_NEON
+    // Verify that the native ARM64 build actually exercises NEON rather
+    // than silently comparing the original scalar path with itself.
+    using eastwood::mmpx::FlatBackend;
+    if (eastwood::mmpx::selectedFlatBackend() != FlatBackend::neon)
+        std::abort();
+    for (int x = 1; x <= 31; ++x) {
+        std::array<uint8_t, 96> above{}, center{}, below{};
+        above.fill(0x52);
+        center.fill(0x52);
+        below.fill(0x52);
+        const auto good = [&] {
+            return eastwood::mmpx::flatBlock(above.data(), center.data(),
+                                            below.data(), x, 96, 0x52,
+                                            FlatBackend::neon);
+        };
+        if (good() != 16) std::abort();
+        for (int row = 0; row < 3; ++row) {
+            auto* p = row == 0 ? above.data() :
+                      row == 1 ? center.data() : below.data();
+            for (int k = -1; k <= 16; ++k) {
+                p[x + k] ^= 0xff;
+                if (k < 8 && good() != 0)
+                    std::abort();
+                if (k >= 8 && good() == 16)
+                    std::abort();
+                p[x + k] ^= 0xff;
+            }
+        }
+    }
+#endif
     constexpr std::array widths{
         1, 2, 3, 7, 8, 9, 10, 11, 15, 16, 17, 18, 31, 32, 33, 34,
         63, 64, 65, 66, 100, 127, 128, 129, 130, 256, 320
