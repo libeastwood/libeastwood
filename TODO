@@ -48,6 +48,11 @@ Implemented and checked, retaining the original ABI where possible:
 * [x] Offline MIDI/XMIDI synthesis with nine OPL2 voices, user-supplied
   patches for 128 programs and 128 percussion notes, Python PCM16LE
   output and direct WAV export from the CLI.
+* [x] Import OPL2 register data from user-provided IBK banks, SBI patches
+  and Westwood ADL files. Check register order, offsets, program selection
+  and CLI audio output with synthetic fixtures.
+* [x] Stream MIDI and XMIDI as bounded PCM blocks with cancellation and an
+  optional SDL3 playback example. Keep SDL out of the library.
 * [x] EMC bytecode interpreter with nested calls, local variables, parameters,
   arithmetic and host callbacks. The VM and disassembler share instruction
   decoding. Tests cover stack and execution limits and assembly round trips.
@@ -56,8 +61,8 @@ Implemented and checked, retaining the original ABI where possible:
 
 Further optional enhancements (not implied by the initial implementation):
 
-* Import and verify specific Westwood/General MIDI banks from user data.
-  Add real-time audio output for consumers that need it.
+* Evaluate IBK transposition, fixed percussion pitch and OPL rhythm mode
+  against reference playback. Current imports use the register bytes only.
 * Verify unit, building and team callbacks against actual game behavior.
   Engine state and scheduling remain the responsibility of the host.
 * Replace Doon Lunacy's internal seed generator with the optional GPL add-on

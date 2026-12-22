@@ -140,15 +140,16 @@ public:
         voices_[v]={true,note,channel,hi,++generation_};
     }
 
-    void render(std::vector<int16_t>& output,std::size_t frames)
+    bool render(const OplSampleSink& sink, std::size_t frames)
     {
         std::array<short,1024> batch{};
         while(frames) {
             const auto n=std::min<std::size_t>(frames,batch.size());
             synth_.update(batch.data(),static_cast<int>(n));
-            output.insert(output.end(),batch.data(),batch.data()+n);
+            if (!sink({batch.data(), n})) return false;
             frames-=n;
         }
+        return true;
     }
 
 private:
@@ -188,6 +189,14 @@ void checkRate(uint32_t rate,uint32_t maxSeconds)
         throw std::invalid_argument("Unsupported MIDI output rate or duration cap");
 }
 
+OplSampleSink collectSamples(std::vector<int16_t>& samples)
+{
+    return [&samples](std::span<const int16_t> block) {
+        samples.insert(samples.end(), block.begin(), block.end());
+        return true;
+    };
+}
+
 } // namespace
 
 std::vector<int16_t> renderMidiOpl(std::span<const uint8_t> midi,
@@ -199,7 +208,16 @@ std::vector<int16_t> renderMidiOpl(std::span<const uint8_t> midi,
 std::vector<int16_t> renderMidiOpl(std::span<const uint8_t> midi, const OplBank& bank,
                                    uint32_t rate, uint32_t maxSeconds)
 {
+    std::vector<int16_t> samples;
+    (void)streamMidiOpl(midi, bank, collectSamples(samples), rate, maxSeconds);
+    return samples;
+}
+
+bool streamMidiOpl(std::span<const uint8_t> midi, const OplBank& bank,
+                   const OplSampleSink& sink, uint32_t rate, uint32_t maxSeconds)
+{
     checkRate(rate,maxSeconds);
+    if (!sink) throw std::invalid_argument("Missing OPL sample sink");
     Bytes file(midi);
     file.tag("MThd");
     const auto headerSize=file.be32();
@@ -219,13 +237,13 @@ std::vector<int16_t> renderMidiOpl(std::span<const uint8_t> midi, const OplBank&
     uint64_t remainder=0;
     uint32_t tempo=500000;
     uint8_t running=0;
-    std::vector<int16_t> samples;
+    uint64_t emitted = 0;
     Opl opl(rate, bank);
     bool sawEnd=false;
     while(events.remaining()) {
         const uint32_t delta=events.vlq();
         const uint64_t multiplier=uint64_t(tempo)*rate;
-        const uint64_t framesLeft=capacity-samples.size();
+        const uint64_t framesLeft=capacity-emitted;
         // At most 96000 * 300 * 32767 * 1e6, which fits in uint64_t.
         // Account for fractional time carried across tempo changes before
         // multiplying a potentially large delta by the new tempo.
@@ -235,7 +253,8 @@ std::vector<int16_t> renderMidiOpl(std::span<const uint8_t> midi, const OplBank&
         const uint64_t numerator=uint64_t(delta)*multiplier+remainder;
         const uint64_t frames=numerator/denominator;
         remainder=numerator%denominator;
-        opl.render(samples,static_cast<std::size_t>(frames));
+        if (!opl.render(sink, static_cast<std::size_t>(frames))) return false;
+        emitted += frames;
 
         const auto byte = events.next();
         if (byte < 0xf0) {
@@ -285,9 +304,8 @@ std::vector<int16_t> renderMidiOpl(std::span<const uint8_t> midi, const OplBank&
     if (!sawEnd)
         throw std::invalid_argument("Missing MIDI end-of-track");
     opl.allOff();
-    const auto tail=std::min<uint64_t>(capacity-samples.size(), uint64_t(rate)*160/1000);
-    opl.render(samples,static_cast<std::size_t>(tail));
-    return samples;
+    const auto tail=std::min<uint64_t>(capacity-emitted, uint64_t(rate)*160/1000);
+    return opl.render(sink, static_cast<std::size_t>(tail));
 }
 
 std::vector<int16_t> renderXmidiOpl(std::istream& xmi,std::size_t track,
@@ -299,14 +317,23 @@ std::vector<int16_t> renderXmidiOpl(std::istream& xmi,std::size_t track,
 std::vector<int16_t> renderXmidiOpl(std::istream& xmi, const OplBank& bank,
                                     std::size_t track, uint32_t rate, uint32_t maxSeconds)
 {
+    std::vector<int16_t> samples;
+    (void)streamXmidiOpl(xmi, bank, collectSamples(samples), track, rate, maxSeconds);
+    return samples;
+}
+
+bool streamXmidiOpl(std::istream& xmi, const OplBank& bank, const OplSampleSink& sink,
+                    std::size_t track, uint32_t rate, uint32_t maxSeconds)
+{
     checkRate(rate,maxSeconds);
+    if (!sink) throw std::invalid_argument("Missing OPL sample sink");
     const auto tracks=XmiFile::decodeMidi(xmi);
     if (track>=tracks.size())
         throw std::out_of_range("XMIDI track index out of range");
     const auto& midi=tracks[track];
-    return renderMidiOpl(
+    return streamMidiOpl(
         {reinterpret_cast<const uint8_t*>(midi.data()), midi.size()},
-        bank, rate, maxSeconds);
+        bank, sink, rate, maxSeconds);
 }
 
 } // namespace eastwood

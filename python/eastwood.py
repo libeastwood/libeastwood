@@ -581,6 +581,39 @@ class XmiOptionParser(SubOptionParser):
         self.add_option("--opl", action="store_true", help="render through OPL2 to mono PCM16 WAV")
         self.add_option("--sample-rate", type="int", metavar="HZ", help="OPL2 rate in Hz (default 44100)")
         self.add_option("--max-duration", type="int", metavar="SECONDS", help="OPL2 duration limit (1 to 300 seconds)")
+        self.add_option("--ibk", metavar="FILE", help="load an IBK program bank")
+        self.add_option("--drum-ibk", metavar="FILE", help="load an IBK bank by percussion note")
+        self.add_option("--sbi", action="append", nargs=2, metavar="PROGRAM FILE",
+                        help="override a program with an SBI instrument (repeatable)")
+        self.add_option("--adl", action="append", nargs=3, metavar="PROGRAM INSTRUMENT FILE",
+                        help="override a program with a Westwood ADL instrument (repeatable)")
+        self.add_option("--adl-entries", type="int", metavar="N",
+                        help="ADL pointer table size (150, 250 or 500, default 250)")
+
+    def read_instruments(self, filename, size):
+        source = openFile(filename)
+        try:
+            if same_existing_file(source_path(filename, source), self.options.output):
+                self.error("cannot overwrite an instrument file or archive")
+            return source.read(size)
+        finally:
+            source.close()
+
+    def opl_patches(self):
+        def bank(filename):
+            # One extra byte detects oversized files without reading them all.
+            return XmiFile.readOplIbk(self.read_instruments(filename, 3205)) if filename is not None else {}
+
+        programs = bank(self.options.ibk)
+        percussion = bank(self.options.drum_ibk)
+        entries = self.options.adl_entries if self.options.adl_entries is not None else 250
+        for program, filename in self.options.sbi or ():
+            programs[int(program)] = XmiFile.readOplSbi(self.read_instruments(filename, 53))
+        for program, instrument, filename in self.options.adl or ():
+            # Maximum primary index size + 16-bit relative offset + register bytes.
+            data = self.read_instruments(filename, 500 + 65535 + 11)
+            programs[int(program)] = XmiFile.readOplAdl(data, int(instrument), entries)
+        return programs, percussion
 
     def process(self):
         super().process()
@@ -588,8 +621,12 @@ class XmiOptionParser(SubOptionParser):
             self.error("specify one XMI source file")
         if self.options.count and (self.options.output or self.options.index is not None or self.options.opl):
             self.error("--count cannot be combined with --index, --output or --opl")
-        if not self.options.opl and (self.options.sample_rate is not None or self.options.max_duration is not None):
-            self.error("--sample-rate and --max-duration require --opl")
+        if not self.options.opl and any(value is not None for value in (
+                self.options.sample_rate, self.options.max_duration, self.options.ibk,
+                self.options.drum_ibk, self.options.sbi, self.options.adl, self.options.adl_entries)):
+            self.error("sample rate, duration and instrument options require --opl")
+        if self.options.adl_entries is not None and not self.options.adl:
+            self.error("--adl-entries requires --adl")
         if not self.options.count and not self.options.output:
             self.error("XMI conversion requires --output")
 
@@ -610,7 +647,8 @@ class XmiOptionParser(SubOptionParser):
             if self.options.opl:
                 rate = 44100 if self.options.sample_rate is None else self.options.sample_rate
                 limit = 300 if self.options.max_duration is None else self.options.max_duration
-                data = xmi.renderOpl(index, rate, limit)
+                programs, percussion = self.opl_patches()
+                data = xmi.renderOpl(index, rate, limit, programs=programs, percussion=percussion)
             else:
                 data = xmi.saveMIDI(index)
         except (IndexError, OverflowError) as error:

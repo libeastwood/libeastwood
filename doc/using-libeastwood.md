@@ -171,7 +171,7 @@ and `0xe0`. The last byte sets feedback and connection at `0xc0`. Velocity
 attenuates the operators routed to the output. Unmapped entries retain the
 generic sound. The synthesizer supports nine melodic voices, running status,
 tempo changes and controllers 120 and 123. Drum patches also use melodic
-voices. No original bank files or real-time playback devices are supplied.
+voices. Supply your own instrument data to change their sound.
 
 Python accepts dictionaries of 11-byte patches and returns signed mono
 PCM16LE bytes. This example changes program 5 and percussion note 60.
@@ -184,6 +184,86 @@ track = XmiFile(Path("INPUT.XMI").read_bytes())
 patch = bytes.fromhex("01 02 3f 00 f2 f2 77 77 00 00 01")
 pcm = track.renderOpl(track=0, sampleRate=16000, maxDurationSeconds=10,
                       programs={5: patch}, percussion={60: patch})
+```
+
+### Import instruments
+
+Load an IBK bank by program number or by percussion note. Override a program
+with an SBI file or an instrument from a Westwood ADL file. All numbers are
+zero-based. The following command assigns SBI to program 5 and ADL
+instrument 7 to program 12.
+
+```sh
+eastwood --xmi INPUT.XMI --opl --ibk MELODY.IBK --drum-ibk DRUMS.IBK \
+  --sbi 5 PIANO.SBI --adl 12 7 SOUND.PAK:TRACK.ADL -o OUTPUT.WAV
+```
+
+All instrument options accept standalone files and PAK members. The CLI
+applies the IBK bank first, then repeated `--sbi` overrides and finally
+`--adl` overrides. The last assignment in each group wins. To assign
+a single instrument to a drum note, use the Python or C++ API.
+
+```python
+programs = XmiFile.readOplIbk(Path("MELODY.IBK").read_bytes())
+programs[5] = XmiFile.readOplSbi(Path("PIANO.SBI").read_bytes())
+patch = XmiFile.readOplAdl(Path("TRACK.ADL").read_bytes(), 7)
+pcm = track.renderOpl(programs=programs, percussion={60: patch})
+```
+
+The corresponding C++ functions take byte spans and return values that
+remain valid after releasing the file data.
+
+```cpp
+eastwood::OplBank custom;
+custom.programs = eastwood::readOplIbk(ibkBytes);
+custom.programs[5] = eastwood::readOplSbi(sbiBytes);
+custom.percussion[60] = eastwood::readOplAdl(adlBytes, 7);
+```
+
+The reader for [IBK files](https://moddingwiki.shikadi.net/wiki/IBK_Format) expects
+3,204 bytes including the name table. [SBI files](https://moddingwiki.shikadi.net/wiki/SBI_Format)
+may omit up to five padding bytes (47 to 52 bytes total). Both readers
+import the 11 OPL2 register bytes only. Names, transposition, fixed pitch
+and hardware rhythm-mode metadata are ignored. Program order comes from
+the supplied bank. No General MIDI mapping is inferred.
+
+[Westwood ADL](https://moddingwiki.shikadi.net/wiki/ADL_Format) lacks a layout
+signature. Supply the number of pointers per table as the third argument
+or with `--adl-entries`. The default is 250 (Dune II). Use 150 for the early
+layout or 500 for the layout with a 500-byte primary index. The reader checks
+the selected instrument pointer and record bounds. It does not execute track
+commands or validate unrelated entries. Choosing the wrong layout can still
+produce a plausible offset.
+
+### Stream audio
+
+`streamMidiOpl` and `streamXmidiOpl` run synchronously. They deliver the same
+signed 16-bit mono samples as offline rendering without holding the entire
+PCM output. XMIDI conversion still decodes MIDI tracks first. Pass an
+`OplBank` or `{}` for the generic instrument.
+
+```cpp
+bool complete = eastwood::streamXmidiOpl(inputStream, custom,
+    [&](std::span<const int16_t> frames) {
+        return writeToDevice(frames); // Copy or consume before returning.
+    }, 0, 44100);
+```
+
+The sink borrows 1 to 1,024 frames per call. Return `false` to cancel
+immediately, including during the release tail. The stream returns `false`
+on cancellation and `true` on completion. Exceptions propagate to the
+caller. Earlier samples may already have been delivered if parsing fails.
+Keep the input and bank valid and unchanged until the call returns.
+Run synthesis on a producer thread because decoding and the emulator can
+allocate or block.
+
+The standalone playback example requires SDL3 3.2 or newer. Only this
+executable links to SDL3. The optional second argument is an IBK bank.
+
+```sh
+cmake -S . -B build -DLIBEASTWOOD_BUILD_EXAMPLES=ON -DLIBEASTWOOD_BUILD_SDL3_PLAYER=ON
+cmake --build build --target eastwood-example-play
+./build/examples/eastwood-example-play INPUT.XMI MELODY.IBK
 ```
 
 ## EMC interpreter
@@ -244,6 +324,7 @@ Configure with `-DLIBEASTWOOD_BUILD_EXAMPLES=ON` to build the consumers.
 | `eastwood-example-bmp` | Prints dimensions and pixel depth |
 | `eastwood-example-capi` | Encodes a buffer in C and releases it |
 | `eastwood-example-xmi` | Writes an OPL2 PCM16 WAV file |
+| `eastwood-example-play` | Plays an XMIDI track through SDL3 when enabled |
 | `eastwood-example-emc` | Runs an EMC entry without engine callbacks |
 | `eastwood-example-dune-map` | Prints the first and last tile of an optional GPL map |
 

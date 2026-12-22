@@ -27,6 +27,7 @@ SET( LIBEASTWOOD_SRCS
   IffFile.cpp
   IniFile.cpp
   MapFile.cpp
+  OplBank.cpp
   PakFile.cpp
   Palette.cpp
   PalFile.cpp

@@ -1452,6 +1452,90 @@ class SmokeTest(unittest.TestCase):
         with self.assertRaises((ValueError, OverflowError)):
             melodic.renderOpl(maxDurationSeconds=2**32 + 1)
 
+    @staticmethod
+    def opl_files():
+        # The same patch in three layouts. The ADL record starts 12 bytes
+        # after the pointer tables and uses a different register order.
+        patch = bytes.fromhex("01 02 3f 00 f2 f2 77 77 00 00 01")
+        ibk = bytearray(b"IBK\x1a" + bytes(3200))
+        for slot in (5, 60):
+            offset = 4 + slot * 16
+            ibk[offset:offset + 11] = patch
+        sbi = b"SBI\x1a" + b"single".ljust(32, b"\0") + patch + bytes(5)
+        adl = bytearray(b"\xff" * 1132)
+        struct.pack_into("<H", adl, 620 + 2 * 7, 1012)
+        adl.extend(bytes.fromhex("01 02 01 00 00 3f 00 f2 f2 77 77"))
+        return patch, bytes(ibk), sbi, bytes(adl)
+
+    def test_opl_instrument_import(self):
+        patch, ibk, sbi, adl = self.opl_files()
+        buf = bytearray(ibk)
+        bank = XmiFile.readOplIbk(memoryview(buf))
+        buf.clear()
+        self.assertEqual(set(bank), set(range(128)))
+        self.assertEqual(bank[5], patch)
+        self.assertEqual(bank[60], patch)
+        self.assertEqual(bank[127], bytes(11))
+        self.assertEqual(XmiFile.readOplSbi(sbi), patch)
+        self.assertEqual(XmiFile.readOplAdl(adl, 7), patch)
+        self.assertEqual(XmiFile.readOplAdl(adl, instrument=7, tableEntries=250), patch)
+        melodic = XmiFile(self.xmi_form(bytes.fromhex("c0 05 90 3c 64 04 04 ff 2f 00")))
+        drum = XmiFile(self.xmi_form(bytes.fromhex("99 3c 64 04 04 ff 2f 00")))
+        expected = melodic.renderOpl(programs={5: patch})
+        self.assertEqual(melodic.renderOpl(programs=bank), expected)
+        self.assertEqual(drum.renderOpl(percussion=bank), expected)
+        for reader, data in ((XmiFile.readOplIbk, ibk), (XmiFile.readOplSbi, sbi)):
+            for bad in (b"", data[:40], b"X" + data[1:], data + b"\0"):
+                with self.assertRaises(ValueError):
+                    reader(bad)
+            with self.assertRaises(TypeError):
+                reader("not bytes")
+        for args in ((adl[:-1], 7), (adl, -1), (adl, 0), (adl, 250), (adl, 7, 300),
+                     (adl, 7, 500), (adl, 2**100), (adl, 7, -250)):
+            with self.assertRaises((ValueError, OverflowError)):
+                XmiFile.readOplAdl(*args)
+
+    def test_xmi_cli_instrument_import(self):
+        patch, ibk, sbi, adl = self.opl_files()
+        source = self.directory / "sound.xmi"
+        output = self.directory / "sound.wav"
+        bank = self.directory / "bank.ibk"
+        archive = self.directory / "bank.pak"
+        single = self.directory / "patch.sbi"
+        music = self.directory / "music.adl"
+        melodic = self.xmi_form(bytes.fromhex("c0 05 90 3c 64 04 04 ff 2f 00"))
+        drum = self.xmi_form(bytes.fromhex("99 3c 64 04 04 ff 2f 00"))
+        expected = XmiFile(melodic).renderOpl(programs={5: patch})
+        bank.write_bytes(ibk)
+        oversized = self.directory / "oversized.ibk"
+        oversized.write_bytes(ibk + b"x")
+        single.write_bytes(sbi)
+        music.write_bytes(adl)
+        self.run_cli("--pak", archive, "--add", bank)
+        member = f"{archive}:{bank.name}"
+        for data, options in ((melodic, ("--ibk", member)), (drum, ("--drum-ibk", bank)),
+                              (melodic, ("--sbi", 5, single)), (melodic, ("--adl", 5, 7, music))):
+            source.write_bytes(data)
+            self.run_cli("--xmi", source, "--opl", *options, "-o", output)
+            with wave.open(str(output), "rb") as wav:
+                self.assertEqual(wav.readframes(wav.getnframes()), expected)
+        for target, options in ((output, ("--ibk", bank)), (output, ("--opl", "--ibk", single)),
+                                (output, ("--opl", "--ibk", oversized)),
+                                (output, ("--opl", "--ibk", self.directory / "missing.ibk")),
+                                (output, ("--opl", "--sbi", "invalid", single)),
+                                (output, ("--opl", "--adl", 5, 6, music)),
+                                (output, ("--opl", "--adl-entries", 500)),
+                                (output, ("--opl", "--sbi", 128, single)),
+                                (bank, ("--opl", "--ibk", bank)),
+                                (archive, ("--opl", "--ibk", member)),
+                                (single, ("--opl", "--sbi", 5, single)),
+                                (music, ("--opl", "--adl", 5, 7, music))):
+            before = target.read_bytes()
+            result = self.run_cli("--xmi", source, *options, "-o", target, check=False)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+            self.assertEqual(target.read_bytes(), before)
+
     def test_xmi_converts_tracks_with_independent_tempos(self):
         first = bytes.fromhex("ff 51 03 07 a1 20 c0 05 ff 51 03 06 1a 80 04 ff 2f 00")
         second = bytes.fromhex("ff 51 03 06 1a 80 c1 08 07 ff 2f 00")

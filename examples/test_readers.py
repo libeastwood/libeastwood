@@ -18,7 +18,7 @@ def chunk(tag, payload):
     return tag + pack(">I", len(payload)) + payload
 
 
-def main(folder, bmp_reader, xmi_reader, emc_reader):
+def main(folder, bmp_reader, xmi_reader, emc_reader, player=None):
     bitmap = folder / "test.bmp"
     header = pack("<2sIII", b"BM", 58, 0, 54)
     dib = pack("<IiiHHIIIIII", 40, 1, 1, 1, 24, 0, 4, 0, 0, 0, 0)
@@ -45,8 +45,22 @@ def main(folder, bmp_reader, xmi_reader, emc_reader):
             raise RuntimeError("Unexpected WAV format")
         if not any(audio.readframes(audio.getnframes())):
             raise RuntimeError("Silent WAV output")
+        frames = audio.getnframes()
+    if player:
+        bank = folder / "programs.ibk"
+        patch = bytes.fromhex("01 02 3f 00 f2 f2 77 77 00 00 01") + bytes(5)
+        bank.write_bytes(b"IBK\x1a" + patch * 128 + bytes(9 * 128))
+        for args in ((), (bank,)):
+            if invoke(player, source, *args).strip() != f"Played {frames} frames":
+                raise RuntimeError("Playback and WAV frame counts differ")
+        bank.write_bytes(bank.read_bytes() + b"x")
+        invoke(player, source, bank, expected=1)
+        bank.write_bytes(b"IBK")
+        invoke(player, source, bank, expected=1)
     before = dest.read_bytes()
     source.write_bytes(b"FORM")
+    if player:
+        invoke(player, source, expected=1)
     invoke(xmi_reader, source, dest, expected=1)
     if dest.read_bytes() != before:
         raise RuntimeError("Bad input changed the destination")
