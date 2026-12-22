@@ -15,7 +15,28 @@ OplPatch readRegisters(std::span<const uint8_t, registerCount> data)
     return patch;
 }
 
+OplPatchSettings readSettings(std::span<const uint8_t> record)
+{
+    OplPatchSettings settings;
+    if (record.size() > 11) settings.voice = record[11];
+    if (record.size() > 12) settings.transpose = static_cast<int8_t>(record[12]);
+    if (settings.voice) {
+        if (record.size() <= 13) throw std::invalid_argument("Missing OPL percussion pitch");
+        settings.pitch = record[13];
+    }
+    settings.validate();
+    return settings;
+}
+
 } // namespace
+
+void OplPatchSettings::validate() const
+{
+    if (voice && (voice < 6 || voice > 10))
+        throw std::invalid_argument("OPL percussion voice must be 0 or 6 to 10");
+    if (voice && pitch > 127)
+        throw std::invalid_argument("OPL percussion pitch must be between 0 and 127");
+}
 
 std::array<OplPatch, 128> readOplIbk(std::span<const uint8_t> data)
 {
@@ -42,6 +63,24 @@ OplPatch readOplSbi(std::span<const uint8_t> data)
         || !std::equal(tag.begin(), tag.end(), data.begin()))
         throw std::invalid_argument("Expected a 47 to 52-byte SBI instrument");
     return readRegisters(data.subspan<headerSize, registerCount>());
+}
+
+std::array<OplPatch, 128> readOplIbk(
+    std::span<const uint8_t> data, std::array<OplPatchSettings, 128>& settings)
+{
+    const auto patches = readOplIbk(data);
+    std::array<OplPatchSettings, 128> decoded;
+    for (std::size_t i = 0; i < decoded.size(); ++i)
+        decoded[i] = readSettings(data.subspan(4 + 16 * i, 16));
+    settings = decoded;
+    return patches;
+}
+
+OplPatch readOplSbi(std::span<const uint8_t> data, OplPatchSettings& settings)
+{
+    const auto patch = readOplSbi(data);
+    settings = readSettings(data.subspan(36));
+    return patch;
 }
 
 OplPatch readOplAdl(std::span<const uint8_t> data, std::size_t instrument,

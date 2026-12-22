@@ -9,6 +9,7 @@
 #include <iostream>
 #include <memory>
 #include <stdexcept>
+#include <string_view>
 
 namespace {
 
@@ -36,7 +37,8 @@ void waitForQueue(SDL_AudioStream* stream, int limit)
     }
 }
 
-eastwood::OplBank loadBank(const char* path)
+std::array<eastwood::OplPatch, 128> loadBank(
+    const char* path, std::array<eastwood::OplPatchSettings, 128>* settings)
 {
     std::ifstream input(path, std::ios::binary);
     if (!input) throw std::runtime_error("Cannot open IBK bank");
@@ -44,12 +46,12 @@ eastwood::OplBank loadBank(const char* path)
     std::array<uint8_t, 3205> data;
     input.read(reinterpret_cast<char*>(data.data()), data.size());
     if (input.bad()) throw std::runtime_error("Cannot read IBK bank");
-    eastwood::OplBank bank;
-    bank.programs = eastwood::readOplIbk({data.data(), static_cast<std::size_t>(input.gcount())});
-    return bank;
+    const std::span<const uint8_t> bytes(data.data(), static_cast<std::size_t>(input.gcount()));
+    return settings ? eastwood::readOplIbk(bytes, *settings) : eastwood::readOplIbk(bytes);
 }
 
-void play(std::istream& source, const eastwood::OplBank& bank)
+void play(std::istream& source, const eastwood::OplBank& bank,
+          const eastwood::OplBankSettings& settings)
 {
     const SDL_AudioSpec spec{SDL_AUDIO_S16, 1, rate};
     std::unique_ptr<SDL_AudioStream, decltype(&SDL_DestroyAudioStream)> stream(
@@ -75,7 +77,7 @@ void play(std::istream& source, const eastwood::OplBank& bank)
         }
         return true;
     };
-    if (!eastwood::streamXmidiOpl(source, bank, push, 0, rate)) return;
+    if (!eastwood::streamXmidiOpl(source, bank, settings, push, 0, rate)) return;
     require(SDL_FlushAudioStream(audio));
     if (!playing) require(SDL_ResumeAudioStreamDevice(audio));
     waitForQueue(audio, 0);
@@ -88,16 +90,33 @@ void play(std::istream& source, const eastwood::OplBank& bank)
 
 int main(int argc, char** argv)
 {
-    if (argc < 2 || argc > 3) {
-        std::cerr << "Usage: eastwood-example-play track.xmi [programs.ibk]\n";
+    auto usage = [] {
+        std::cerr << "Usage: eastwood-example-play track.xmi [programs.ibk] "
+                     "[--drum-ibk drums.ibk] [--opl-metadata] [--opl-rhythm]\n";
         return 2;
+    };
+    if (argc < 2) return usage();
+    const char *programs = nullptr, *drums = nullptr;
+    bool metadata = false;
+    eastwood::OplBankSettings settings;
+    for (int i = 2; i < argc; ++i) {
+        const std::string_view arg = argv[i];
+        if (arg == "--opl-metadata") metadata = true;
+        else if (arg == "--opl-rhythm") {
+            metadata = true;
+            settings.rhythmMode = true;
+        } else if (arg == "--drum-ibk" && i + 1 < argc && !drums) drums = argv[++i];
+        else if (!arg.starts_with("--") && !programs) programs = argv[i];
+        else return usage();
     }
     try {
         std::ifstream input(argv[1], std::ios::binary);
         if (!input) throw std::runtime_error("Cannot open XMI input");
-        const auto bank = argc == 3 ? loadBank(argv[2]) : eastwood::OplBank{};
+        eastwood::OplBank bank;
+        if (programs) bank.programs = loadBank(programs, metadata ? &settings.programs : nullptr);
+        if (drums) bank.percussion = loadBank(drums, metadata ? &settings.percussion : nullptr);
         require(SDL_Init(SDL_INIT_AUDIO));
-        play(input, bank);
+        play(input, bank, settings);
         SDL_Quit();
         return 0;
     } catch (const eastwood::Exception& e) {

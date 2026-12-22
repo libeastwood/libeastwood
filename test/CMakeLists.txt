@@ -278,7 +278,11 @@ add_executable(eastwood-xmidi-opl-test xmidi_opl_test.cpp)
 target_link_libraries(eastwood-xmidi-opl-test PRIVATE eastwood Threads::Threads)
 add_test(NAME xmidi-opl-rendering COMMAND eastwood-xmidi-opl-test)
 
+add_executable(eastwood-opl-rhythm-test opl_rhythm_test.cpp)
+target_link_libraries(eastwood-opl-rhythm-test PRIVATE eastwood Threads::Threads)
+add_test(NAME opl-instrument-rhythm COMMAND eastwood-opl-rhythm-test)
+
 add_executable(eastwood-emc-vm-test emc_vm_test.cpp)
 target_link_libraries(eastwood-emc-vm-test PRIVATE eastwood)
 add_test(NAME emc-bytecode-interpreter COMMAND eastwood-emc-vm-test)
-set_tests_properties(emc-bytecode-interpreter xmidi-opl-rendering PROPERTIES TIMEOUT 30)
+set_tests_properties(emc-bytecode-interpreter xmidi-opl-rendering opl-instrument-rhythm PROPERTIES TIMEOUT 30)

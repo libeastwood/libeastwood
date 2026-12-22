@@ -583,6 +583,12 @@ class XmiOptionParser(SubOptionParser):
         self.add_option("--max-duration", type="int", metavar="SECONDS", help="OPL2 duration limit (1 to 300 seconds)")
         self.add_option("--ibk", metavar="FILE", help="load an IBK program bank")
         self.add_option("--drum-ibk", metavar="FILE", help="load an IBK bank by percussion note")
+        self.add_option("--opl-metadata", action="store_true",
+                        help="apply IBK/SBI transposition and fixed drum pitches")
+        self.add_option("--opl-rhythm", action="store_true",
+                        help="enable OPL2 rhythm mode for tagged drums (implies --opl-metadata)")
+        self.add_option("--drum-sbi", action="append", nargs=2, metavar="NOTE FILE",
+                        help="override a percussion note with an SBI instrument (repeatable)")
         self.add_option("--sbi", action="append", nargs=2, metavar="PROGRAM FILE",
                         help="override a program with an SBI instrument (repeatable)")
         self.add_option("--adl", action="append", nargs=3, metavar="PROGRAM INSTRUMENT FILE",
@@ -600,15 +606,21 @@ class XmiOptionParser(SubOptionParser):
             source.close()
 
     def opl_patches(self):
+        metadata = bool(self.options.opl_metadata or self.options.opl_rhythm)
+
         def bank(filename):
             # One extra byte detects oversized files without reading them all.
-            return XmiFile.readOplIbk(self.read_instruments(filename, 3205)) if filename is not None else {}
+            if filename is None:
+                return {}
+            return XmiFile.readOplIbk(self.read_instruments(filename, 3205), metadata=metadata)
 
         programs = bank(self.options.ibk)
         percussion = bank(self.options.drum_ibk)
         entries = self.options.adl_entries if self.options.adl_entries is not None else 250
         for program, filename in self.options.sbi or ():
-            programs[int(program)] = XmiFile.readOplSbi(self.read_instruments(filename, 53))
+            programs[int(program)] = XmiFile.readOplSbi(self.read_instruments(filename, 53), metadata=metadata)
+        for note, filename in self.options.drum_sbi or ():
+            percussion[int(note)] = XmiFile.readOplSbi(self.read_instruments(filename, 53), metadata=metadata)
         for program, instrument, filename in self.options.adl or ():
             # Maximum primary index size + 16-bit relative offset + register bytes.
             data = self.read_instruments(filename, 500 + 65535 + 11)
@@ -623,7 +635,8 @@ class XmiOptionParser(SubOptionParser):
             self.error("--count cannot be combined with --index, --output or --opl")
         if not self.options.opl and any(value is not None for value in (
                 self.options.sample_rate, self.options.max_duration, self.options.ibk,
-                self.options.drum_ibk, self.options.sbi, self.options.adl, self.options.adl_entries)):
+                self.options.drum_ibk, self.options.sbi, self.options.adl, self.options.adl_entries,
+                self.options.opl_metadata, self.options.opl_rhythm, self.options.drum_sbi)):
             self.error("sample rate, duration and instrument options require --opl")
         if self.options.adl_entries is not None and not self.options.adl:
             self.error("--adl-entries requires --adl")
@@ -648,7 +661,8 @@ class XmiOptionParser(SubOptionParser):
                 rate = 44100 if self.options.sample_rate is None else self.options.sample_rate
                 limit = 300 if self.options.max_duration is None else self.options.max_duration
                 programs, percussion = self.opl_patches()
-                data = xmi.renderOpl(index, rate, limit, programs=programs, percussion=percussion)
+                data = xmi.renderOpl(index, rate, limit, programs=programs, percussion=percussion,
+                                     rhythmMode=bool(self.options.opl_rhythm))
             else:
                 data = xmi.saveMIDI(index)
         except (IndexError, OverflowError) as error:

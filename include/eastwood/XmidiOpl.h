@@ -26,11 +26,33 @@ struct OplBank {
     std::array<OplPatch, 128> percussion{};
 };
 
-// Read register settings from complete, caller-owned files. No names, pitch
-// offsets or rhythm-mode metadata are applied. Invalid sizes or signatures,
-// missing instruments and unsupported layouts throw std::invalid_argument.
+// Optional IBK/SBI fields kept separate so that existing OplPatch and
+// OplBank objects keep their layout. Voice 0 follows the input note.
+// On MIDI channel 10, voices 6..10 use a fixed pitch before transposition.
+struct OplPatchSettings {
+    uint8_t voice{}; // 6 bass drum, 7 snare, 8 tom, 9 cymbal, 10 hi-hat
+    int8_t transpose{};
+    uint8_t pitch{};
+
+    void validate() const;
+};
+
+struct OplBankSettings {
+    std::array<OplPatchSettings, 128> programs{};
+    std::array<OplPatchSettings, 128> percussion{};
+    bool rhythmMode{false}; // Reserve OPL channels 6..8 for the entire track.
+};
+
+// Register-only readers for complete, caller-owned files. Invalid sizes or
+// signatures, missing instruments and unsupported layouts throw std::invalid_argument.
 [[nodiscard]] std::array<OplPatch, 128> readOplIbk(std::span<const uint8_t> data);
 [[nodiscard]] OplPatch readOplSbi(std::span<const uint8_t> data);
+
+// These overloads also decode and validate the optional playback fields.
+// The destination settings are unchanged on failure.
+[[nodiscard]] std::array<OplPatch, 128> readOplIbk(
+    std::span<const uint8_t> data, std::array<OplPatchSettings, 128>& settings);
+[[nodiscard]] OplPatch readOplSbi(std::span<const uint8_t> data, OplPatchSettings& settings);
 
 // Westwood ADL has no layout signature. Select the number of entries in
 // each pointer table explicitly (150, 250 for Dune II, or 500).
@@ -73,6 +95,25 @@ using OplSampleSink = std::function<bool(std::span<const int16_t>)>;
 [[nodiscard]] std::vector<int16_t> renderXmidiOpl(
     std::istream& xmi, const OplBank& bank, std::size_t track = 0,
     uint32_t sampleRate = 44100, uint32_t maxDurationSeconds = 300);
+
+// Pass settings alongside the bank to enable pitch metadata and, optionally,
+// chip rhythm mode. All arguments are borrowed for this call only.
+[[nodiscard]] bool streamMidiOpl(
+    std::span<const uint8_t> midi, const OplBank& bank, const OplBankSettings& settings,
+    const OplSampleSink& sink, uint32_t sampleRate = 44100, uint32_t maxDurationSeconds = 300);
+
+[[nodiscard]] bool streamXmidiOpl(
+    std::istream& xmi, const OplBank& bank, const OplBankSettings& settings,
+    const OplSampleSink& sink, std::size_t track = 0, uint32_t sampleRate = 44100,
+    uint32_t maxDurationSeconds = 300);
+
+[[nodiscard]] std::vector<int16_t> renderMidiOpl(
+    std::span<const uint8_t> midi, const OplBank& bank, const OplBankSettings& settings,
+    uint32_t sampleRate = 44100, uint32_t maxDurationSeconds = 300);
+
+[[nodiscard]] std::vector<int16_t> renderXmidiOpl(
+    std::istream& xmi, const OplBank& bank, const OplBankSettings& settings,
+    std::size_t track = 0, uint32_t sampleRate = 44100, uint32_t maxDurationSeconds = 300);
 
 } // namespace eastwood
 #endif

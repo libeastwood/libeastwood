@@ -53,6 +53,15 @@ def main(folder, bmp_reader, xmi_reader, emc_reader, player=None):
         for args in ((), (bank,)):
             if invoke(player, source, *args).strip() != f"Played {frames} frames":
                 raise RuntimeError("Playback and WAV frame counts differ")
+        drums = folder / "drums.ibk"
+        kick = patch[:11] + bytes((6, 0, 48, 0, 0))
+        drums.write_bytes(b"IBK\x1a" + kick * 128 + bytes(9 * 128))
+        hit = bytes.fromhex("c0 00 99 3c 64 04 04 ff 2f 00")
+        source.write_bytes(chunk(b"FORM", b"XMID" + chunk(b"EVNT", hit)))
+        result = invoke(player, source, bank, "--drum-ibk", drums, "--opl-rhythm")
+        if result.strip() != f"Played {frames} frames":
+            raise RuntimeError("Unexpected percussion frame count")
+        invoke(player, source, "--drum-ibk", expected=2)
         bank.write_bytes(bank.read_bytes() + b"x")
         invoke(player, source, bank, expected=1)
         bank.write_bytes(b"IBK")
