@@ -7,10 +7,14 @@
 #include "../PcmKernels.h"
 #include <cstddef>
 #include <cstdint>
+#if defined(__aarch64__) && defined(__ARM_NEON)
+#include <arm_neon.h>
+#define EASTWOOD_MMPX_ARM64_NEON 1
+#endif
 
 namespace eastwood::mmpx {
 
-enum class FlatBackend { scalar, sse2, avx2, avx512 };
+enum class FlatBackend { scalar, sse2, avx2, avx512, neon };
 
 inline FlatBackend selectedFlatBackend()
 {
@@ -22,6 +26,9 @@ inline FlatBackend selectedFlatBackend()
     case pcm::Backend::standard: return FlatBackend::sse2;
     default: break;
     }
+#elif defined(EASTWOOD_MMPX_ARM64_NEON)
+    // Compiled for AArch64 Advanced SIMD; no x86 runtime probe is needed.
+    return FlatBackend::neon;
 #endif
     return FlatBackend::scalar;
 }
@@ -92,6 +99,33 @@ static bool uniform64(const uint8_t* above, const uint8_t* center,
 }
 #endif
 
+#ifdef EASTWOOD_MMPX_ARM64_NEON
+// Both widths are guarded by bordersEqual(), including the one-pixel
+// neighbourhood halo on all three rows. NEON loads never cross a row.
+// Keep these out of line to make ARM64 disassembly and benchmarks auditable.
+__attribute__((noinline))
+static bool uniform8Neon(const uint8_t* above, const uint8_t* center,
+                         const uint8_t* below, int x, uint8_t value) noexcept
+{
+    const auto expected = vdup_n_u8(value);
+    const auto a = vceq_u8(vld1_u8(above + x), expected);
+    const auto c = vceq_u8(vld1_u8(center + x), expected);
+    const auto b = vceq_u8(vld1_u8(below + x), expected);
+    return vminv_u8(vand_u8(vand_u8(a, c), b)) == 0xff;
+}
+
+__attribute__((noinline))
+static bool uniform16Neon(const uint8_t* above, const uint8_t* center,
+                          const uint8_t* below, int x, uint8_t value) noexcept
+{
+    const auto expected = vdupq_n_u8(value);
+    const auto a = vceqq_u8(vld1q_u8(above + x), expected);
+    const auto c = vceqq_u8(vld1q_u8(center + x), expected);
+    const auto b = vceqq_u8(vld1q_u8(below + x), expected);
+    return vminvq_u8(vandq_u8(vandq_u8(a, c), b)) == 0xff;
+}
+#endif
+
 // Called only after the scalar neighbourhood check establishes that the
 // *current* pixel is flat. Do not use SIMD near left/right image boundaries.
 // Returns 0 unless a *whole* block can safely use 2x nearest-neighbour output.
@@ -115,6 +149,15 @@ inline unsigned flatBlock(const uint8_t* above, const uint8_t* center,
     if (backend != FlatBackend::scalar &&
         bordersEqual(above, center, below, x, width, 8, value) &&
         uniform8(above, center, below, x, value))
+        return 8;
+#elif defined(EASTWOOD_MMPX_ARM64_NEON)
+    if (backend == FlatBackend::neon &&
+        bordersEqual(above, center, below, x, width, 16, value) &&
+        uniform16Neon(above, center, below, x, value))
+        return 16;
+    if (backend == FlatBackend::neon &&
+        bordersEqual(above, center, below, x, width, 8, value) &&
+        uniform8Neon(above, center, below, x, value))
         return 8;
 #else
     (void)above; (void)center; (void)below; (void)x;

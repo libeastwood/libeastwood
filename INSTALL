@@ -173,8 +173,9 @@ These are synthetic scaler measurements; actual gain depends on texture
 content and CPU architecture. No public API/ABI change is introduced.
 
 MMPX pixel-art scaling can skip entire *uniform* 3x3 neighbourhood
-blocks of 8/16/32/64 pixels using SSE2, AVX2 or AVX-512BW at runtime. This is not a rewrite of
-the MMPX algorithm: every pixel touching an edge still follows the
+blocks of 8/16/32/64 pixels using SSE2, AVX2 or AVX-512BW on x86.
+On AArch64 builds with Advanced SIMD, NEON checks 8/16-pixel blocks.
+This is not a rewrite of the MMPX algorithm: every pixel touching an edge still follows the
 original ordered slope/intersection rules, including clamped borders and
 the rolling neighbourhood state. The scalar reference implementation
 is retained in test/mmpx_scalar_reference.cpp for byte-for-byte
