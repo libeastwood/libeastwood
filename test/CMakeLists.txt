@@ -286,3 +286,7 @@ add_executable(eastwood-emc-vm-test emc_vm_test.cpp)
 target_link_libraries(eastwood-emc-vm-test PRIVATE eastwood)
 add_test(NAME emc-bytecode-interpreter COMMAND eastwood-emc-vm-test)
 set_tests_properties(emc-bytecode-interpreter xmidi-opl-rendering opl-instrument-rhythm PROPERTIES TIMEOUT 30)
+
+# Boundary, alignment and sentinel checks for optional AVX-512 VBMI BMP conversion.
+add_executable(eastwood-rgb-vbmi-test rgb_vbmi_test.cpp)
+add_test(NAME rgb-vbmi-bitexact COMMAND eastwood-rgb-vbmi-test)

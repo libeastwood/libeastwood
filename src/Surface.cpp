@@ -1,5 +1,6 @@
 #include "eastwood/StdDef.h"
 #include "eastwood/Surface.h"
+#include "RgbVbmiKernels.h"
 #include <array>
 #include <limits>
 #include <stdexcept>
@@ -398,6 +399,12 @@ bool Surface::saveBMP(std::ostream &output)
 #elif defined(EASTWOOD_BMP_NEON)
     if (rgb && _width >= 16)
         convert = convertRgbRowNeon;
+#endif
+#ifdef EASTWOOD_RGB_VBMI_X86
+    // VBMI is an optional fast path. Preserve the existing SSSE3/scalar
+    // and ARM NEON implementations on unsupported CPUs and platforms.
+    if (rgb && _width >= 21 && rgb_vbmi::supported())
+        convert = rgb_vbmi::convert;
 #endif
     const auto *pixels = static_cast<uint8_t*>(*this);
     if (rgb) {
