@@ -237,7 +237,10 @@ std::vector<uint8_t> encodeFormat80(std::span<const uint8_t> bytes)
                 const auto matchLimit = candidate <= maxWord ? maxLength :
                                         distance <= maxDistance ? std::min(maxLength, std::size_t{10}) : 0;
                 // Check that a collision has the same three-byte prefix.
-                if (matchLimit < 3)
+                // Hash collisions are frequent; test the source key first
+                // before evaluating a savings bound for a candidate that
+                // cannot match even the minimum three-byte prefix.
+                if (matchLimit < 3 || prefix(candidate) != key)
                     return;
                 // No candidate with this maximum match length can beat
                 // the current byte savings. Short references save at most
@@ -254,7 +257,7 @@ std::vector<uint8_t> encodeFormat80(std::span<const uint8_t> bytes)
                     if (matchLimit > 64)
                         upperSaving = std::max(upperSaving, matchLimit - 5);
                 }
-                if (saving >= upperSaving || prefix(candidate) != key)
+                if (saving >= upperSaving)
                     return;
                 const auto match = 3 + matchPrefix(
                     bytes.data() + candidate + 3, bytes.data() + pos + 3,
