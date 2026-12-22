@@ -143,7 +143,7 @@ add_executable(eastwood-graphics-compression-test graphics_compression_test.cpp)
 target_link_libraries(eastwood-graphics-compression-test PRIVATE eastwood)
 add_test(NAME graphics-payload-encoding COMMAND eastwood-graphics-compression-test)
 
-add_executable(eastwood-format80-simd-test format80_simd_test.cpp format80_scalar_reference.cpp)
+add_executable(eastwood-format80-simd-test format80_simd_test.cpp format80_scalar_reference.cpp format80_unpruned_reference.cpp)
 target_link_libraries(eastwood-format80-simd-test PRIVATE eastwood)
 add_test(NAME format80-byteexact COMMAND eastwood-format80-simd-test)
 if(LIBEASTWOOD_BUILD_BENCHMARKS)
