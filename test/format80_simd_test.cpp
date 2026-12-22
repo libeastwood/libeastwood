@@ -12,6 +12,7 @@
 
 namespace eastwood {
 std::vector<uint8_t> encodeFormat80ScalarReference(std::span<const uint8_t>);
+std::vector<uint8_t> encodeFormat80Unpruned(std::span<const uint8_t>);
 }
 
 static void require(bool yes, const char* what)
@@ -27,6 +28,8 @@ static void runOne(const std::vector<uint8_t>& src)
     const auto actual = eastwood::encodeFormat80(src);
     const auto expected = eastwood::encodeFormat80ScalarReference(src);
     require(actual == expected, "full compressed byte stream");
+    require(actual == eastwood::encodeFormat80Unpruned(src),
+            "byte stream versus immediately preceding master");
 }
 
 int main()
