@@ -274,7 +274,14 @@ void EmcFileDisassemble::o_spsub() { dataPrint(_scriptData); }
 void EmcFileDisassemble::o_execute()
 {
     const auto& op = checkedOpcode(_opcodesExecute, _scriptData);
-    if (!_modePreProcess) _outputStream << std::left << op.description << " ";
+    if (!_modePreProcess) {
+        // Several slots are named Null. Only the first can be addressed by name.
+        if (scriptOpcodeFind(op.description, _opcodesExecute) == _scriptData)
+            _outputStream << op.description;
+        else
+            _outputStream << std::to_string(_scriptData);
+        _outputStream << " ";
+    }
     dispatchOpcode(op.function);
 }
 

@@ -34,6 +34,22 @@ def main(folder, bmp_reader, xmi_reader, emc_reader, player=None):
     if "Return 42 after 2 instructions" not in invoke(emc_reader, script):
         raise RuntimeError("Unexpected EMC result")
 
+    def write_delay(entries, slot):
+        # Two delays, with explicit argument cleanup and a stacked result.
+        call = bytes((0x4E, slot, 0x4C, 1))
+        code = b"\x44\x1b" + call + b"\x44\x0e" + call + b"\x42\x00\x48\x01"
+        script.write_bytes(chunk(b"FORM", b"EMC2" + chunk(b"ORDR", bytes(2 * entries))
+                                 + chunk(b"DATA", code)))
+
+    for entries, slot in ((6, 0), (19, 0), (27, 16)):
+        write_delay(entries, slot)
+        invoke(emc_reader, script, expected=1)
+        result = invoke(emc_reader, script, "--simulate-delay")
+        if result.splitlines() != ["Simulated 7 ticks", "Return 2 after 8 instructions"]:
+            raise RuntimeError("Unexpected EMC delay or return value")
+    write_delay(27, 0)  # Unit slot zero is GetDetail.
+    invoke(emc_reader, script, "--simulate-delay", expected=1)
+
     source = folder / "sound.xmi"
     dest = folder / "sound.wav"
     events = bytes.fromhex("c0 00 90 3c 64 04 04 ff 2f 00")

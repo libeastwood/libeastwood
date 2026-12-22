@@ -368,13 +368,45 @@ Byte immediates are sign-extended. Use `pushWord 255` for positive 255.
 Historical listing names for evaluation operations 0 and 1 mean logical AND
 and OR. Operations 4 through 7 produce `<`, `<=`, `>` and `>=` respectively.
 The opcode conventions were cross-checked against the
-[OpenDUNE script engine](https://github.com/OpenDUNE/OpenDUNE/blob/master/src/script/script.c).
+[OpenDUNE script engine](https://github.com/OpenDUNE/OpenDUNE/blob/5b3905d59e80c85ef0e0e6d8123b9934b0da29ac/src/script/script.c).
 
-An `execute` instruction needs a trusted host callback. Its arguments are
-the function number and a mutable `EmcVmState`. It may read the stack and
-set `returnValue`. The instruction budget applies to bytecode only. Callbacks
-run directly in the host and are responsible for their own resource limits.
-Unit, structure and team behavior depends on the host's game state.
+### Hosting game functions
+
+`run()` calls the supplied handler synchronously on `execute`. It receives
+the function number and a mutable `EmcVmState` and can set `returnValue`.
+This interface still accepts custom tables. `EmcVm::type()` returns
+`script_INVALID` for an unrecognized ORDR length.
+
+For delayed answers, construct `eastwood::EmcVmSession` with an `EmcVm`,
+an optional entry index and an optional instruction budget. It owns the
+program and runs to the first `execute` or the end of the script. Each
+`resume(result)` writes a 16-bit return value and continues to the next
+call or the end. The same instruction budget covers the entire session,
+including every `execute`. The host controls scheduling and its own resource
+use. After an execution error, discard the session.
+
+* `function()` returns an optional slot number. Zero is a valid slot.
+  An empty optional after successful execution means the script has ended.
+  `state()` exposes the current registers, operand stack and result for inspection.
+* `argument(1)` peeks at the top word, `argument(2)` at the word below it.
+  A peek cannot cross a call frame. The host determines how many arguments
+  a function takes. The script cleans them up with `spadd`.
+* A session checks the slot against the script type before handing it to
+  the host. In assembly, `execute` accepts either a name or a decimal slot.
+  `execute Null` selects the first matching slot. Later slots with the same
+  name are printed numerically to preserve them across reassembly.
+
+| Script | ORDR entries | Slots | Delay | Example query |
+| --- | ---: | ---: | ---: | --- |
+| Team | 6 | 0–14 | 0 | 2, number of members |
+| Build | 19 | 0–24 | 0 | 13, current state |
+| Unit | 27 | 0–63 | 16 | 0, detail selected by argument 1 |
+
+`eastwood-example-emc input.emc --simulate-delay` answers only `Delay`.
+It advances a simulated clock by `argument(1) / 5` ticks and returns that
+count, following [OpenDUNE's Delay function](https://github.com/OpenDUNE/OpenDUNE/blob/5b3905d59e80c85ef0e0e6d8123b9934b0da29ac/src/script/general.c).
+A real host can defer `resume` until those ticks have passed. Without the
+flag, the example rejects all engine calls.
 
 ## Executable API examples
 
@@ -386,7 +418,7 @@ Configure with `-DLIBEASTWOOD_BUILD_EXAMPLES=ON` to build the consumers.
 | `eastwood-example-capi` | Encodes a buffer in C and releases it |
 | `eastwood-example-xmi` | Writes an OPL2 PCM16 WAV file |
 | `eastwood-example-play` | Plays an XMIDI track through SDL3 when enabled |
-| `eastwood-example-emc` | Runs an EMC entry without engine callbacks |
+| `eastwood-example-emc` | Runs an EMC entry and optionally simulates Delay |
 | `eastwood-example-dune-map` | Prints the first and last tile of an optional GPL map |
 
 With testing enabled, run `ctest --test-dir build -R example- --output-on-failure`.

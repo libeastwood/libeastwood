@@ -7,6 +7,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -29,9 +30,122 @@ template<class F> void reject(F&& block,const char* why)
     try { block(); } catch(const std::exception&) { return; }
     throw std::runtime_error(why);
 }
+
+void checkFunctionTable(const std::string& prefix, unsigned count, unsigned firstNull)
+{
+    // Start with the historical spelling, then exercise every encoded slot.
+    auto binary = compile(prefix + "execute Null\n");
+    check(binary.back() == firstNull, "Changed symbolic Null encoding");
+    for (unsigned id = 0; id < count; ++id) {
+        binary.back() = static_cast<uint8_t>(id);
+        std::istringstream input(std::string(binary.begin(), binary.end()));
+        std::ostringstream listing;
+        eastwood::EmcFileDisassemble disassembler(input, listing);
+        check(disassembler.execute() && compile(listing.str()) == binary,
+              "Listing changed the execute slot");
+        eastwood::EmcVmSession session{eastwood::EmcVm(binary)};
+        check(session.type() == disassembler.type() && session.function() == id,
+              "Execute dispatched to the wrong table or slot");
+        session.resume(0xbeef);
+        check(!session.function() && session.state().returnValue == 0xbeef,
+              "Lost host result at end of code");
+    }
+    binary.back() = static_cast<uint8_t>(count);
+    reject([&] { (void)eastwood::EmcVmSession(eastwood::EmcVm(binary)); },
+           "Out-of-table slot accepted by a session");
+    for (const auto& token : {std::to_string(count), std::string("65536"),
+                              std::string("-1"), std::string("1x")}) {
+        try {
+            (void)compile(prefix + "execute " + token + "\n");
+            throw std::runtime_error("Bad execute slot accepted");
+        } catch (const eastwood::FileException&) {}
+    }
+}
+
+void checkSessions()
+{
+    using namespace eastwood;
+    // Synthetic queries with the same slot numbers and stack convention as
+    // OpenDUNE. In Unit, slot zero looks up a detail. In Build/Team it delays.
+    const EmcVm unit(compile(
+        "[Unit]\n[Carryall]\npush 99\npopret (Return)\n[Ornithopter]\n"
+        "push 3\nexecute GetDetail\nspadd 1\npushOp 0\npopreg 1\n"
+        "push 27\nexecute Delay\nspadd 1\npushOp 0\npopret (Return)\n"));
+    EmcVmSession query(unit, 1, 10);
+    check(query.type() == script_UNIT && query.function() == 0 &&
+          query.argument(1) == 3 && query.state().executed == 2, "Unit detail");
+    EmcVmSession moved(std::move(query));
+    reject([&] { query.resume(0); }, "Resumed a moved-from session");
+    moved.resume(42);
+    check(moved.function() == 16 && moved.state().registers[1] == 42 &&
+          moved.argument(1) == 27, "Unit delay and saved index");
+    moved.resume(moved.argument(1) / 5);
+    check(!moved.function() && moved.state().stack.empty() &&
+          moved.state().returnValue == 5 && moved.state().executed == 10,
+          "Unit caller cleanup or delay result");
+    reject([&] { moved.resume(0); }, "Resumed a completed session");
+    reject([&] { (void)moved.argument(1); }, "Read a stale argument");
+    check(unit.run().returnValue == 99, "Session changed the original program");
+
+    EmcVmSession build{EmcVm(compile(
+        "[Build]\n[Concrete]\nexecute GetFrame\npushOp 0\npush 24\n"
+        "execute Delay\nspadd 1\npushOp 0\nevaluate Add\npopret (Return)\n"))};
+    EmcVmSession team{EmcVm(compile(
+        "[Team]\n[Normal]\nexecute UnitsUsingThisTeam\npushOp 0\n"
+        "execute Delay\nspadd 1\npushOp 0\npopret (Return)\n"))};
+    check(build.type() == script_BUILD && build.function() == 13 &&
+          team.type() == script_TEAM && team.function() == 2, "State queries");
+    build.resume(2);
+    team.resume(11);
+    check(build.function() == 0 && build.argument(1) == 24 && build.argument(2) == 2 &&
+          team.function() == 0 && team.argument(1) == 11, "Interleaved arguments");
+    team.resume(team.argument(1) / 5);
+    build.resume(build.argument(1) / 5);
+    check(team.state().returnValue == 2 && build.state().returnValue == 6 &&
+          team.state().stack.empty() && build.state().stack.empty(), "Host results");
+
+    EmcVmSession nested{EmcVm(compile(
+        "[Unit]\n[Carryall]\npush 88\npushOp 1\ngoto inner\nspadd 1\n"
+        "pushOp 0\npopret (Return)\ninner:\npushWord 65535\npush 7\n"
+        "execute RandomNumber\nspadd 2\npopret (Return)\n"))};
+    check(nested.function() == 23 && nested.argument(1) == 7 &&
+          nested.argument(2) == 65535, "Top-first argument order");
+    reject([&] { (void)nested.argument(0); }, "Zero argument index");
+    reject([&] { (void)nested.argument(3); }, "Peek crossed call frame");
+    moved = std::move(nested);
+    moved.resume(1234);
+    check(!moved.function() && moved.state().returnValue == 1234 &&
+          moved.state().stack.empty(), "Resumed nested call");
+
+    EmcVmSession loop(EmcVm(compile("[Team]\n[Normal]\nagain:\nexecute Null\ngoto again\n")), 0, 3);
+    loop.resume(0);
+    check(loop.function() == 14 && loop.state().executed == 3, "Lost budget across resume");
+    reject([&] { loop.resume(0); }, "Pause reset the instruction budget");
+    reject([&] { loop.resume(0); }, "Resumed after a failed run");
+    // A host that returns from a terminating game action may reach a bare
+    // popret. The host result is not an extra value on the operand stack.
+    EmcVmSession empty{EmcVm(compile("[Unit]\n[Carryall]\nexecute Destroy\npopret (Return)\n"))};
+    check(empty.function() == 15, "Unit destruction slot");
+    reject([&] { empty.resume(1); }, "Empty top-level return after a host call");
+    check(!empty.function(), "Failure left a stale pending function");
+
+    auto custom = compile("[Team]\n[Normal]\nexecute Delay\n");
+    custom.erase(custom.begin() + 20, custom.begin() + 22);
+    custom[7] -= 2;
+    custom[19] -= 2;
+    const EmcVm unknown(custom);
+    check(unknown.type() == script_INVALID && unknown.run(0, 1,
+          [](uint16_t slot, EmcVmState& state){ state.returnValue = slot + 1; }).returnValue == 1,
+          "Raw callbacks lost support for custom tables");
+    reject([&] { (void)EmcVmSession(unknown); }, "Guessed a custom script type");
+}
 }
 int main() try
 {
+    checkFunctionTable("[Team]\n[Normal]\n", 15, 14);
+    checkFunctionTable("[Build]\n[Concrete]\n", 25, 1);
+    checkFunctionTable("[Unit]\n[Carryall]\n", 64, 21);
+    checkSessions();
     const auto simple=compile(
         "[Team]\n[Normal]\npush 42\npopret (Return)\n");
     const eastwood::EmcVm first(simple);

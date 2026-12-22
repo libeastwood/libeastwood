@@ -10,6 +10,7 @@ SET( LIBEASTWOOD_HEADERS
   eastwood/CpsFile.h
   eastwood/Decode.h
   eastwood/Dune2File.h
+  eastwood/EmcScript.h
   eastwood/EmcVm.h
   eastwood/EmcFileAssemble.h
   eastwood/EmcFileBase.h

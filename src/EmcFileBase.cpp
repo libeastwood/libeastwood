@@ -19,6 +19,9 @@
  */
 
 #include "eastwood/StdDef.h"
+#include "EmcInstruction.h"
+
+#include <iterator>
 
 #include "eastwood/EmcFileBase.h"
 #include "eastwood/EmcFileDisassemble.h"
@@ -215,19 +218,21 @@ void EmcFileBase::opcodesSetup(std::string currentLine) {
     else if(currentLine == "[Unit]")
 	_pointerCount = unitSize;
 
-    switch(_pointerCount) {
-	case houseSize:
-	    _scriptType = script_TEAM;
+    static_assert(detail::emcScriptType(houseSize) == script_TEAM);
+    static_assert(detail::emcScriptType(structureSize) == script_BUILD);
+    static_assert(detail::emcScriptType(unitSize) == script_UNIT);
+
+    _scriptType = detail::emcScriptType(_pointerCount);
+    switch (_scriptType) {
+	case script_TEAM:
 	    _objectNames = nameTeams;
 	    opcodesHousesSetup();
 	    break;
-	case structureSize:
-	    _scriptType = script_BUILD;
+	case script_BUILD:
 	    _objectNames = nameStructures;
 	    opcodesBuildingsSetup();
 	    break;
-	case unitSize:
-	    _scriptType = script_UNIT;
+	case script_UNIT:
 	    _objectNames = nameUnits;
 	    opcodesUnitsSetup();
 	    break;
@@ -269,6 +274,7 @@ void EmcFileBase::opcodesBuildingsSetup() {
 	{nullptr, nullptr},
     };
 
+    static_assert(std::size(scriptOpcodesExecuteBuildings) - 1 == detail::emcFunctionCount(script_BUILD));
     _opcodesExecute = scriptOpcodesExecuteBuildings;
 #undef OPCODE
 }
@@ -344,6 +350,7 @@ void EmcFileBase::opcodesUnitsSetup() {
 	{nullptr, nullptr},
     };
 
+    static_assert(std::size(scriptOpcodesExecuteUnits) - 1 == detail::emcFunctionCount(script_UNIT));
     _opcodesExecute = scriptOpcodesExecuteUnits;
 #undef OPCODE
 }
@@ -370,6 +377,7 @@ void EmcFileBase::opcodesHousesSetup() {
 	{nullptr, nullptr},
     };
 
+    static_assert(std::size(scriptOpcodesExecuteHouses) - 1 == detail::emcFunctionCount(script_TEAM));
     _opcodesExecute = scriptOpcodesExecuteHouses;
 #undef OPCODE
 }
