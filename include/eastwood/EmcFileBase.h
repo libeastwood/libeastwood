@@ -24,6 +24,7 @@
 #include <string>
 #include <vector>
 
+#include "eastwood/EmcScript.h"
 #include "eastwood/IStream.h"
 #include "eastwood/OStream.h"
 
@@ -42,13 +43,6 @@ struct _Opcode {
 struct labelPosition {
     uint16_t _scriptPos;
     std::string _name;
-};
-
-enum script_t {
-    script_INVALID = -1,
-    script_BUILD = 0,
-    script_UNIT,
-    script_TEAM
 };
 
 static const char emcHeader[] = { 0x46,0x4F,0x52,0x4D,0x00,0x00,0x00,0x00,0x45,0x4D,0x43,0x32,0x4F,0x52,0x44,0x52 };

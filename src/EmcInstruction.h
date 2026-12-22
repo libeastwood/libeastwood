@@ -1,9 +1,34 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "eastwood/EmcScript.h"
+
+#include <cstddef>
 #include <cstdint>
 
 namespace eastwood::detail {
+
+// ORDR length selects a function table. Keep these in sync with the
+// object and execute tables via static assertions in EmcFileBase.cpp.
+constexpr script_t emcScriptType(std::size_t entries) noexcept
+{
+    switch (entries) {
+    case 6:  return script_TEAM;
+    case 19: return script_BUILD;
+    case 27: return script_UNIT;
+    default: return script_INVALID;
+    }
+}
+
+constexpr std::size_t emcFunctionCount(script_t type) noexcept
+{
+    switch (type) {
+    case script_TEAM:  return 15;
+    case script_BUILD: return 25;
+    case script_UNIT:  return 64;
+    default: return 0;
+    }
+}
 
 // Both consumers must advance by exactly the same number of words. A compact
 // jump takes precedence over both operand flags, then comes the byte flag.

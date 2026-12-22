@@ -59,6 +59,10 @@ Implemented and checked, retaining the original ABI where possible:
 * [x] EMC bytecode interpreter with nested calls, local variables, parameters,
   arithmetic and host callbacks. The VM and disassembler share instruction
   decoding. Tests cover stack and execution limits and assembly round trips.
+* [x] Pause EMC execution at host calls and resume with the same instruction
+  budget. Preserve all 104 function slots across assembly round trips.
+  Compare unit, building and team dispatch, delay and selected queries with
+  OpenDUNE using controlled state. Keep synthetic fixtures in the test suite.
 * [x] Expand doc/using-libeastwood.md with C++, Python and C API guidance
   and executable consumer examples.
 
@@ -66,8 +70,9 @@ Further optional enhancements (not implied by the initial implementation):
 
 * Compare OPL2 rhythm synthesis with independent hardware captures.
   Direct register tests cover the MIDI mapping on the built-in emulator.
-* Verify unit, building and team callbacks against actual game behavior.
-  Engine state and scheduling remain the responsibility of the host.
+* Verify state-changing EMC callbacks and scheduling in a live game host.
+  The interpreter checks dispatch and stack access. The host supplies game
+  state, timing, side effects and decisions to stop or replace a script.
 * Replace Doon Lunacy's internal seed generator with the optional GPL add-on
   after confirming the downstream project accepts its license and ABI.
 * Qualify MSVC once the required C++26 library features are available on

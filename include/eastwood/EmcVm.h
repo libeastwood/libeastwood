@@ -3,10 +3,14 @@
 
 // SPDX-License-Identifier: GPL-3.0-or-later
 // EMC engine bytecode support (the pre-existing EMC tools use GPL-3+).
+#include "eastwood/EmcScript.h"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -29,15 +33,41 @@ class EmcVm {
 public:
     explicit EmcVm(std::span<const uint8_t> file);
     [[nodiscard]] std::size_t entryCount() const noexcept { return entries_.size(); }
+    [[nodiscard]] script_t type() const noexcept;
     [[nodiscard]] EmcVmState run(
         std::size_t entry = 0, std::size_t instructionBudget = 100000,
         const EmcVmExecute& onExecute = {}) const;
 
 private:
+    friend class EmcVmSession;
+    struct Execution;
     void checkTarget(std::size_t pc) const;
     std::vector<uint16_t> entries_;
     std::vector<uint16_t> code_;
     std::vector<uint8_t> boundary_;
+};
+
+// Runs until an execute instruction needs an answer or the script ends.
+// The session owns its program and keeps one budget across all resume calls.
+class EmcVmSession {
+public:
+    explicit EmcVmSession(EmcVm program, std::size_t entry = 0,
+                          std::size_t instructionBudget = 100000);
+    ~EmcVmSession();
+    EmcVmSession(EmcVmSession&&) noexcept;
+    EmcVmSession& operator=(EmcVmSession&&) noexcept;
+
+    [[nodiscard]] script_t type() const noexcept { return program_.type(); }
+    [[nodiscard]] const EmcVmState& state() const;
+    // An empty optional means there is no pending call. Slot zero is valid.
+    [[nodiscard]] std::optional<uint16_t> function() const noexcept;
+    // One-based peek from the top, limited to the current frame.
+    [[nodiscard]] uint16_t argument(std::size_t position) const;
+    void resume(uint16_t result);
+
+private:
+    EmcVm program_;
+    std::unique_ptr<EmcVm::Execution> execution_;
 };
 
 } // namespace eastwood

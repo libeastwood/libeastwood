@@ -26,6 +26,7 @@
 #include <limits>
 
 #include "eastwood/StdDef.h"
+#include "EmcInstruction.h"
 
 #include "eastwood/EmcFileBase.h"
 #include "eastwood/EmcFileAssemble.h"
@@ -380,7 +381,13 @@ void EmcFileAssemble::o_spsub() {
 
 void EmcFileAssemble::o_execute()
 {
-    const auto opcode = scriptOpcodeFind(_currentLine, _opcodesExecute);
+    auto opcode = scriptOpcodeFind(_currentLine, _opcodesExecute);
+    if (opcode == 0xffff && !_currentLine.empty() &&
+        _currentLine.front() >= '0' && _currentLine.front() <= '9') {
+        const auto slot = numericOperand(_currentLine);
+        if (slot < detail::emcFunctionCount(_scriptType))
+            opcode = slot;
+    }
     if (opcode == 0xffff)
         throw FileException(LOG_ERROR, "EmcFileAssemble", "Unknown EMC operation: " + _currentLine);
     writeByteOperand(_scriptPtr, _opcode, opcode);

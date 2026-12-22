@@ -5,6 +5,7 @@
 
 #include <cstring>
 #include <stdexcept>
+#include <utility>
 
 namespace eastwood {
 namespace {
@@ -93,6 +94,13 @@ public:
     {
         requireSpace(1);
         values.push_back(value);
+    }
+
+    uint16_t argument(std::size_t position) const
+    {
+        if (!position || position > values.size() - base())
+            throw std::out_of_range("EMC argument outside current frame");
+        return values[values.size() - position];
     }
 
     uint16_t pop()
@@ -216,24 +224,47 @@ void EmcVm::checkTarget(std::size_t pc) const
         throw std::invalid_argument("EMC target not on an instruction boundary");
 }
 
-EmcVmState EmcVm::run(std::size_t entry, std::size_t limit,
-                      const EmcVmExecute& callback) const
+script_t EmcVm::type() const noexcept
 {
-    if (entry >= entries_.size())
-        throw std::out_of_range("EMC entry index out of range");
-    if (!limit)
-        throw std::invalid_argument("EMC instruction budget must be nonzero");
-    EmcVmState state;
-    Stack stack(state.stack);
-    std::size_t pc = entries_[entry];
-    std::size_t executed = 0;
+    return detail::emcScriptType(entries_.size());
+}
 
-    while (pc < code_.size()) {
+struct EmcVm::Execution {
+    EmcVmState state;
+    Stack stack{state.stack};
+    std::size_t pc;
+    std::size_t limit;
+    std::optional<uint16_t> pending;
+
+    Execution(const EmcVm& program, std::size_t entry, std::size_t budget)
+        : limit(budget)
+    {
+        if (entry >= program.entries_.size())
+            throw std::out_of_range("EMC entry index out of range");
+        pc = program.entries_[entry];
+        if (!limit)
+            throw std::invalid_argument("EMC instruction budget must be nonzero");
+    }
+
+    // Stack refers to state.stack. Keep both at a stable address.
+    Execution(const Execution&) = delete;
+    Execution& operator=(const Execution&) = delete;
+
+    // A null handler requests suspension. run() always supplies its callback,
+    // including the empty callback which rejects game instructions.
+    void advance(const EmcVm& program, const EmcVmExecute* callback);
+};
+
+void EmcVm::Execution::advance(const EmcVm& program, const EmcVmExecute* callback)
+{
+    const auto& code = program.code_;
+    auto executed = state.executed;
+    while (pc < code.size()) {
         if (executed >= limit)
             throw std::length_error("EMC instruction budget exceeded");
         state.executed = ++executed;
-        const detail::EmcInstruction instruction{code_[pc++]};
-        const auto argument = instruction.value(instruction.hasWord() ? code_[pc++] : 0);
+        const detail::EmcInstruction instruction{code[pc++]};
+        const auto argument = instruction.value(instruction.hasWord() ? code[pc++] : 0);
         const auto opcode = instruction.opcode();
         switch (opcode) {
         case 0: pc = argument; break;
@@ -263,7 +294,7 @@ EmcVmState EmcVm::run(std::size_t entry, std::size_t limit,
             } else {
                 // Standalone entry points use popret (Return) to finish.
                 state.returnValue = stack.pop();
-                return state;
+                return;
             }
             break;
         case 10: case 11: {
@@ -274,13 +305,21 @@ EmcVmState EmcVm::run(std::size_t entry, std::size_t limit,
         // EMC's stack pointer grows down, the operand vector grows up.
         case 12: stack.discard(argument); break;
         case 13: stack.reserveSlots(argument); break;
-        case 14:
-            if (!callback)
+        case 14: {
+            const auto slot = static_cast<uint16_t>(argument & 0xff);
+            if (!callback) {
+                if (slot >= detail::emcFunctionCount(program.type()))
+                    throw std::invalid_argument("Invalid EMC function for script type");
+                pending = slot;
+                return;
+            }
+            if (!*callback)
                 throw std::invalid_argument("EMC game callback not installed");
-            callback(argument & 0xff, state);
+            (*callback)(slot, state);
             stack.validate();
             state.executed = executed;
             break;
+        }
         case 15:
             if (!stack.pop()) pc = argument & 0x7fff;
             break;
@@ -303,7 +342,7 @@ EmcVmState EmcVm::run(std::size_t entry, std::size_t limit,
         case 18: // Return from a subroutine with a stacked word address.
             state.returnValue = stack.pop();
             pc = stack.pop();
-            checkTarget(pc);
+            program.checkTarget(pc);
             break;
         default:
             throw std::invalid_argument("Unsupported EMC virtual-machine opcode");
@@ -311,7 +350,55 @@ EmcVmState EmcVm::run(std::size_t entry, std::size_t limit,
     }
     if (stack.inCall())
         throw std::invalid_argument("EMC call fell through without returning");
-    return state;
+}
+
+EmcVmState EmcVm::run(std::size_t entry, std::size_t limit,
+                      const EmcVmExecute& callback) const
+{
+    Execution execution(*this, entry, limit);
+    execution.advance(*this, &callback);
+    return std::move(execution.state);
+}
+
+EmcVmSession::EmcVmSession(EmcVm program, std::size_t entry, std::size_t budget)
+    : program_(std::move(program)),
+      execution_(std::make_unique<EmcVm::Execution>(program_, entry, budget))
+{
+    if (type() == script_INVALID)
+        throw std::invalid_argument("Unknown EMC script type");
+    execution_->advance(program_, nullptr);
+}
+
+EmcVmSession::~EmcVmSession() = default;
+EmcVmSession::EmcVmSession(EmcVmSession&&) noexcept = default;
+EmcVmSession& EmcVmSession::operator=(EmcVmSession&&) noexcept = default;
+
+const EmcVmState& EmcVmSession::state() const
+{
+    if (!execution_)
+        throw std::logic_error("Moved-from EMC session");
+    return execution_->state;
+}
+
+std::optional<uint16_t> EmcVmSession::function() const noexcept
+{
+    return execution_ ? execution_->pending : std::nullopt;
+}
+
+uint16_t EmcVmSession::argument(std::size_t position) const
+{
+    if (!function())
+        throw std::logic_error("No pending EMC function");
+    return execution_->stack.argument(position);
+}
+
+void EmcVmSession::resume(uint16_t result)
+{
+    if (!function())
+        throw std::logic_error("No pending EMC function");
+    execution_->pending.reset();
+    execution_->state.returnValue = result;
+    execution_->advance(program_, nullptr);
 }
 
 } // namespace eastwood
