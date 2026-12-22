@@ -10,6 +10,7 @@
 
 namespace eastwood {
 std::vector<uint8_t> encodeFormat80ScalarReference(std::span<const uint8_t>);
+std::vector<uint8_t> encodeFormat80Unpruned(std::span<const uint8_t>);
 }
 
 using Fn = std::vector<uint8_t> (*)(std::span<const uint8_t>);
@@ -50,10 +51,12 @@ int main()
                 mode == 2 ? static_cast<uint8_t>(i / 32) :
                 mode == 3 ? static_cast<uint8_t>(rng()) :
                             static_cast<uint8_t>(i % 256);
-        if (eastwood::encodeFormat80(input) !=
-            eastwood::encodeFormat80ScalarReference(input))
+        const auto pruned = eastwood::encodeFormat80(input);
+        if (pruned != eastwood::encodeFormat80ScalarReference(input) ||
+            pruned != eastwood::encodeFormat80Unpruned(input))
             std::abort();
         measure(pattern, "scalar", input, eastwood::encodeFormat80ScalarReference);
-        measure(pattern, "dispatch", input, eastwood::encodeFormat80);
+        measure(pattern, "unpruned", input, eastwood::encodeFormat80Unpruned);
+        measure(pattern, "pruned", input, eastwood::encodeFormat80);
     }
 }
