@@ -248,6 +248,17 @@ jobs:
       - name: Run the native ARM64 tests
         run: ctest --test-dir build-arm64 --output-on-failure --no-tests=error
 
+      - name: Benchmark MMPX NEON against original MMPX on ARM64
+        run: |
+          # Native AArch64 GCC14, both kernels with identical optimization.
+          # The benchmark itself verifies byte-exact 2x output first.
+          g++-14 -std=gnu++26 -O3 -Wall -Wextra -Iinclude \
+            test/mmpx_benchmark.cpp test/mmpx_scalar_reference.cpp \
+            src/scaler/mmpx.cpp src/Palette.cpp -o /tmp/eastwood-mmpx-arm64-benchmark
+          printf '%s\n' '### Native ARM64 MMPX scalar vs NEON, synthetic images' '```text' >> "$GITHUB_STEP_SUMMARY"
+          /tmp/eastwood-mmpx-arm64-benchmark | tee -a "$GITHUB_STEP_SUMMARY"
+          printf '%s\n' '```' >> "$GITHUB_STEP_SUMMARY"
+
   cpuinfo:
     name: GNU++26 PCM SIMD with DrakXtools cpuinfo
     runs-on: ubuntu-24.04
