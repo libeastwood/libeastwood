@@ -97,6 +97,21 @@ int main()
     using eastwood::mmpx::FlatBackend;
     if (eastwood::mmpx::selectedFlatBackend() != FlatBackend::neon)
         std::abort();
+    // Exact row-end boundaries: no allocation padding is needed because
+    // the halo check is stricter than the NEON load's [x,x+block) range.
+    std::array<uint8_t, 96> edgeAbove{}, edgeCenter{}, edgeBelow{};
+    edgeAbove.fill(0x52);
+    edgeCenter.fill(0x52);
+    edgeBelow.fill(0x52);
+    const auto edgeBlock = [&](int x) {
+        return eastwood::mmpx::flatBlock(
+            edgeAbove.data(), edgeCenter.data(), edgeBelow.data(),
+            x, 96, 0x52, FlatBackend::neon);
+    };
+    if (edgeBlock(0) != 0 || edgeBlock(79) != 16 ||
+        edgeBlock(80) != 8 || edgeBlock(88) != 0)
+        std::abort();
+
     for (int x = 1; x <= 31; ++x) {
         std::array<uint8_t, 96> above{}, center{}, below{};
         above.fill(0x52);
