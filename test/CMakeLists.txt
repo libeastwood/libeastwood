@@ -147,7 +147,7 @@ add_executable(eastwood-format80-simd-test format80_simd_test.cpp format80_scala
 target_link_libraries(eastwood-format80-simd-test PRIVATE eastwood)
 add_test(NAME format80-byteexact COMMAND eastwood-format80-simd-test)
 if(LIBEASTWOOD_BUILD_BENCHMARKS)
-  add_executable(eastwood-format80-benchmark format80_benchmark.cpp format80_scalar_reference.cpp)
+  add_executable(eastwood-format80-benchmark format80_benchmark.cpp format80_scalar_reference.cpp format80_unpruned_reference.cpp)
   target_link_libraries(eastwood-format80-benchmark PRIVATE eastwood)
 endif()
 
