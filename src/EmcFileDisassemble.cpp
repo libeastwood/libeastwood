@@ -20,6 +20,7 @@
 
 #include <iostream>
 #include <iomanip>
+#include <iterator>
 #include <span>
 #include <cstring>
 #include <limits>
@@ -30,6 +31,7 @@
 #include "eastwood/EmcFileDisassemble.h"
 
 #include "eastwood/Exception.h"
+#include "EmcInstruction.h"
 
 namespace eastwood {
 
@@ -48,6 +50,13 @@ uint16_t takeInstructionWord(std::span<const uint8_t> &bytes)
     const auto value = static_cast<uint16_t>((uint16_t{bytes[0]} << 8) | bytes[1]);
     bytes = bytes.subspan(2);
     return value;
+}
+
+const _Opcode& checkedOpcode(const _Opcode* table, uint16_t index)
+{
+    for (unsigned i = 0; table[i].description; ++i)
+        if (i == index) return table[i];
+    throw FileException(LOG_ERROR, "EmcFileDisassemble", "Invalid EMC operation");
 }
 
 } // namespace
@@ -171,6 +180,7 @@ bool EmcFileDisassemble::execute() {
         return false;
 
     // Map out all labels
+    _scriptLabels.clear();
     _modePreProcess = true;
     if(!scriptDisassemble())
 	return false;
@@ -185,15 +195,12 @@ bool EmcFileDisassemble::execute() {
 
 bool EmcFileDisassemble::scriptDisassemble()
 {
-    _stackCount = 0xF;
+    _scriptLastPush = 0;
     _scriptPos = 0;
     _scriptPtr = reinterpret_cast<uint16_t *>(_scriptStart);
     _scriptPtrEnd = reinterpret_cast<uint16_t *>(_scriptStart + _scriptSize);
     std::span<const uint8_t> remaining(_scriptStart, _scriptSize);
 
-    constexpr uint16_t jumpFlag = 0x8000;
-    constexpr uint16_t byteOperandFlag = 0x4000;
-    constexpr uint16_t wordOperandFlag = 0x2000;
     while (!remaining.empty()) {
         if (!_modePreProcess) {
             scriptNextStart();
@@ -201,24 +208,15 @@ bool EmcFileDisassemble::scriptDisassemble()
                 _outputStream << "l" << _scriptPos << ":" << std::endl;
         }
 
-        _scriptDataNext = 0;
-        _scriptData = takeInstructionWord(remaining);
-        ++_scriptPos;
-        _opcodeCurrent = (_scriptData >> 8) & 0x1F;
-
-        if (_scriptData & jumpFlag) {
-            _opcodeCurrent = 0;
-            _scriptData &= 0x7FFF;
-        } else if (_scriptData & byteOperandFlag) {
-            _scriptData &= 0xFF;
-        } else if (_scriptData & wordOperandFlag) {
-            _scriptDataNext = takeInstructionWord(remaining);
-            ++_scriptPos;
-        }
+        const detail::EmcInstruction instruction{takeInstructionWord(remaining)};
+        _opcodeCurrent = instruction.opcode();
+        _scriptDataNext = instruction.hasWord() ? takeInstructionWord(remaining) : 0;
+        _scriptData = instruction.operand(_scriptDataNext);
+        _scriptPos += instruction.hasWord() ? 2 : 1;
 
         // Keep the inherited cursor up to date for opcode handlers.
         _scriptPtr = reinterpret_cast<uint16_t *>(_scriptStart + (_scriptSize - remaining.size()));
-        const auto &opcode = _opcodes[_opcodeCurrent];
+        const auto &opcode = checkedOpcode(_opcodes, _opcodeCurrent);
         if (!_modePreProcess)
             _outputStream << std::setw(20) << std::left << opcode.description;
         dispatchOpcode(opcode.function);
@@ -245,168 +243,54 @@ void EmcFileDisassemble::o_goto() {
     }
 }
 
-void EmcFileDisassemble::o_setreturn() {
-    if(_scriptDataNext)
-	dataPrint(_scriptDataNext);
-    else
-	dataPrint(_scriptData);
-}
+void EmcFileDisassemble::o_setreturn() { dataPrint(_scriptData); }
+void EmcFileDisassemble::o_pushOp() { dataPrint(_scriptData); }
 
-void EmcFileDisassemble::o_pushOp() {
-    uint16_t data = _scriptData;
-    if(_scriptData == 0) {
-	data = _scriptDataNext;
-	_stackCount--;
-    }
-    if(_scriptData == 1) {
-	_stackCount--;
-	_stackCount--;
-    }
-
-    dataPrint(data);
-}
-
-void EmcFileDisassemble::o_push() {
-    _stackCount--;
-
-    if(_scriptDataNext) {
-	_scriptLastPush = _scriptDataNext;
-	dataPrint(_scriptDataNext);
-    } else {
-	_scriptLastPush = _scriptData;
-	dataPrint(_scriptData);
-    }
-}
-
-void EmcFileDisassemble::o_pushWord() {
-    o_push();
-}
-
-void EmcFileDisassemble::o_pushreg() {
-    _stackCount--;
-
-    if(_scriptDataNext)
-	dataPrint(_scriptDataNext);
-    else
-	dataPrint(_scriptData);
-}
-
-void EmcFileDisassemble::o_pushframeMinArg() {
-    _stackCount--,
-    _stackCount--;
-    if(_scriptDataNext)
-	dataPrint(_scriptDataNext);
-    else
-	dataPrint(_scriptData);
-}
-
-void EmcFileDisassemble::o_pushframePluArg() {
-    _stackCount--,
-    _stackCount--;
-    if(_scriptDataNext)
-	dataPrint(_scriptDataNext);
-    else
-	dataPrint(_scriptData);
-}
-
-void EmcFileDisassemble::o_popret() {
-    if(_scriptData == 1) {
-	if(!_modePreProcess)
-	    _outputStream << " (Return)";
-	return;
-
-    } else 
-	_stackCount++;
-
-    _stackCount++;
-}
-
-void EmcFileDisassemble::o_popreg() {
-    _stackCount++;
-
-    if(_scriptDataNext)
-	dataPrint(_scriptDataNext);
-    else
-	dataPrint(_scriptData);
-}
-
-void EmcFileDisassemble::o_popframeMinArg() {
-    _stackCount++,
-    _stackCount++;
-    if(_scriptDataNext)
-	dataPrint(_scriptDataNext);
-    else
-	dataPrint(_scriptData);
-}
-
-void EmcFileDisassemble::o_popframePluArg() {
-    _stackCount++,
-    _stackCount++;
-    if(_scriptDataNext)
-	dataPrint(_scriptDataNext);
-    else
-	dataPrint(_scriptData);
-}
-
-void EmcFileDisassemble::o_spadd() {
-    dataPrint(_scriptData);
-    _stackCount += (_scriptData & 0xF);
-}
-
-void EmcFileDisassemble::o_spsub() {
-    dataPrint(_scriptData);
-    _stackCount -= (_scriptData & 0xF);
-}
-
-void EmcFileDisassemble::o_execute() {
-
-    if(!_modePreProcess)
-	_outputStream << std::left << _opcodesExecute[ _scriptData ].description << " ";
-
-    dispatchOpcode(_opcodesExecute[ _scriptData ].function);
-}
-
-void EmcFileDisassemble::o_ifnotgoto() {
-    size_t labelPos;
-
-    if(_scriptDataNext) {
-	labelPos = scriptLabel(_scriptDataNext & 0x7FFF);
-
-	if(_modePreProcess)  {
-	    if(labelPos == static_cast<size_t>(-1))
-		scriptLabelAdd("", _scriptDataNext & 0x7FFF);
-
-	} else {
-	    if(labelPos == static_cast<size_t>(-1))
-		dataPrint(_scriptDataNext & 0x7FFF);
-	    else
-		_outputStream << "l" << _scriptLabels[labelPos]._scriptPos;
-	}
-
-    } else {
-	labelPos = scriptLabel(_scriptData);
-
-	if(_modePreProcess) {
-	    if(labelPos == static_cast<size_t>(-1))
-		scriptLabelAdd("", _scriptData);
-	} else {
-	    if(labelPos == static_cast<size_t>(-1))
-		dataPrint(_scriptData);
-	    else
-		_outputStream << "l" << _scriptLabels[labelPos]._scriptPos;
-	}
-    }
-}
-
-void EmcFileDisassemble::o_negate() {
+void EmcFileDisassemble::o_push()
+{
+    _scriptLastPush = _scriptData;
     dataPrint(_scriptData);
 }
 
-void EmcFileDisassemble::o_evaluate() {
-    if(!_modePreProcess)
-	_outputStream << _opcodesEvaluate[ _scriptData ].description;
+void EmcFileDisassemble::o_pushWord() { o_push(); }
+void EmcFileDisassemble::o_pushreg() { dataPrint(_scriptData); }
+void EmcFileDisassemble::o_pushframeMinArg() { dataPrint(_scriptData); }
+void EmcFileDisassemble::o_pushframePluArg() { dataPrint(_scriptData); }
 
-    dispatchOpcode(_opcodesEvaluate[ _scriptData ].function);
+void EmcFileDisassemble::o_popret()
+{
+    if (_scriptData > 1)
+        throw FileException(LOG_ERROR, "EmcFileDisassemble", "Invalid EMC popret mode");
+    if (_scriptData == 1 && !_modePreProcess)
+        _outputStream << " (Return)";
+}
+
+void EmcFileDisassemble::o_popreg() { dataPrint(_scriptData); }
+void EmcFileDisassemble::o_popframeMinArg() { dataPrint(_scriptData); }
+void EmcFileDisassemble::o_popframePluArg() { dataPrint(_scriptData); }
+void EmcFileDisassemble::o_spadd() { dataPrint(_scriptData); }
+void EmcFileDisassemble::o_spsub() { dataPrint(_scriptData); }
+
+void EmcFileDisassemble::o_execute()
+{
+    const auto& op = checkedOpcode(_opcodesExecute, _scriptData);
+    if (!_modePreProcess) _outputStream << std::left << op.description << " ";
+    dispatchOpcode(op.function);
+}
+
+void EmcFileDisassemble::o_ifnotgoto()
+{
+    _scriptData &= 0x7fff;
+    o_goto();
+}
+
+void EmcFileDisassemble::o_negate() { dataPrint(_scriptData); }
+
+void EmcFileDisassemble::o_evaluate()
+{
+    const auto& op = checkedOpcode(_opcodesEvaluate, _scriptData);
+    if (!_modePreProcess) _outputStream << op.description;
+    dispatchOpcode(op.function);
 }
 
 void EmcFileDisassemble::o_return() {
@@ -440,7 +324,8 @@ void EmcFileDisassemble::o_execute_Unit_GetDetail() {
 	    "CanTurretRotates",
 	    "CheckIfHuman"
 	};
-	_outputStream << "(" << nameUnitDetails[_scriptLastPush] << ")";
+        if (_scriptLastPush < std::size(nameUnitDetails))
+            _outputStream << "(" << nameUnitDetails[_scriptLastPush] << ")";
     }
 }
 

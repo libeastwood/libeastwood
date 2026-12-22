@@ -7,6 +7,7 @@ SET( LIBEASTWOOD_SRCS
   AudFile.cpp
   #  ArchiveManager.cpp
   #BlowFish.cpp
+  EmcVm.cpp
   BmpFile.cpp
   CApi.cpp
   CpsFile.cpp
@@ -40,6 +41,7 @@ SET( LIBEASTWOOD_SRCS
   WsaFile.cpp
   #WsKey.cpp
   XmiFile.cpp
+  XmidiOpl.cpp
   adl/adlibemu.c
   adl/analopl.cpp
   adl/diskopl.cpp
@@ -69,10 +71,11 @@ TARGET_INCLUDE_DIRECTORIES(eastwood PUBLIC
 
 IF (BUILD_STATIC_LIBS)
   ADD_LIBRARY( eastwood-static STATIC ${LIBEASTWOOD_SRCS} )
+  target_link_libraries(eastwood-static PRIVATE Threads::Threads)
   SET_TARGET_PROPERTIES(eastwood-static PROPERTIES OUTPUT_NAME eastwood CLEAN_DIRECT_OUTPUT 1)
 ENDIF(BUILD_STATIC_LIBS)
 
-TARGET_LINK_LIBRARIES( eastwood PRIVATE ${LIBSAMPLERATE_LINK_LIBRARIES} )
+TARGET_LINK_LIBRARIES( eastwood PRIVATE ${LIBSAMPLERATE_LINK_LIBRARIES} Threads::Threads )
 IF(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   TARGET_LINK_OPTIONS(eastwood PRIVATE "LINKER:-z,defs")
 ENDIF()

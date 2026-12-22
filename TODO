@@ -29,14 +29,40 @@ At release time:
 * Tag the tested commit and publish the selected artifacts with the 1.0.0
   notes. Do not add external game data from downstream smoke tests.
 
-Later work
-==========
+Post-1.0.0 development
+======================
 
-* Read BMP files; expand encoders and bindings where consumers need them.
-* Continue targeted RAII, error handling and API documentation work while
-  preserving supported behavior. Add examples where current ones fall short.
-* Improve logging and qualify additional toolchains, such as Clang or MSVC.
-* Evaluate a C API and moving the Doon Lunacy seed generator into the library.
-* Add MIDI sound effects and direct XMIDI playback through OPL.
-* Reuse the existing EMC assembler/disassembler base in an interpreter where
-  it makes sense; the shared assembler/disassembler base already exists.
+Implemented and checked, retaining the original ABI where possible:
+
+* [x] BMP reading and Python binding: 8-bit indexed/RGB24 import, robust
+  validation and C++/Python regression coverage (PR #233).
+* [x] Targeted error-handling and RAII repair: safe exception formatting and
+  null locations, with regression tests (PR #232).
+* [x] Logging portability and additional compiler qualification: standard
+  C++26 variadic macros and Clang 18 Linux CI (PR #234).
+* [x] Initial stable C encoder interface: Format2/40/80, versioned API,
+  error codes and explicit buffer ownership.
+* [x] Port historical seeded Dune II map generation as a separately
+  GPL-2.0+-licensed, optional library without an SDL dependency. Check full
+  tile hashes and reentrant calls.
+* [x] Offline MIDI/XMIDI synthesis with nine OPL2 voices, user-supplied
+  patches for 128 programs and 128 percussion notes, Python PCM16LE
+  output and direct WAV export from the CLI.
+* [x] EMC bytecode interpreter with nested calls, local variables, parameters,
+  arithmetic and host callbacks. The VM and disassembler share instruction
+  decoding. Tests cover stack and execution limits and assembly round trips.
+* [x] Expand doc/using-libeastwood.md with C++, Python and C API guidance
+  and executable consumer examples.
+
+Further optional enhancements (not implied by the initial implementation):
+
+* Import and verify specific Westwood/General MIDI banks from user data.
+  Add real-time audio output for consumers that need it.
+* Verify unit, building and team callbacks against actual game behavior.
+  Engine state and scheduling remain the responsibility of the host.
+* Replace Doon Lunacy's internal seed generator with the optional GPL add-on
+  after confirming the downstream project accepts its license and ABI.
+* Qualify MSVC once the required C++26 library features are available on
+  its supported Windows toolchain; Clang and UCRT64 GCC are already tested.
+* Continue ongoing RAII audits, fuzzing, performance tuning and additional
+  file formats as consumer demand identifies concrete gaps.

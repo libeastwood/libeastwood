@@ -578,12 +578,18 @@ class XmiOptionParser(SubOptionParser):
         self.add_option("-n", "--count", action="store_true", help="print the number of tracks")
         self.add_option("-i", "--index", type="int", help="select a zero-based track (default: 0)")
 
+        self.add_option("--opl", action="store_true", help="render through OPL2 to mono PCM16 WAV")
+        self.add_option("--sample-rate", type="int", metavar="HZ", help="OPL2 rate in Hz (default 44100)")
+        self.add_option("--max-duration", type="int", metavar="SECONDS", help="OPL2 duration limit (1 to 300 seconds)")
+
     def process(self):
         super().process()
         if not self.options.xmifile or self.args:
             self.error("specify one XMI source file")
-        if self.options.count and (self.options.output or self.options.index is not None):
-            self.error("--count cannot be combined with --index or --output")
+        if self.options.count and (self.options.output or self.options.index is not None or self.options.opl):
+            self.error("--count cannot be combined with --index, --output or --opl")
+        if not self.options.opl and (self.options.sample_rate is not None or self.options.max_duration is not None):
+            self.error("--sample-rate and --max-duration require --opl")
         if not self.options.count and not self.options.output:
             self.error("XMI conversion requires --output")
 
@@ -601,11 +607,31 @@ class XmiOptionParser(SubOptionParser):
             return
         index = 0 if self.options.index is None else self.options.index
         try:
-            midi = xmi.saveMIDI(index)
-        except IndexError as error:
+            if self.options.opl:
+                rate = 44100 if self.options.sample_rate is None else self.options.sample_rate
+                limit = 300 if self.options.max_duration is None else self.options.max_duration
+                data = xmi.renderOpl(index, rate, limit)
+            else:
+                data = xmi.saveMIDI(index)
+        except (IndexError, OverflowError) as error:
             self.error(str(error))
-        with open(self.options.output, "wb") as output:
-            output.write(midi)
+
+        # Finish validation and rendering before opening an existing output.
+        if self.options.opl:
+            import wave
+            if sys.byteorder == "big":
+                # wave accepts native-endian samples. renderOpl returns PCM16LE.
+                from array import array
+                data = array("h", data)
+                data.byteswap()
+            with wave.open(self.options.output, "wb") as output:
+                output.setnchannels(1)
+                output.setsampwidth(2)
+                output.setframerate(rate)
+                output.writeframes(data)
+        else:
+            with open(self.options.output, "wb") as output:
+                output.write(data)
 
 
 def main(argv=None):
@@ -635,7 +661,7 @@ def main(argv=None):
             help="Options for EMC files")
     parser.add_option("--string", dest="string", action="store_true", default=False,
             help="Options for string files")
-    parser.add_option("--xmi", action="store_true", help="Count XMI tracks or convert one to MIDI")
+    parser.add_option("--xmi", action="store_true", help="Count XMI tracks or export one as MIDI or OPL2 WAV")
     parser.add_option("--aud", action="store_true", help="Convert a Westwood AUD file to WAV")
     parser.add_option("--voc", dest="voc", action="store_true", default=False,
             help="Options for VOC files")

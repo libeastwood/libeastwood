@@ -1,5 +1,6 @@
 #include "pyxmifile.h"
 
+#include <cstring>
 #include <memory>
 #include <string>
 #include <vector>
@@ -7,6 +8,7 @@
 
 #include "eastwood/Exception.h"
 #include "eastwood/XmiFile.h"
+#include "eastwood/XmidiOpl.h"
 #include "pybuffer.h"
 #include "pyinputstream.h"
 
@@ -95,8 +97,94 @@ PyObject* xmiSaveMIDI(PyObject* object, PyObject* args)
     return PyBytes_FromStringAndSize(bytes.data(), static_cast<Py_ssize_t>(bytes.size()));
 }
 
+bool loadPatches(PyObject* mapping, std::array<eastwood::OplPatch, 128>& patches)
+{
+    if (mapping == Py_None) return true;
+    if (!PyDict_Check(mapping)) {
+        PyErr_SetString(PyExc_TypeError, "OPL patches must be a dict of integer keys and bytes");
+        return false;
+    }
+    Py_ssize_t pos = 0;
+    PyObject *key, *value;
+    while (PyDict_Next(mapping, &pos, &key, &value)) {
+        if (!PyLong_Check(key) || !PyBytes_Check(value)) {
+            PyErr_SetString(PyExc_TypeError, "Expected integer patch number and bytes data");
+            return false;
+        }
+        const auto number = PyLong_AsLong(key);
+        if (number == -1 && PyErr_Occurred()) return false;
+        if (number < 0 || number >= 128) {
+            PyErr_SetString(PyExc_ValueError, "Patch number must be between 0 and 127");
+            return false;
+        }
+        auto& registers = patches[static_cast<std::size_t>(number)].registers;
+        if (PyBytes_GET_SIZE(value) != static_cast<Py_ssize_t>(registers.size())) {
+            PyErr_SetString(PyExc_ValueError, "An OPL2 patch must contain exactly 11 bytes");
+            return false;
+        }
+        std::memcpy(registers.data(), PyBytes_AS_STRING(value), registers.size());
+    }
+    return true;
+}
+
+PyObject* xmiRenderOpl(PyObject* object, PyObject* args, PyObject* kwargs)
+{
+    static char trackName[] = "track";
+    static char rateName[] = "sampleRate";
+    static char durationName[] = "maxDurationSeconds";
+    static char programsName[] = "programs";
+    static char percussionName[] = "percussion";
+    static char* keywords[] = {trackName, rateName, durationName, programsName,
+                               percussionName, nullptr};
+    Py_ssize_t track = 0, rate = 44100, maxSeconds = 300;
+    PyObject *programs = Py_None, *percussion = Py_None;
+    if (!PyArg_ParseTupleAndKeywords(args, kwargs, "|nnn$OO:renderOpl", keywords,
+                                     &track, &rate, &maxSeconds, &programs, &percussion))
+        return nullptr;
+    const auto* tracks = xmiTracks(object);
+    if (!tracks) return nullptr;
+    if (track < 0 || static_cast<std::size_t>(track) >= tracks->size()) {
+        PyErr_SetString(PyExc_IndexError, "XMI track index out of range");
+        return nullptr;
+    }
+    if (rate < 8000 || rate > 96000 || maxSeconds < 1 || maxSeconds > 300) {
+        PyErr_SetString(PyExc_ValueError, "Unsupported MIDI output rate or duration cap");
+        return nullptr;
+    }
+    eastwood::OplBank bank;
+    if (!loadPatches(programs, bank.programs) || !loadPatches(percussion, bank.percussion))
+        return nullptr;
+    try {
+        const auto& midi = (*tracks)[static_cast<std::size_t>(track)];
+        const auto pcm = eastwood::renderMidiOpl(
+            {reinterpret_cast<const uint8_t*>(midi.data()), midi.size()}, bank,
+            static_cast<uint32_t>(rate), static_cast<uint32_t>(maxSeconds));
+        // Fill the only Python allocation directly, including on big-endian hosts.
+        auto* result = PyBytes_FromStringAndSize(nullptr, static_cast<Py_ssize_t>(pcm.size() * 2));
+        if (!result) return nullptr;
+        auto* bytes = PyBytes_AS_STRING(result);
+        for (std::size_t i = 0; i < pcm.size(); ++i) {
+            const auto value = static_cast<uint16_t>(pcm[i]);
+            bytes[2 * i] = static_cast<char>(value);
+            bytes[2 * i + 1] = static_cast<char>(value >> 8);
+        }
+        return result;
+    } catch (const std::invalid_argument& error) {
+        PyErr_SetString(PyExc_ValueError, error.what());
+    } catch (const std::length_error& error) {
+        PyErr_SetString(PyExc_ValueError, error.what());
+    } catch (...) {
+        translateXmiError();
+    }
+    return nullptr;
+}
+
 PyMethodDef xmiMethods[] = {
     {"saveMIDI", xmiSaveMIDI, METH_VARARGS, "saveMIDI([track=0]): return one standard MIDI file."},
+    {"renderOpl", (PyCFunction)(void(*)(void))xmiRenderOpl,
+     METH_VARARGS | METH_KEYWORDS,
+     "renderOpl(track=0, sampleRate=44100, maxDurationSeconds=300, *, programs=None, "
+     "percussion=None) returns PCM16LE. Patch dictionaries map 0..127 to 11 register bytes."},
     {nullptr, nullptr, 0, nullptr},
 };
 

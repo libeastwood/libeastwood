@@ -24,13 +24,20 @@
 
 #include <memory>
 #include <new>
+#include <mutex>
 
 namespace eastwood {
+namespace {
+// The C backend shares table ownership and a render accumulator between
+// chips. Synchronize those operations once per batch.
+std::mutex backendMutex;
+}
 
 CEmuopl::CEmuopl(int rate, bool bit16, bool usestereo)
   : use16bit(bit16), stereo(usestereo), opl{}, mixbuf0(nullptr), mixbuf1(nullptr),
     mixbufSamples(0)
 {
+  const std::lock_guard lock(backendMutex);
   using ChipOwner = std::unique_ptr<FM_OPL, decltype(&OPLDestroy)>;
   const auto createChip = [rate] {
     ChipOwner chip(OPLCreate(OPL_TYPE_YM3812, 3579545, rate), OPLDestroy);
@@ -51,6 +58,7 @@ CEmuopl::CEmuopl(int rate, bool bit16, bool usestereo)
 
 CEmuopl::~CEmuopl()
 {
+  const std::lock_guard lock(backendMutex);
   OPLDestroy(opl[0]);
   OPLDestroy(opl[1]);
   delete[] mixbuf0;
@@ -92,6 +100,7 @@ void CEmuopl::update(short *buf, int samples)
   if (samples <= 0 || (currType != TYPE_OPL2 && currType != TYPE_DUAL_OPL2))
     return;
 
+  const std::lock_guard lock(backendMutex);
   const auto frames = static_cast<std::size_t>(samples);
   if (currType == TYPE_OPL2 && use16bit) {
     YM3812UpdateOne(opl[0], buf, samples);

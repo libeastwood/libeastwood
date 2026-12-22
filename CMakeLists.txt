@@ -123,6 +123,7 @@ install(FILES "${LIBEASTWOOD_BINARY_DIR}/include/eastwood/Version.h"
 
 INSTALL( FILES ${LIBEASTWOOD_SOURCE_DIR}/cmake/modules/FindLibEastwood.cmake DESTINATION ${CMAKE_INSTALL_DATADIR}/cmake/Modules )
 
+find_package(Threads REQUIRED)
 ADD_SUBDIRECTORY( src )
 ADD_SUBDIRECTORY( include )
 
@@ -149,3 +150,15 @@ IF(LIBEASTWOOD_BUILD_PYTHON)
 ADD_SUBDIRECTORY( python )
 ENDIF(LIBEASTWOOD_BUILD_PYTHON)
 
+
+# Separate GPL-2.0-or-later Dune map generator add-on; not linked into LGPL core.
+option(LIBEASTWOOD_BUILD_GPL_DUNEMAP "Build separately GPL-licensed Dune II map add-on" OFF)
+if(LIBEASTWOOD_BUILD_GPL_DUNEMAP)
+  add_subdirectory(extras/dune-map)
+endif()
+
+# Small standalone API examples for library consumers. Default OFF.
+option(LIBEASTWOOD_BUILD_EXAMPLES "Build C++ consumer examples" OFF)
+if(LIBEASTWOOD_BUILD_EXAMPLES)
+  add_subdirectory(examples)
+endif()

@@ -18,7 +18,8 @@
  *  
  */
 
-#include <cstdlib>
+#include <charconv>
+#include <memory>
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -72,12 +73,19 @@ void writeInstruction(uint16_t *cursor, uint16_t opcode, uint16_t operands = 0)
 
 void writeByteOperand(uint16_t *cursor, uint16_t opcode, uint16_t value)
 {
+    if (value > 0xff)
+        throw FileException(LOG_ERROR, "EmcFileAssemble", "Invalid byte operand or operation");
     writeInstruction(cursor, opcode, static_cast<uint16_t>(0x4000 | value));
 }
 
 uint16_t numericOperand(const std::string &token)
 {
-    return static_cast<uint16_t>(std::atoi(token.c_str()));
+    int value = 0;
+    const auto end = token.data() + token.size();
+    const auto result = std::from_chars(token.data(), end, value);
+    if (result.ec != std::errc{} || result.ptr != end || value < -32768 || value > 65535)
+        throw FileException(LOG_ERROR, "EmcFileAssemble", "Invalid EMC operand: " + token);
+    return static_cast<uint16_t>(value);
 }
 
 uint16_t jumpTarget(std::size_t position, const std::string &label, bool sizingPass)
@@ -162,8 +170,10 @@ int EmcFileAssemble::scriptSectionCheck() {
 
 bool EmcFileAssemble::execute() {
 
-    _scriptBuffer = new uint8_t[0x100000];			// should be big enough :p
-    memset(reinterpret_cast<void*>(_scriptBuffer), 0, 0x100000);
+    delete[] _headerPointers;
+    _headerPointers = nullptr;
+    _scriptLabels.clear();
+    _modePreProcess = true;
 
     // Run the script assembler in pre process mode (find all jump locations)
     if(!scriptAssemble())
@@ -204,16 +214,24 @@ bool EmcFileAssemble::scriptAssemble() {
     _inputStream >> _currentLine;
     _lineCount++;
 
+    const auto previousCount = _pointerCount;
     opcodesSetup(_currentLine);
+    if (!_modePreProcess && previousCount != _pointerCount)
+        throw FileException(LOG_ERROR, "EmcFileAssemble", "EMC script type changed between passes");
 
-    // Prepare memory for scriptBuffer and headerPointers
-    _headerPointers = new uint16_t[_pointerCount];
+    // A two-word instruction can cross the DATA size limit by one word.
+    // Leave room for that word, then reject the oversized script below.
+    if (_modePreProcess) {
+        auto buffer = std::make_unique_for_overwrite<uint8_t[]>(
+            scriptDataOffset(_pointerCount) + 65536);
+        delete[] _scriptBuffer;
+        _scriptBuffer = buffer.release();
+    }
+    // One offset per object, including objects sharing the same script.
+    _headerPointers = new uint16_t[_pointerCount]{};
 
     // Set the script pointer to the script starting position (in buffer)
     _scriptPtr = reinterpret_cast<uint16_t*>(_scriptBuffer + scriptDataOffset(_pointerCount));
-
-    // Clear memory
-    memset(reinterpret_cast<void*>(_headerPointers), 0, _pointerCount * 2);
 
     // Loop until end of source file
     while(_inputStream && static_cast<std::streamoff>(_inputStream.tellg()) < lastOffset) {
@@ -272,7 +290,8 @@ bool EmcFileAssemble::scriptAssemble() {
 	// Execute opcode call
 	dispatchOpcode(_opcodes[_opcode].function);
 
-        ++_scriptPos;
+        if (++_scriptPos > std::numeric_limits<uint16_t>::max() / wordSize)
+            throw FileException(LOG_ERROR, "EmcFileAssemble", "EMC DATA is too large");
         _scriptPtr = nextInstructionWord(_scriptPtr);
     }
 
@@ -288,7 +307,13 @@ void EmcFileAssemble::o_goto()
     writeEmcWord(instructionBytes(_scriptPtr), static_cast<uint16_t>(0x8000 | target));
 }
 
-void EmcFileAssemble::o_setreturn() {
+void EmcFileAssemble::o_setreturn()
+{
+    // An omitted operand is the historical zero-value encoding.
+    if (_currentLine == "setreturn") return;
+    const auto value = numericOperand(_currentLine);
+    if (value > 127) return o_pushWord();
+    if (value) writeByteOperand(_scriptPtr, _opcode, value);
 }
 
 void EmcFileAssemble::o_pushOp() {
@@ -325,7 +350,12 @@ void EmcFileAssemble::o_pushframePluArg() {
 
 void EmcFileAssemble::o_popret()
 {
-    writeByteOperand(_scriptPtr, _opcode, _currentLine == "(Return)" ? 1 : 0);
+    if (_currentLine == "(Return)" || _currentLine == "1")
+        writeByteOperand(_scriptPtr, _opcode, 1);
+    else if (_currentLine == "popret" || _currentLine == "0")
+        writeByteOperand(_scriptPtr, _opcode, 0);
+    else
+        throw FileException(LOG_ERROR, "EmcFileAssemble", "Invalid EMC popret mode");
 }
 
 void EmcFileAssemble::o_popreg() {
@@ -351,6 +381,8 @@ void EmcFileAssemble::o_spsub() {
 void EmcFileAssemble::o_execute()
 {
     const auto opcode = scriptOpcodeFind(_currentLine, _opcodesExecute);
+    if (opcode == 0xffff)
+        throw FileException(LOG_ERROR, "EmcFileAssemble", "Unknown EMC operation: " + _currentLine);
     writeByteOperand(_scriptPtr, _opcode, opcode);
     dispatchOpcode(_opcodesExecute[opcode].function);
 }
@@ -371,6 +403,8 @@ void EmcFileAssemble::o_negate() {
 void EmcFileAssemble::o_evaluate()
 {
     const auto opcode = scriptOpcodeFind(_currentLine, _opcodesEvaluate);
+    if (opcode == 0xffff)
+        throw FileException(LOG_ERROR, "EmcFileAssemble", "Unknown EMC operation: " + _currentLine);
     writeByteOperand(_scriptPtr, _opcode, opcode);
 }
 

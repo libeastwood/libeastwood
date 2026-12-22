@@ -59,6 +59,7 @@ add_test(NAME dos-exe-segments COMMAND eastwood-exe-test)
 add_executable(eastwood-opl-ownership-test opl_ownership_test.cpp
     ${LIBEASTWOOD_SOURCE_DIR}/src/adl/emuopl.cpp)
 target_include_directories(eastwood-opl-ownership-test PRIVATE "${LIBEASTWOOD_SOURCE_DIR}/include")
+target_link_libraries(eastwood-opl-ownership-test PRIVATE Threads::Threads)
 add_test(NAME opl-wrapper-ownership COMMAND eastwood-opl-ownership-test)
 
 # Also run the PCX regression in the build tree on all platforms.
@@ -272,3 +273,12 @@ add_test(NAME logging-standalone COMMAND eastwood-logging-test)
 add_executable(eastwood-c-api-test c_api_test.c)
 target_link_libraries(eastwood-c-api-test PRIVATE eastwood)
 add_test(NAME c-encoder-api COMMAND eastwood-c-api-test)
+
+add_executable(eastwood-xmidi-opl-test xmidi_opl_test.cpp)
+target_link_libraries(eastwood-xmidi-opl-test PRIVATE eastwood Threads::Threads)
+add_test(NAME xmidi-opl-rendering COMMAND eastwood-xmidi-opl-test)
+
+add_executable(eastwood-emc-vm-test emc_vm_test.cpp)
+target_link_libraries(eastwood-emc-vm-test PRIVATE eastwood)
+add_test(NAME emc-bytecode-interpreter COMMAND eastwood-emc-vm-test)
+set_tests_properties(emc-bytecode-interpreter xmidi-opl-rendering PROPERTIES TIMEOUT 30)

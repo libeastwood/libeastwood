@@ -10,6 +10,7 @@ SET( LIBEASTWOOD_HEADERS
   eastwood/CpsFile.h
   eastwood/Decode.h
   eastwood/Dune2File.h
+  eastwood/EmcVm.h
   eastwood/EmcFileAssemble.h
   eastwood/EmcFileBase.h
   eastwood/EmcFileDisassemble.h
@@ -41,6 +42,7 @@ SET( LIBEASTWOOD_HEADERS
   eastwood/VqpFile.h
   eastwood/WsaFile.h
   eastwood/XmiFile.h
+  eastwood/XmidiOpl.h
 )
 
 SET( LIBEASTWOOD_ADLIB_HEADERS
