@@ -73,9 +73,26 @@ if(LIBEASTWOOD_USE_CPUINFO)
       cpuinfo_destroy(cpu);
       return ok;
     }" LIBEASTWOOD_CPUINFO_API_OK)
+  # Older SDKs have the base API but not the appended VBMI feature ID.
+  # Reprobe on configure so upgrading the installed SDK takes effect.
+  unset(LIBEASTWOOD_CPUINFO_VBMI_OK CACHE)
+  check_cxx_source_compiles("
+    #include <cpuinfo.h>
+    int main() {
+      auto* cpu = cpuinfo_new();
+      int ok = cpuinfo_can_use_feature(cpu, CPUINFO_FEATURE_X86_AVX512VBMI);
+      cpuinfo_destroy(cpu);
+      return ok;
+    }" LIBEASTWOOD_CPUINFO_VBMI_OK)
   cmake_pop_check_state()
   if(NOT LIBEASTWOOD_CPUINFO_API_OK)
     message(FATAL_ERROR "DrakXtools libcpuinfo with cpuinfo_can_use_feature is required")
+  endif()
+  set(LIBEASTWOOD_CPUINFO_DEFINITIONS LIBEASTWOOD_HAVE_CPUINFO=1)
+  if(LIBEASTWOOD_CPUINFO_VBMI_OK)
+    list(APPEND LIBEASTWOOD_CPUINFO_DEFINITIONS LIBEASTWOOD_HAVE_CPUINFO_VBMI=1)
+  else()
+    message(STATUS "CPUinfo SDK lacks AVX-512 VBMI; optional VBMI kernels disabled")
   endif()
   set(LIBEASTWOOD_CPUINFO_PC " libcpuinfo")
 endif()

@@ -94,10 +94,10 @@ INSTALL(FILES scaler/scale2x-upstream/COPYING
   DESTINATION "${CMAKE_INSTALL_DATADIR}/licenses/libeastwood" RENAME Scale2x-COPYING)
 
 if(LIBEASTWOOD_USE_CPUINFO)
-  target_compile_definitions(eastwood PRIVATE LIBEASTWOOD_HAVE_CPUINFO=1)
+  target_compile_definitions(eastwood PRIVATE ${LIBEASTWOOD_CPUINFO_DEFINITIONS})
   target_link_libraries(eastwood PRIVATE PkgConfig::DRAKX_CPUINFO)
   if(TARGET eastwood-static)
-    target_compile_definitions(eastwood-static PRIVATE LIBEASTWOOD_HAVE_CPUINFO=1)
+    target_compile_definitions(eastwood-static PRIVATE ${LIBEASTWOOD_CPUINFO_DEFINITIONS})
     target_link_libraries(eastwood-static PRIVATE PkgConfig::DRAKX_CPUINFO)
   endif()
 endif()

@@ -9,6 +9,31 @@
 int main()
 {
 #ifdef EASTWOOD_RGB_VBMI_X86
+    // Compute the expected policy independently of the shared dispatch cache.
+    __builtin_cpu_init();
+    bool expected = __builtin_cpu_supports("sse2") &&
+                    __builtin_cpu_supports("avx2") &&
+                    __builtin_cpu_supports("avx512f") &&
+                    __builtin_cpu_supports("avx512bw") &&
+                    __builtin_cpu_supports("avx512vbmi");
+#ifdef LIBEASTWOOD_HAVE_CPUINFO
+#ifdef LIBEASTWOOD_HAVE_CPUINFO_VBMI
+    auto* cpu = cpuinfo_new();
+    expected = expected && cpu &&
+               cpuinfo_can_use_feature(cpu, CPUINFO_FEATURE_X86_SSE2) == 1 &&
+               cpuinfo_can_use_feature(cpu, CPUINFO_FEATURE_X86_AVX2) == 1 &&
+               cpuinfo_can_use_feature(cpu, CPUINFO_FEATURE_X86_AVX512F) == 1 &&
+               cpuinfo_can_use_feature(cpu, CPUINFO_FEATURE_X86_AVX512BW) == 1 &&
+               cpuinfo_can_use_feature(cpu, CPUINFO_FEATURE_X86_AVX512VBMI) == 1;
+    if (cpu) cpuinfo_destroy(cpu);
+#else
+    expected = false;
+#endif
+#endif
+    if (eastwood::rgb_vbmi::supported() != expected) {
+        std::fputs("VBMI dispatch disagrees with ISA/OS policy\n", stderr);
+        return 1;
+    }
     if (!eastwood::rgb_vbmi::supported()) {
         std::puts("VBMI unavailable: scalar correctness remains covered by BMP tests");
         return 0;

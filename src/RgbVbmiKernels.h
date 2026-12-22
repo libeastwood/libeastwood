@@ -1,13 +1,13 @@
 #ifndef EASTWOOD_RGB_VBMI_KERNELS_H
 #define EASTWOOD_RGB_VBMI_KERNELS_H
 
+#include "SimdDispatch.h"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
 
-#if (defined(__GNUC__) || defined(__clang__)) && !defined(_MSC_VER) && \
-    (defined(__i386__) || defined(__x86_64__))
-#include <immintrin.h>
+#ifdef EASTWOOD_SIMD_X86_TARGETS
 #define EASTWOOD_RGB_VBMI_X86 1
 #endif
 
@@ -48,12 +48,9 @@ inline void convert(char* output, const uint8_t* input, std::size_t pixels) noex
     scalar(output, input, pixels);
 }
 
-inline bool supported() noexcept
+static inline bool supported() noexcept
 {
-    __builtin_cpu_init();
-    return __builtin_cpu_supports("avx512f") &&
-           __builtin_cpu_supports("avx512bw") &&
-           __builtin_cpu_supports("avx512vbmi");
+    return simd::supportsAvx512Vbmi();
 }
 #endif
 

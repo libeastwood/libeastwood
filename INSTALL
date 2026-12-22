@@ -101,6 +101,11 @@ For a custom dependency prefix, set PKG_CONFIG_PATH to its lib/pkgconfig
 directory and ensure the shared library is discoverable at runtime.
 The default OFF requires no additional library. ON requires the
 cpuinfo_can_use_feature API; it does not select Google's cpuinfo library.
+The RGB/BGR AVX-512 VBMI fast path also requires AVX-512 VBMI in the
+compiler's OS-aware runtime check. With CPUinfo enabled, it additionally
+requires the SDK's CPUINFO_FEATURE_X86_AVX512VBMI feature ID and a usable
+runtime result. Older SDKs remain supported, using the existing non-VBMI
+RGB conversion instead; the default OFF build uses compiler checks alone.
 The PCM parity test compares available SIMD kernels to the scalar reference
 across vector boundaries and unaligned buffers. SIMD does not require
 -ffast-math; keep strict floating-point semantics for the resampling path.
