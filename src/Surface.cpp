@@ -403,7 +403,9 @@ bool Surface::saveBMP(std::ostream &output)
 #ifdef EASTWOOD_RGB_VBMI_X86
     // VBMI is an optional fast path. Preserve the existing SSSE3/scalar
     // and ARM NEON implementations on unsupported CPUs and platforms.
-    if (rgb && _width >= 21 && rgb_vbmi::supported())
+    // Short rows with a large scalar tail can be faster with SSSE3.
+    // Use VBMI for wider rows; leave narrow rows on the existing path.
+    if (rgb && _width >= 64 && rgb_vbmi::supported())
         convert = rgb_vbmi::convert;
 #endif
     const auto *pixels = static_cast<uint8_t*>(*this);
