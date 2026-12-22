@@ -260,9 +260,19 @@ jobs:
           printf '%s\n' '```' >> "$GITHUB_STEP_SUMMARY"
 
   cpuinfo:
-    name: GNU++26 PCM SIMD with DrakXtools cpuinfo
+    name: GNU++26 SIMD with DrakXtools cpuinfo (${{ matrix.sdk }})
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sdk: legacy
+            revision: e5b18274c6fbc0ed48707715bc2cb23561bb3fab
+            vbmi: '0'
+          - sdk: vbmi
+            revision: e703dcb65b1d05aeb9ca0c00ea2fec903e9ec2eb
+            vbmi: '1'
     env:
       CC: gcc-14
       CXX: g++-14
@@ -279,7 +289,7 @@ jobs:
           set -euo pipefail
           git clone https://github.com/DrakXtools/cpuinfo.git "$RUNNER_TEMP/cpuinfo"
           cd "$RUNNER_TEMP/cpuinfo"
-          git checkout --detach e5b18274c6fbc0ed48707715bc2cb23561bb3fab
+          git checkout --detach "${{ matrix.revision }}"
           prefix="$RUNNER_TEMP/cpuinfo-sdk"
           sh ./configure --prefix="$prefix" --libdir="$prefix/lib" --enable-shared --install-sdk --disable-perl --disable-python
           make -j2
@@ -290,6 +300,11 @@ jobs:
         run: |
           cmake -S . -B build-cpuinfo -DCMAKE_BUILD_TYPE=Release \
             -DLIBEASTWOOD_USE_CPUINFO=ON -DBUILD_TESTING=ON
+          if [ "${{ matrix.vbmi }}" = 1 ]; then
+            grep -Fx 'LIBEASTWOOD_CPUINFO_VBMI_OK:INTERNAL=1' build-cpuinfo/CMakeCache.txt
+          else
+            grep -Fx 'LIBEASTWOOD_CPUINFO_VBMI_OK:INTERNAL=' build-cpuinfo/CMakeCache.txt
+          fi
           cmake --build build-cpuinfo --parallel 2
           ctest --test-dir build-cpuinfo --output-on-failure --no-tests=error
           readelf -d build-cpuinfo/src/libeastwood.so | grep -E 'NEEDED.*libcpuinfo'
