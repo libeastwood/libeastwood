@@ -319,12 +319,14 @@ jobs:
           # Compare complete Format80 byte streams to the original encoder,
           # including tails, unaligned data and run-boundary conditions.
           g++ -std=gnu++26 -O3 -Wall -Wextra -Werror -DEASTWOOD_PCM_STD_SIMD=1 -Iinclude \
-            test/format80_simd_test.cpp test/format80_scalar_reference.cpp src/GraphicsCompression.cpp \
+            test/format80_simd_test.cpp test/format80_scalar_reference.cpp \
+            test/format80_unpruned_reference.cpp src/GraphicsCompression.cpp \
             -o /tmp/format80-simd-test
           /tmp/format80-simd-test
           g++ -std=gnu++26 -O1 -fsanitize=address,undefined -fno-sanitize-recover=all \
             -DEASTWOOD_PCM_STD_SIMD=1 -Iinclude \
-            test/format80_simd_test.cpp test/format80_scalar_reference.cpp src/GraphicsCompression.cpp \
+            test/format80_simd_test.cpp test/format80_scalar_reference.cpp \
+            test/format80_unpruned_reference.cpp src/GraphicsCompression.cpp \
             -o /tmp/format80-simd-san
           /tmp/format80-simd-san
           # Exercise the standard SIMD path even on hosts with AVX2.
