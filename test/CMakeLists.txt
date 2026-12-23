@@ -380,3 +380,7 @@ if(UNIX AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
   target_link_libraries(eastwood-opl-simd-experiment PRIVATE m)
   add_test(NAME opl-operator-bitexact COMMAND eastwood-opl-simd-experiment)
 endif()
+
+add_executable(eastwood-dunemap-test dune_map_test.cpp)
+target_link_libraries(eastwood-dunemap-test PRIVATE eastwood Threads::Threads)
+add_test(NAME dune-map-seed-parity COMMAND eastwood-dunemap-test)

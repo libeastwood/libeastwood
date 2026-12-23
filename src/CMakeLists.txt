@@ -25,6 +25,7 @@ SET( LIBEASTWOOD_SRCS
   vendor/blast/blast.c
   IsoFile.cpp
   IffFile.cpp
+  DuneMapSeed.cpp
   IniFile.cpp
   MapFile.cpp
   OplBank.cpp

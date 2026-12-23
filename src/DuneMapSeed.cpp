@@ -1,6 +1,5 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// Licensed under the libeastwood core license (see COPYING).
 // Descended from Dune Legacy, copied from Doon Lunacy's MapSeed.cpp.
-// An optional and separately licensed add-on, not part of libeastwood LGPL core.
 // Preserves original terrain/tile mapping without SDL and without global RNG state.
 
 #include <string.h>
