@@ -33,6 +33,7 @@ bool tag(std::span<const uint8_t> data,std::size_t pos,const char* text)
 // Keep return addresses out of the host-visible operand stack. Each call
 // still consumes two words of the same bounded stack budget.
 class Stack {
+    friend class eastwood::EmcVmSession;
     static constexpr std::size_t capacity = 1024;
     struct Frame {
         std::size_t base;
@@ -235,6 +236,7 @@ struct EmcVm::Execution {
     std::size_t pc;
     std::size_t limit;
     std::optional<uint16_t> pending;
+    bool failed = false;
 
     Execution(const EmcVm& program, std::size_t entry, std::size_t budget)
         : limit(budget)
@@ -398,7 +400,161 @@ void EmcVmSession::resume(uint16_t result)
         throw std::logic_error("No pending EMC function");
     execution_->pending.reset();
     execution_->state.returnValue = result;
+    // A failed advance can leave a partially consumed instruction or frame.
+    execution_->failed = true;
     execution_->advance(program_, nullptr);
+    execution_->failed = false;
+}
+
+namespace {
+constexpr uint16_t sessionVersion = 1;
+constexpr uint16_t finished = 0xffff;
+constexpr std::size_t headerSize = 64;
+constexpr std::size_t checksumSize = 4;
+
+// CRC-32/ISO-HDLC detects damaged saves. It does not authenticate senders.
+uint32_t sessionCrc(std::span<const uint8_t> bytes)
+{
+    uint32_t crc = 0xffffffffu;
+    for (auto byte : bytes) {
+        crc ^= byte;
+        for (int i = 0; i < 8; ++i)
+            crc = (crc >> 1) ^ ((crc & 1u) ? 0xedb88320u : 0u);
+    }
+    return ~crc;
+}
+
+uint64_t be64(std::span<const uint8_t> data, std::size_t pos)
+{
+    return (uint64_t(be32(data, pos)) << 32) | be32(data, pos + 4);
+}
+} // namespace
+
+std::vector<uint8_t> EmcVmSession::serialize() const
+{
+    if (!execution_ || execution_->failed)
+        throw std::logic_error("Cannot save a moved-from or failed EMC session");
+    const auto& e = *execution_;
+    const auto& frames = e.stack.frames;
+    const auto orderBytes = 2 * program_.entries_.size();
+    const auto codeBytes = 2 * program_.code_.size();
+    const auto programBytes = 28 + orderBytes + codeBytes;
+    std::vector<uint8_t> out;
+    out.reserve(headerSize + 2 * e.state.stack.size() + 4 * frames.size() +
+                programBytes + checksumSize);
+    const auto put = [&](uint64_t value, unsigned bytes = 2) {
+        while (bytes)
+            out.push_back(static_cast<uint8_t>(value >> (8 * --bytes)));
+    };
+    out.insert(out.end(), {'E','V','M','S'});
+    put(sessionVersion);
+    put(e.pending.value_or(finished));
+    put(e.pc);
+    put(e.state.returnValue);
+    put(e.state.executed, 8);
+    put(e.limit, 8);
+    put(e.state.stack.size());
+    put(frames.size());
+    for (auto reg : e.state.registers) put(reg);
+    for (auto word : e.state.stack) put(word);
+    for (const auto& frame : frames) {
+        put(frame.base);
+        put(frame.resume);
+    }
+
+    // Canonical EMC2, independent of original FORM length convention or padding.
+    out.insert(out.end(), {'F','O','R','M'});
+    put(programBytes - 8, 4);
+    out.insert(out.end(), {'E','M','C','2','O','R','D','R'});
+    put(orderBytes, 4);
+    for (auto entry : program_.entries_) put(entry);
+    out.insert(out.end(), {'D','A','T','A'});
+    put(codeBytes, 4);
+    for (auto word : program_.code_) put(word);
+    put(sessionCrc(out), 4);
+    return out;
+}
+
+EmcVmSession::EmcVmSession(std::unique_ptr<EmcVm::Execution> execution, EmcVm program)
+    : program_(std::move(program)), execution_(std::move(execution)) {}
+
+EmcVmSession EmcVmSession::restore(std::span<const uint8_t> data, std::size_t maxBudget,
+                                   const EmcVm* expectedProgram)
+{
+    constexpr auto maxSize = headerSize + 2 * Stack::capacity + 28 + 512 + 65534 + checksumSize;
+    if (data.size() < headerSize + checksumSize || data.size() > maxSize ||
+        !tag(data, 0, "EVMS") || be16(data, 4) != sessionVersion)
+        throw std::invalid_argument("Invalid EMC session header or version");
+    const auto payload = data.first(data.size() - checksumSize);
+    if (sessionCrc(payload) != be32(data, payload.size()))
+        throw std::invalid_argument("Invalid EMC session checksum");
+
+    const auto slot = be16(data, 6);
+    const std::size_t pc = be16(data, 8);
+    const auto executed = be64(data, 12);
+    const auto budget = be64(data, 20);
+    const std::size_t words = be16(data, 28);
+    const std::size_t depth = be16(data, 30);
+    const auto programAt = headerSize + 2 * words + 4 * depth;
+    if (words + 2 * depth > Stack::capacity || programAt > payload.size() ||
+        executed < 2 * depth + 1 || executed > budget || budget > maxBudget)
+        throw std::invalid_argument("Invalid EMC session stack or budget");
+
+    const auto image = payload.subspan(programAt);
+    EmcVm program(image);
+    if (program.type() == script_INVALID || be32(image, 4) != image.size() - 8 ||
+        image.size() != 28 + 2 * (program.entries_.size() + program.code_.size()))
+        throw std::invalid_argument("Invalid EMC session program");
+    if (expectedProgram && (expectedProgram->entries_ != program.entries_ ||
+                            expectedProgram->code_ != program.code_))
+        throw std::invalid_argument("EMC session program mismatch");
+
+    // Reuse the program's validated boundaries. End-of-code is a valid PC
+    // even while waiting for an execute in the very last instruction.
+    const auto& code = program.code_;
+    const auto previous = [&](std::size_t end) {
+        if (!end || end > code.size() || (end < code.size() && !program.boundary_[end]))
+            throw std::invalid_argument("Invalid EMC session instruction boundary");
+        const auto start = program.boundary_[end - 1] ? end - 1 : end - 2;
+        const detail::EmcInstruction op{code[start]};
+        return std::pair{op.opcode(), op.value(code[end - 1])};
+    };
+    const auto [opcode, arg] = previous(pc);
+    if (slot == finished) {
+        // Jumps and stacked returns always transfer to an instruction.
+        const bool fallthrough = pc == code.size() && opcode > 0 && opcode < 18;
+        if (depth || (!fallthrough && !(opcode == 8 && arg == 1)))
+            throw std::invalid_argument("Invalid completed EMC session");
+    } else if (opcode != 14 || slot != (arg & 0xff) ||
+               slot >= detail::emcFunctionCount(program.type())) {
+        throw std::invalid_argument("Invalid pending EMC function");
+    }
+
+    // Construct at the final address so Stack keeps its reference to state.stack.
+    auto e = std::make_unique<EmcVm::Execution>(program, 0, static_cast<std::size_t>(budget));
+    e->pc = pc;
+    if (slot != finished) e->pending = slot;
+    e->state.returnValue = be16(data, 10);
+    e->state.executed = static_cast<std::size_t>(executed);
+    std::size_t pos = 32;
+    const auto next = [&] {
+        const auto value = be16(payload, pos);
+        pos += 2;
+        return value;
+    };
+    for (auto& reg : e->state.registers) reg = next();
+    for (std::size_t i = 0; i < words; ++i)
+        e->state.stack.push_back(next());
+    for (std::size_t i = 0; i < depth; ++i) {
+        const auto base = next();
+        const auto resume = next();
+        program.checkTarget(resume);
+        if (base < e->stack.base() || base > words || resume < 2 ||
+            !(code[resume - 1] & 0x8000) || previous(resume - 1) != std::pair{2u, uint16_t{1}})
+            throw std::invalid_argument("Invalid EMC session call frame");
+        e->stack.frames.push_back({base, resume});
+    }
+    return EmcVmSession(std::move(e), std::move(program));
 }
 
 } // namespace eastwood

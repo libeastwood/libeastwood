@@ -31,6 +31,131 @@ template<class F> void reject(F&& block,const char* why)
     throw std::runtime_error(why);
 }
 
+// Recompute the checksum independently so malformed fields reach the decoder.
+void reseal(std::vector<uint8_t>& bytes)
+{
+    uint32_t crc = 0xffffffffu;
+    for (std::size_t i = 0; i < bytes.size() - 4; ++i) {
+        crc ^= bytes[i];
+        for (int bit = 0; bit < 8; ++bit)
+            crc = (crc & 1) ? (crc >> 1) ^ 0xedb88320u : crc >> 1;
+    }
+    for (unsigned i = 0; i < 4; ++i)
+        bytes[bytes.size() - 1 - i] = static_cast<uint8_t>((~crc) >> (8 * i));
+}
+
+void checkSnapshots()
+{
+    using namespace eastwood;
+    // Frozen v1 example. Team, six entries at zero, one execute, slot zero.
+    std::vector<uint8_t> golden{'E','V','M','S',0,1,0,0,0,1,0,0,
+        0,0,0,0,0,0,0,1, 0,0,0,0,0,1,0x86,0xa0};
+    golden.resize(64);
+    golden.insert(golden.end(), {'F','O','R','M',0,0,0,34,'E','M','C','2','O','R','D','R',
+        0,0,0,12, 0,0,0,0,0,0,0,0,0,0,0,0, 'D','A','T','A',0,0,0,2,0x4e,0,
+        0x12,0xcd,0x70,0x73});
+    auto last = EmcVmSession::restore(golden);
+    check(last.function() == 0 && last.serialize() == golden, "Changed v1 encoding");
+    last.resume(42);
+    auto done = EmcVmSession::restore(last.serialize());
+    check(!done.function() && done.state().returnValue == 42, "Final execute replayed");
+    reject([&] { done.resume(1); }, "Completed session resumed");
+
+    const EmcVm vm(compile(
+        "[Team]\n[Normal]\npushWord 4660\npopreg 15\npush 9\npushOp 1\ngoto outer\n"
+        "spadd 1\npushOp 0\npopret (Return)\n"
+        "outer:\npush 17\npushOp 1\ngoto inner\nspadd 1\npopret (Return)\n"
+        "inner:\nsetreturn 77\npushWord 65535\nexecute Delay\nspadd 1\n"
+        "pushOp 0\npushframePluArg 1\nevaluate Add\nexecute Null\nspadd 1\npopret (Return)\n"));
+    EmcVmSession live(vm, 0, 99);
+    const auto saved = live.serialize();
+    auto peer = EmcVmSession::restore(saved, 99, &vm);
+    check(peer.function() == 0 && peer.argument(1) == 65535 &&
+          peer.state().registers[15] == 4660 && peer.state().returnValue == 77 &&
+          peer.serialize() == saved, "Initial snapshot");
+    reject([&] { (void)peer.argument(2); }, "Restored peek crossed a frame");
+    for (uint16_t reply : {5, 4321}) {
+        live.resume(reply);
+        peer.resume(reply);
+        check(live.serialize() == peer.serialize(), "Restored peer diverged");
+        peer = EmcVmSession::restore(peer.serialize());
+        if (reply == 5)
+            check(peer.function() == 14 && peer.argument(1) == 22, "Lost caller operand");
+    }
+    check(!peer.function() && peer.state().returnValue == 4321 &&
+          peer.state().stack.empty(), "Nested early return not preserved");
+    auto moved = std::move(peer);
+    reject([&] { (void)peer.serialize(); }, "Saved moved-from session");
+
+    // Fill all 1024 stack words exactly, including an empty caller's frame.
+    // Word-form pushOp, stack adjustments and execute exercise two-word PCs.
+    const uint8_t fullImage[] = {'F','O','R','M',0,0,0,56,'E','M','C','2','O','R','D','R',
+        0,0,0,12, 0,0,0,0,0,0,0,0,0,0,0,0, 'D','A','T','A',0,0,0,24,
+        0x22,0,0,1, 0x80,5, 0x43,3, 0x48,1, 0x2d,0,3,254, 0x2e,0,0,0,
+        0x2c,0,3,254, 0x48,1};
+    const EmcVm full(fullImage);
+    const auto maxBudget = (std::numeric_limits<std::size_t>::max)();
+    auto deep = EmcVmSession::restore(EmcVmSession(full, 0, maxBudget).serialize());
+    check(deep.argument(1022) == 0 && deep.state().stack.size() == 1022,
+          "Full stack snapshot");
+    reject([&] { (void)EmcVmSession::restore(deep.serialize(), maxBudget - 1); },
+           "Truncated budget");
+    deep.resume(2);
+    check(deep.state().returnValue == 3 && !deep.function(), "Lost empty caller frame");
+
+    const EmcVm loop(compile("[Team]\n[Normal]\nagain:\nexecute Null\ngoto again\n"));
+    auto limited = EmcVmSession::restore(EmcVmSession(loop, 0, 3).serialize());
+    limited.resume(0);
+    limited = EmcVmSession::restore(limited.serialize());
+    check(limited.state().executed == 3, "Lost cumulative instruction count");
+    reject([&] { limited.resume(0); }, "Restoring replenished budget");
+    reject([&] { (void)limited.serialize(); }, "Saved failed session");
+    reject([&] { (void)EmcVmSession::restore(saved, 98); }, "Host budget bypass");
+    reject([&] { (void)EmcVmSession::restore(saved, 99, &loop); }, "Wrong Team program");
+
+    const auto invalid = [](std::span<const uint8_t> data) {
+        try { (void)EmcVmSession::restore(data); }
+        catch (const std::invalid_argument&) { return; }
+        throw std::runtime_error("Invalid snapshot accepted");
+    };
+    for (std::size_t i = 0; i < saved.size(); ++i) {
+        invalid(std::span(saved).first(i));
+        auto bad = saved;
+        bad[i] ^= 1;
+        invalid(bad);
+    }
+    auto extra = saved;
+    extra.insert(extra.end() - 4, 0);
+    reseal(extra);
+    invalid(extra);
+    invalid(std::vector<uint8_t>(70000));
+    const auto mutate = [&](std::size_t offset, uint16_t word) {
+        auto bad = saved;
+        bad.at(offset) = static_cast<uint8_t>(word >> 8);
+        bad.at(offset + 1) = static_cast<uint8_t>(word);
+        reseal(bad);
+        invalid(bad);
+    };
+    mutate(0, 0);       // signature
+    mutate(4, 2);       // unknown version
+    mutate(6, 1);       // valid slot, wrong execute
+    mutate(6, 0xffff);  // completed with live frames
+    mutate(8, 1);       // inside pushWord
+    mutate(8, 65535);
+    mutate(18, 0);      // no instructions executed
+    mutate(18, 100);    // exceeds original limit
+    mutate(26, 0);      // zero limit
+    mutate(28, 1021);   // stack plus two frames exceeds 1024
+    mutate(30, 513);
+    // Three operand words, two frames, then the embedded program.
+    mutate(70, 4);      // base past stack
+    mutate(72, 1);      // return into operand
+    mutate(74, 0);      // decreasing frame bases
+    mutate(76, 2);      // boundary, but not a call continuation
+    mutate(78, 0);      // damaged FORM
+    mutate(98, 1);      // illegal entry point
+}
+
 void checkFunctionTable(const std::string& prefix, unsigned count, unsigned firstNull)
 {
     // Start with the historical spelling, then exercise every encoded slot.
@@ -46,6 +171,9 @@ void checkFunctionTable(const std::string& prefix, unsigned count, unsigned firs
         eastwood::EmcVmSession session{eastwood::EmcVm(binary)};
         check(session.type() == disassembler.type() && session.function() == id,
               "Execute dispatched to the wrong table or slot");
+        session = eastwood::EmcVmSession::restore(session.serialize());
+        check(session.function() == id && session.type() == disassembler.type(),
+              "Restored the wrong table or slot");
         session.resume(0xbeef);
         check(!session.function() && session.state().returnValue == 0xbeef,
               "Lost host result at end of code");
@@ -146,6 +274,7 @@ int main() try
     checkFunctionTable("[Build]\n[Concrete]\n", 25, 1);
     checkFunctionTable("[Unit]\n[Carryall]\n", 64, 21);
     checkSessions();
+    checkSnapshots();
     const auto simple=compile(
         "[Team]\n[Normal]\npush 42\npopret (Return)\n");
     const eastwood::EmcVm first(simple);

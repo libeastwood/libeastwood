@@ -406,6 +406,59 @@ count, following [OpenDUNE's Delay function](https://github.com/OpenDUNE/OpenDUN
 A real host can defer `resume` until those ticks have passed. Without the
 flag, the example rejects all engine calls.
 
+### Saving an EMC session
+
+```cpp
+auto bytes = session.serialize();
+auto loaded = eastwood::EmcVmSession::restore(bytes, 100000, &program);
+if (auto slot = loaded.function()) {
+    // Supply the result of this pending call exactly once, when due.
+    loaded.resume(hostReply(*slot));
+}
+```
+
+A snapshot owns the script and can be restored with just `restore(bytes)`.
+Restoration never executes instructions or invokes the host. A pending
+`execute` has already consumed one instruction. Loading preserves both the
+count and the original limit. The optional second argument caps the original
+limit (default: the largest local `size_t`), and the third requires an exact
+match of the ORDR and DATA words with a known script. Use both for game loads.
+An invalid snapshot raises `std::invalid_argument`. A successfully finished
+session stays finished. Saving a moved-from or failed session raises
+`std::logic_error`.
+
+Save the host's game state, random stream, tick, object identity and pending
+reply or wake-up time in the same transaction. If the host has already
+applied the side effects of a call, restore the recorded result without
+applying those effects again. A snapshot does not capture host state.
+Keep mission-start save slots separate from full game saves. For lockstep,
+hash the canonical bytes in stable object order along with host state and
+agree on the snapshot version before starting. No change to a game's
+existing file or network protocol is implied.
+
+#### EVMS version 1
+
+All integers are unsigned and big-endian. No padding or native objects are
+written. Offsets are in bytes.
+
+| Offset | Field |
+| ---: | --- |
+| 0 | ASCII `EVMS`, u16 version 1 |
+| 6 | u16 pending slot (0 is valid, 65535 means finished) |
+| 8 | u16 next DATA word index, u16 return value |
+| 12 | u64 executed instructions, u64 original budget |
+| 28 | u16 operand count, u16 frame count |
+| 32 | 16 u16 registers in index order |
+| 64 | u16 operands from bottom to top, then pairs of u16 base and return word index from outermost frame inward |
+| variable | Canonical FORM/EMC2 program with ORDR and DATA chunks, standard FORM size excluding the first eight bytes |
+| last 4 | CRC-32/ISO-HDLC of all preceding bytes |
+
+Each frame costs two of the 1024 stack words. The reader rejects unknown
+versions, excess bytes and malformed program, counter and frame data.
+The CRC detects accidental damage. It cannot authenticate a save or prove
+that a particular game state was reached by legitimate play. Do not accept
+authoritative state from untrusted peers.
+
 ## Executable API examples
 
 Configure with `-DLIBEASTWOOD_BUILD_EXAMPLES=ON` to build the consumers.
