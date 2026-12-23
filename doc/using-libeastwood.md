@@ -134,11 +134,9 @@ The installed `eastwood/CApi.h` header compiles in C. The three
 then release it with `eastwood_c_buffer_free()`. The API translates exceptions
 into error codes. `eastwood_c_api_version()` currently returns 1.
 
-## Dune II seeded terrain (optional GPL add-on)
+## Dune II seeded terrain
 
-Configure with `-DLIBEASTWOOD_BUILD_GPL_DUNEMAP=ON` to build the separate
-GPL-2.0-or-later static library `eastwood-dunemap`. The default build leaves
-it out. Include `<eastwood/DuneMapSeed.h>` and link that library explicitly.
+Include `<eastwood/DuneMapSeed.h>` and link libeastwood.
 `eastwood::generateDune2Map(seed)` returns all 4,096 tile words in row order.
 Each call has independent PRNG state and requires no SDL runtime.
 
@@ -419,7 +417,7 @@ Configure with `-DLIBEASTWOOD_BUILD_EXAMPLES=ON` to build the consumers.
 | `eastwood-example-xmi` | Writes an OPL2 PCM16 WAV file |
 | `eastwood-example-play` | Plays an XMIDI track through SDL3 when enabled |
 | `eastwood-example-emc` | Runs an EMC entry and optionally simulates Delay |
-| `eastwood-example-dune-map` | Prints the first and last tile of an optional GPL map |
+| `eastwood-example-dune-map` | Prints the first and last tile of a generated map |
 
 With testing enabled, run `ctest --test-dir build -R example- --output-on-failure`.
 The reader tests generate their own input files using the Python standard library.

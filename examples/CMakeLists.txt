@@ -10,10 +10,8 @@ target_link_libraries(eastwood-example-xmi PRIVATE eastwood)
 add_executable(eastwood-example-emc emc-run.cpp)
 target_link_libraries(eastwood-example-emc PRIVATE eastwood)
 
-if(LIBEASTWOOD_BUILD_GPL_DUNEMAP)
-  add_executable(eastwood-example-dune-map dune-map.cpp)
-  target_link_libraries(eastwood-example-dune-map PRIVATE eastwood-dunemap)
-endif()
+add_executable(eastwood-example-dune-map dune-map.cpp)
+target_link_libraries(eastwood-example-dune-map PRIVATE eastwood)
 
 option(LIBEASTWOOD_BUILD_SDL3_PLAYER "Build the streaming XMIDI player example" OFF)
 if(LIBEASTWOOD_BUILD_SDL3_PLAYER)
