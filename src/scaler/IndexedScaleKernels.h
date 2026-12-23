@@ -51,7 +51,7 @@ static inline void store3Avx2(uint8_t* dst,__m256i a,__m256i b,__m256i c) noexce
 {
     // Each lane represents 16 pixels. Gather successive groups of 16
     // interleaved bytes with pshufb and store the two lanes in row order.
-    constexpr auto masks=[] {
+    alignas(64) static constexpr auto masks=[] {
         std::array<std::array<std::array<uint8_t,32>,3>,3> m{};
         for (unsigned block=0;block<3;++block)
             for (unsigned channel=0;channel<3;++channel)
@@ -124,7 +124,7 @@ static void rowAvx2(uint8_t* out,std::size_t pitch,const uint8_t* top,
 __attribute__((target("avx512f,avx512bw,avx512vbmi"),always_inline))
 static inline void store2Vbmi(uint8_t* dst,__m512i a,__m512i b) noexcept
 {
-    constexpr auto masks=[] {
+    alignas(64) static constexpr auto masks=[] {
         std::array<std::array<uint8_t,64>,2> m{};
         for (unsigned k=0;k<2;++k)
             for (unsigned j=0;j<64;++j)
@@ -138,7 +138,7 @@ static inline void store2Vbmi(uint8_t* dst,__m512i a,__m512i b) noexcept
 __attribute__((target("avx512f,avx512bw,avx512vbmi"),always_inline))
 static inline void store3Vbmi(uint8_t* dst,__m512i a,__m512i b,__m512i c) noexcept
 {
-    constexpr auto indices=[] {
+    alignas(64) static constexpr auto indices=[] {
         std::array<std::array<uint8_t,64>,3> m{};
         for (unsigned k=0;k<3;++k)
             for (unsigned j=0;j<64;++j) {
@@ -147,7 +147,7 @@ static inline void store3Vbmi(uint8_t* dst,__m512i a,__m512i b,__m512i c) noexce
             }
         return m;
     }();
-    constexpr auto masks=[] {
+    alignas(64) static constexpr auto masks=[] {
         std::array<uint64_t,3> m{};
         for (unsigned k=0;k<3;++k)
             for (unsigned j=0;j<64;++j)
