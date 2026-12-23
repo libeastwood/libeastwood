@@ -1,4 +1,5 @@
 #include "PaletteKernels.h"
+#include "ShpFormat2Kernels.h"
 #include <algorithm>
 #include <array>
 #include <cstdarg>
@@ -226,32 +227,17 @@ namespace {
 
 void decodeDuneFormat2(std::span<const uint8_t> encoded, std::span<uint8_t> output)
 {
-    std::size_t read = 0;
-    std::size_t written = 0;
-    while (read < encoded.size()) {
-        const auto pixel = encoded[read++];
-        if (pixel != 0) {
-            if (written == output.size())
-                throw Exception(LOG_ERROR, "ShpFile", "Format2 data exceeds SHP image size");
-            output[written++] = pixel;
-            continue;
-        }
-
-        if (read == encoded.size())
-            throw Exception(LOG_ERROR, "ShpFile", "Incomplete SHP Format2 run");
-        const auto transparent = encoded[read++];
-        if (transparent == 0)
-            break; // End marker.
-        if (transparent > output.size() - written)
-            throw Exception(LOG_ERROR, "ShpFile", "Format2 run exceeds SHP image size");
-        std::fill_n(output.data() + written, transparent, uint8_t{0});
-        written += transparent;
+    using shp_format2::Result;
+    switch (shp_format2::decode(encoded, output)) {
+    case Result::ok:
+        return;
+    case Result::literalOverflow:
+        throw Exception(LOG_ERROR, "ShpFile", "Format2 data exceeds SHP image size");
+    case Result::truncatedRun:
+        throw Exception(LOG_ERROR, "ShpFile", "Incomplete SHP Format2 run");
+    case Result::runOverflow:
+        throw Exception(LOG_ERROR, "ShpFile", "Format2 run exceeds SHP image size");
     }
-
-    // A stream may end before the last transparent pixel. Initialize the
-    // rest instead of exposing uninitialized bytes from the image buffer.
-    if (written < output.size())
-        std::ranges::fill(output.subspan(written), uint8_t{0});
 }
 
 void remapDunePalette(const std::array<uint8_t, 16>& palette, std::span<uint8_t> pixels)
