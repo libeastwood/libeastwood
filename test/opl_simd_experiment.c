@@ -127,13 +127,13 @@ static void patch(FM_OPL* chip,int voices,unsigned seed)
         const int slot=slots[c];
         for (int i=0;i<2;++i) {
             const int s=slot+3*i;
-            writeReg(chip,0x20+s,seed>=16?0x21:0x21|((seed+c+i)&3)*0x40);
+            writeReg(chip,0x20+s,seed>=16 && seed<48?0x21:0x21|((seed+c+i)&3)*0x40);
             writeReg(chip,0x40+s,(seed+c*3+i*2)&15);
             writeReg(chip,0x60+s,seed>=32?0x84+((seed+c)&3):seed>=16?0xff:0xf2+((seed+c)&3));
             writeReg(chip,0x80+s,seed>=32?0x48+((seed+c)&3):seed>=16?0x17:0x37+((seed+c)&3));
             writeReg(chip,0xe0+s,(seed+c+i)&3);
         }
-        writeReg(chip,0xc0+c,seed>=16?(seed+c)&1:(seed+c*3)&15);
+        writeReg(chip,0xc0+c,seed>=16 && seed<64?(seed+c)&1:(seed+c*3)&15);
         writeReg(chip,0xa0+c,0xa0+c*9);
         writeReg(chip,0xb0+c,(c<voices?0x20:0)|0x0e);
     }
@@ -160,7 +160,7 @@ static int parity(Render fn)
     static const int sizes[]={1,2,7,8,9,15,16,17,31,32,33,63,64,65,79,127,128,129,511,512,513};
     INT16 a[515],b[515];
     for(unsigned r=0;r<sizeof rates/sizeof rates[0];++r)
-        for(unsigned seed=0;seed<48;++seed) {
+        for(unsigned seed=0;seed<80;++seed) {
             FM_OPL *x=OPLCreate(OPL_TYPE_YM3812,3579545,rates[r]),*y=OPLCreate(OPL_TYPE_YM3812,3579545,rates[r]);
             if(!x||!y)return 0;
             patch(x,seed%10,seed);patch(y,seed%10,seed);
@@ -210,6 +210,13 @@ static void renderAvx2Only(FM_OPL *chip,INT16 *buffer,int length)
     opl_backend_limit_test=2;
 }
 
+static void renderPrevious(FM_OPL *chip,INT16 *buffer,int length)
+{
+    opl_extended_test=0;
+    YM3812UpdateOne(chip,buffer,length);
+    opl_extended_test=1;
+}
+
 static void renderScalarOnly(FM_OPL *chip,INT16 *buffer,int length)
 {
     opl_backend_limit_test=0;
@@ -247,6 +254,52 @@ static int maskEdgeParity(void)
     OPLDestroy(x);OPLDestroy(y);
     return ok;
 }
+/* Exercise wraparound and non-uniform LFO values inside a SIMD block,
+ * with unsigned vibrato multiplication overflow and partially silent
+ * envelopes. Feedback and additive/FM routing are tested independently. */
+static int mixedEdgeParity(void)
+{
+    FM_OPL *x=OPLCreate(OPL_TYPE_YM3812,3579545,48000);
+    FM_OPL *y=OPLCreate(OPL_TYPE_YM3812,3579545,48000);
+    if(!x||!y)return 0;
+    INT16 a[131],b[131];
+    int ok=1;
+    for(int fb=0;fb<=1;++fb)
+        for(int con=0;con<=1;++con)
+            for(int depth=0;depth<=3;++depth) {
+                patch(x,1,48);patch(y,1,48);
+                FM_OPL *chips[]={x,y};
+                for(int j=0;j<2;++j) {
+                    FM_OPL *chip=chips[j];
+                    writeReg(chip,0xbd,depth<<6);
+                    writeReg(chip,0xc0,(fb?14:0)|con);
+                    chip->amsCnt=(INT32)0xfffffff1u;
+                    chip->vibCnt=(INT32)0xffffffe1u;
+                    chip->amsIncr=0x12345678;
+                    chip->vibIncr=0x23456789;
+                    OPL_CH *ch=&chip->P_CH[0];
+                    ch->op1_out[0]=123;ch->op1_out[1]=-456;
+                    for(int i=0;i<2;++i) {
+                        OPL_SLOT *slot=&ch->SLOT[i];
+                        slot->ams=0x80;slot->vib=0x40;
+                        slot->TLL=100;
+                        slot->evc=EG_DST+((EG_ENT-1-slot->TLL-64)<<ENV_BITS);
+                        slot->eve=EG_OFF;slot->evs=1<<ENV_BITS;slot->evm=ENV_MOD_RR;
+                        slot->Cnt=0xfffffff1u;
+                        slot->Incr=0x7fffff01u;
+                    }
+                }
+                memset(a,0x5a,sizeof a);memset(b,0x5a,sizeof b);
+                referenceRender(x,a+1,129);YM3812UpdateOne(y,b+1,129);
+                if(memcmp(a,b,sizeof a)||!sameState(x,y)) {
+                    fprintf(stderr,"mixed edge mismatch feedback=%d connection=%d depth=%d\n",fb,con,depth);
+                    ok=0;
+                }
+            }
+    OPLDestroy(x);OPLDestroy(y);
+    return ok;
+}
+
 #endif
 
 static double measure(Render fn,int voices,int size,unsigned seed)
@@ -295,7 +348,8 @@ int main(int argc,char** argv)
     puts("OPL selected-renderer parity passed");
 #ifdef EASTWOOD_OPL_AVX2
     if(eastwood_opl_avx512_available()) {
-        if(!maskEdgeParity() || !opl_avx512_calls_test || !opl_dynamic_blocks_test ||
+        if(!maskEdgeParity() || !mixedEdgeParity() || !opl_extended_calls_test ||
+           !opl_feedback_blocks_test || !opl_lfo_blocks_test || !opl_avx512_calls_test || !opl_dynamic_blocks_test ||
            !opl_transition_blocks_test || !opl_partial_masks_test) {
             fprintf(stderr,"AVX512 coverage failure: calls=%u dynamic=%u transition=%u partial=%u\n",
                 opl_avx512_calls_test,opl_dynamic_blocks_test,opl_transition_blocks_test,opl_partial_masks_test);
@@ -303,6 +357,8 @@ int main(int argc,char** argv)
         }
         printf("OPL AVX512 calls=%u dynamic=%u transition=%u partial=%u\n",
             opl_avx512_calls_test,opl_dynamic_blocks_test,opl_transition_blocks_test,opl_partial_masks_test);
+        printf("OPL extended calls=%u feedback blocks=%u LFO blocks=%u\n",
+            opl_extended_calls_test,opl_feedback_blocks_test,opl_lfo_blocks_test);
     }
     if(eastwood_opl_avx2_available()) {
         opl_simd_calls_test=0;
@@ -322,17 +378,17 @@ int main(int argc,char** argv)
     }
 #endif
     if(argc>1 && !strcmp(argv[1],"--bench")) {
-        const unsigned seeds[]={7,23,39};
+        const unsigned seeds[]={7,23,39,55,71};
         for(unsigned j=0;j<sizeof seeds/sizeof seeds[0];++j)
             for(int voices=3;voices<=9;voices+=3)
                 for(int n=64;n<=512;n*=4) {
                     unsigned seed=seeds[j];
                     double a=median(referenceRender,voices,n,seed),b=median(YM3812UpdateOne,voices,n,seed);
                     printf("OPL %s %d voices n=%d scalar/selected %.2f/%.2f ns (%.2fx)",
-                        seed==7?"mixed":seed==23?"stable":"dynamic",voices,n,a,b,a/b);
+                        seed==7?"mixed":seed==23?"stable":seed==39?"dynamic":seed==55?"LFO":"feedback/LFO",voices,n,a,b,a/b);
 #ifdef EASTWOOD_OPL_AVX2
-                    double v=median(renderAvx2Only,voices,n,seed);
-                    printf(" previous AVX2/fallback %.2f ns (%.2fx)",v,v/b);
+                    double v=median(renderPrevious,voices,n,seed);
+                    printf(" previous dispatch %.2f ns (%.2fx)",v,v/b);
 #endif
                     putchar('\n');
                 }
