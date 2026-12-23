@@ -139,6 +139,17 @@ static void patch(FM_OPL* chip,int voices,unsigned seed)
     }
 }
 
+static void sustainBass(FM_OPL *chip, unsigned silent)
+{
+    for (int i = 0; i < 2; ++i) {
+        OPL_SLOT *slot = &chip->P_CH[6].SLOT[i];
+        slot->evc = (silent & (1u << i)) ? EG_OFF : EG_DST;
+        slot->eve = EG_OFF + 1;
+        slot->evs = 0;
+        slot->Cnt = 0xfffffff1u;
+    }
+}
+
 static int sameState(const FM_OPL* a,const FM_OPL* b)
 {
     if(a->amsCnt!=b->amsCnt || a->vibCnt!=b->vibCnt ||
@@ -222,7 +233,7 @@ static int drumParity(void)
         patch(x,0,87);
         patch(y,0,87);
         int ok = 1;
-        for (unsigned k = 0; k < 256 && ok; ++k) {
+        for (unsigned k = 0; k < 512 && ok; ++k) {
             FM_OPL *chips[] = {x,y};
             for (int j = 0; j < 2; ++j) {
                 FM_OPL *chip = chips[j];
@@ -230,7 +241,14 @@ static int drumParity(void)
                 writeReg(chip,0xbd,0xe0);
                 writeReg(chip,0xbd,0xff);
                 writeReg(chip,0xc6,k & 15);
-                state->noise = 0x512300u | k;
+                if (k & 256) {
+                    if (k & 128) sustainBass(chip,(k >> 4) & 3);
+                    else {
+                        OPL_SLOT *m = &chip->P_CH[6].SLOT[0];
+                        m->evc = EG_OFF; m->eve = EG_OFF + 1; m->evs = 0;
+                    }
+                }
+                state->noise = 0x512300u | (k & 255u);
                 state->noise_phase = (k & 1) ? (unsigned)rates[r] * 72u - 1u : 0u;
                 chip->P_CH[6].op1_out[0] = 1234;
                 chip->P_CH[6].op1_out[1] = -321;
@@ -346,8 +364,9 @@ static double measure(Render fn,int voices,int size,unsigned seed)
     INT16 buffer[512];
     FM_OPL* chip=OPLCreate(OPL_TYPE_YM3812,3579545,48000);
     if(!chip)exit(1);
-    patch(chip,voices,seed);
+    patch(chip,voices,seed>=89?87:seed);
     if(seed>=80) writeReg(chip,0xbd,0xff);
+    if(seed>=89) sustainBass(chip,seed==91);
 #ifdef OPL_EXPERIMENT_AVX2
     initWaveOffsets();
 #endif
@@ -384,6 +403,32 @@ static double median(Render fn,int voices,int size,unsigned seed) {
 }
 int main(int argc,char** argv)
 {
+#if defined(EASTWOOD_OPL_AVX2) && !defined(EASTWOOD_OPL_EXPERIMENTAL_BASS_FEEDBACK)
+    if(argc==2 && !strcmp(argv[1],"--bench-bass")) {
+        if(!eastwood_opl_avx512_available() || !drumParity()) return 1;
+        if(!opl_silent_bass_test)return 1;
+        for(unsigned seed=87;seed<=91;seed+=2)
+        for(int voices=0;voices<=6;voices+=3)
+            for(int n=64;n<=256;n*=4) {
+                double ratio[9];
+                for(int i=0;i<9;++i) {
+                    double times[2];
+                    for(int j=0;j<2;++j) {
+                        opl_serial_bass_test=(i+j)&1;
+                        times[opl_serial_bass_test]=measure(YM3812UpdateOne,voices,n,seed);
+                    }
+                    ratio[i]=times[1]/times[0];
+                    for(int j=i;j>0 && ratio[j]<ratio[j-1];--j) {
+                        double tmp=ratio[j];ratio[j]=ratio[j-1];ratio[j-1]=tmp;
+                    }
+                }
+                printf("Bass %s voices=%d n=%d serial/new median %.3fx (quartiles %.3f %.3f)\n",
+                       seed==91?"silent-mod":seed==89?"sustain":"attack",voices,n,ratio[4],ratio[2],ratio[6]);
+                fflush(stdout);
+            }
+        return 0;
+    }
+#endif
     if(!parity(YM3812UpdateOne))return 1;
     puts("OPL selected-renderer parity passed");
 #ifdef EASTWOOD_OPL_AVX2

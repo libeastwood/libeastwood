@@ -1087,6 +1087,8 @@ static unsigned opl_avx512_calls_test, opl_dynamic_blocks_test, opl_transition_b
 static unsigned opl_extended_calls_test, opl_feedback_blocks_test, opl_lfo_blocks_test;
 static unsigned opl_rhythm_calls_test;
 static int opl_rhythm_test = 1;
+static int opl_serial_bass_test;
+static unsigned opl_silent_bass_test;
 static int opl_backend_limit_test = 2; /* 0 scalar, 1 AVX2, 2 best available */
 #endif
 
@@ -1385,17 +1387,36 @@ static __m512i render_drums_avx512(FM_OPL *chip, __m512i amps, __m512i vibes, __
     OPL_CH *bd = &ch[6];
     __m512i bass;
 #ifndef EASTWOOD_OPL_EXPERIMENTAL_BASS_FEEDBACK
-    /* The serial pair is faster on some CPUs with feedback enabled. */
     if (bd->FB) {
-        _Alignas(64) INT32 a[16], v[16], samples[16];
-        _mm512_storeu_si512(a, amps);
-        _mm512_storeu_si512(v, vibes);
-        for (int j = 0; j < 16; ++j) {
-            const OPLModulation lfo = {a[j], v[j]};
-            render_modulator(bd, lfo, &feedback2);
-            samples[j] = render_carrier(bd, lfo, feedback2) * 2;
+        const OPL_SLOT *m = &bd->SLOT[0];
+        /* Tremolo only adds attenuation. A stationary modulator already
+         * below the cutoff cannot become audible inside this block.
+         * Sixteen zero samples flush both taps without advancing phase. */
+        if (!m->evs && m->evc < m->eve &&
+#ifdef EASTWOOD_OPL_TEST_HOOK
+            !opl_serial_bass_test &&
+#endif
+            m->TLL + ENV_CURVE[m->evc >> ENV_BITS] >= EG_ENT - 1) {
+#ifdef EASTWOOD_OPL_TEST_HOOK
+            ++opl_silent_bass_test;
+#endif
+            bd->op1_out[0] = bd->op1_out[1] = feedback2 = 0;
+            __mmask16 audible;
+            const __m512i car = operator_avx512(&bd->SLOT[1], _mm512_setzero_si512(),
+                steps, &audible, 1, amps, vibes, uniform_amp, uniform_vib);
+            bass = _mm512_slli_epi32(car, 1);
+        } else {
+            _Alignas(64) INT32 samples[16];
+            _Alignas(64) INT32 a[16], v[16];
+            _mm512_storeu_si512(a, amps);
+            _mm512_storeu_si512(v, vibes);
+            for (int j = 0; j < 16; ++j) {
+                const OPLModulation lfo = {a[j], v[j]};
+                render_modulator(bd, lfo, &feedback2);
+                samples[j] = render_carrier(bd, lfo, feedback2) * 2;
+            }
+            bass = _mm512_loadu_si512(samples);
         }
-        bass = _mm512_loadu_si512(samples);
     } else
 #endif
     {
