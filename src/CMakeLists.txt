@@ -48,6 +48,7 @@ SET( LIBEASTWOOD_SRCS
   adl/diskopl.cpp
   adl/emuopl.cpp
   adl/fmopl.c
+  adl/OplSimdDispatch.cpp
   adl/realopl.cpp
   adl/temuopl.cpp
   scaler/scale2x-upstream/scale2x.c
@@ -65,6 +66,7 @@ SET( LIBEASTWOOD_SRCS
 
 
 ADD_LIBRARY( eastwood SHARED ${LIBEASTWOOD_SRCS} )
+target_compile_definitions(eastwood PRIVATE EASTWOOD_OPL_ENABLE_SIMD=1)
 TARGET_INCLUDE_DIRECTORIES(eastwood PUBLIC
   "$<BUILD_INTERFACE:${LIBEASTWOOD_SOURCE_DIR}/include>"
   "$<BUILD_INTERFACE:${LIBEASTWOOD_BINARY_DIR}/include>"
@@ -72,6 +74,7 @@ TARGET_INCLUDE_DIRECTORIES(eastwood PUBLIC
 
 IF (BUILD_STATIC_LIBS)
   ADD_LIBRARY( eastwood-static STATIC ${LIBEASTWOOD_SRCS} )
+  target_compile_definitions(eastwood-static PRIVATE EASTWOOD_OPL_ENABLE_SIMD=1)
   target_link_libraries(eastwood-static PRIVATE Threads::Threads)
   SET_TARGET_PROPERTIES(eastwood-static PROPERTIES OUTPUT_NAME eastwood CLEAN_DIRECT_OUTPUT 1)
 ENDIF(BUILD_STATIC_LIBS)

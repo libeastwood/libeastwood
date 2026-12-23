@@ -44,6 +44,13 @@
 
 #include "eastwood/adl/fmopl.h"
 
+#if defined(EASTWOOD_OPL_ENABLE_SIMD) && (defined(__GNUC__) || defined(__clang__)) && \
+    !defined(_MSC_VER) && !defined(_WIN32) && (defined(__i386__) || defined(__x86_64__))
+#define EASTWOOD_OPL_AVX2 1
+#include <immintrin.h>
+__attribute__((visibility("hidden"))) int eastwood_opl_avx2_available(void);
+#endif
+
 #ifndef PI
 #define PI 3.14159265358979323846
 #endif
@@ -187,6 +194,9 @@ static const INT32 SL_TABLE[16]={
 typedef struct {
     INT32 total_level[2 * TL_MAX];
     INT32 *waveforms[4 * SIN_ENT];
+#ifdef EASTWOOD_OPL_AVX2
+    INT32 wave_offsets[4 * SIN_ENT];
+#endif
     INT32 amplitude[2 * AMS_ENT];
     INT32 vibrato[2 * VIB_ENT];
 } OPLSharedTables;
@@ -681,6 +691,10 @@ static int open_shared_tables(void)
 
     build_total_level_table(tables->total_level);
     build_waveform_table(tables);
+#ifdef EASTWOOD_OPL_AVX2
+    for (int i = 0; i < 4 * SIN_ENT; ++i)
+        tables->wave_offsets[i] = (INT32)(tables->waveforms[i] - tables->total_level);
+#endif
     build_envelope_curve();
     build_modulation_tables(tables);
     shared_tables = tables;
@@ -1044,6 +1058,78 @@ INLINE void render_fm_channels(FM_OPL *chip, int rhythm, OPLModulation lfo)
 /*		YM3812 local section                                                   */
 /*******************************************************************************/
 
+/* A finished melodic operator has neither an envelope transition nor
+ * a phase update: render_modulator/render_carrier return zero before
+ * touching Cnt. The legacy amplitude table is nonnegative. Do not apply
+ * this to the percussion operators, which advance even at zero output. */
+static int finished_melodic_slot(const OPL_SLOT *slot)
+{
+    return slot->evc == EG_OFF && slot->eve == EG_OFF+1 &&
+           slot->evs == 0 && slot->TLL >= 0 && slot->TLL <= TL_MAX;
+}
+
+#ifdef EASTWOOD_OPL_AVX2
+#ifdef EASTWOOD_OPL_TEST_HOOK
+static unsigned opl_simd_calls_test;
+#endif
+
+static int stable_melodic_slot(const OPL_SLOT *slot)
+{
+    return !slot->ams && !slot->vib && slot->evs == 0 &&
+           slot->evc >= 0 && slot->evc <= EG_OFF && slot->evc < slot->eve &&
+           slot->TLL >= 0 && slot->TLL <= TL_MAX;
+}
+
+/* Eight independent phase samples. No envelope transition, LFO, or
+ * inter-sample feedback is permitted by the caller. Use the exact
+ * legacy waveform/level tables, including silent waveform quadrants. */
+__attribute__((target("avx2"),always_inline))
+static inline __m256i stable_operator_avx2(OPL_SLOT *slot, __m256i modulation)
+{
+    const int env = slot->TLL + ENV_CURVE[slot->evc >> ENV_BITS];
+    if (env >= EG_ENT - 1)
+        return _mm256_setzero_si256();
+    const __m256i phase = _mm256_add_epi32(_mm256_set1_epi32((INT32)slot->Cnt),
+        _mm256_mullo_epi32(_mm256_set1_epi32((INT32)slot->Incr),
+                           _mm256_setr_epi32(1,2,3,4,5,6,7,8)));
+    slot->Cnt += 8u * slot->Incr;
+    const __m256i index = _mm256_and_si256(
+        _mm256_srli_epi32(_mm256_add_epi32(phase, modulation), FREQ_BITS - 11),
+        _mm256_set1_epi32(SIN_ENT - 1));
+    const INT32 *offsets = shared_tables->wave_offsets +
+        (slot->wavetable - shared_tables->waveforms);
+    const __m256i level = _mm256_i32gather_epi32(offsets, index, sizeof(INT32));
+    return _mm256_i32gather_epi32(shared_tables->total_level + env, level, sizeof(INT32));
+}
+
+__attribute__((target("avx2"),noinline))
+static void render_stable_channels_avx2(OPL_CH *const *active, int count, OPLSAMPLE *buf, int length)
+{
+    const __m256i zero = _mm256_setzero_si256();
+    for (int i = 0; i < length; i += 8) {
+        __m256i sum = zero;
+        for (int c = 0; c < count; ++c) {
+            OPL_CH *ch = active[c];
+            const int env = ch->SLOT[0].TLL + ENV_CURVE[ch->SLOT[0].evc >> ENV_BITS];
+            /* With no feedback, audible modulators leave history alone.
+             * Silent modulators shift zeros into both history entries. */
+            if (env >= EG_ENT - 1)
+                ch->op1_out[0] = ch->op1_out[1] = 0;
+            const __m256i mod = stable_operator_avx2(&ch->SLOT[0], zero);
+            const __m256i car = stable_operator_avx2(&ch->SLOT[1], ch->CON ? zero : mod);
+            sum = _mm256_add_epi32(sum, ch->CON ? _mm256_add_epi32(mod, car) : car);
+            feedback2 = ch->CON ? 0 : _mm256_extract_epi32(mod, 7);
+        }
+        outd[0] = _mm256_extract_epi32(sum, 7);
+        sum = _mm256_max_epi32(_mm256_set1_epi32(OPL_MINOUT),
+                              _mm256_min_epi32(sum, _mm256_set1_epi32(OPL_MAXOUT)));
+        sum = _mm256_srai_epi32(sum, OPL_OUTSB);
+        const __m128i pcm = _mm_packs_epi32(_mm256_castsi256_si128(sum), _mm256_extracti128_si256(sum, 1));
+        _mm_storeu_si128((__m128i *)(buf + i), pcm);
+    }
+}
+#endif
+
 /* ---------- update one of chip ----------- */
 void YM3812UpdateOne(FM_OPL *OPL, INT16 *buffer, int length)
 {
@@ -1055,18 +1141,85 @@ void YM3812UpdateOne(FM_OPL *OPL, INT16 *buffer, int length)
 	UINT8 rythm = OPL->rythm&0x20;
 
 	select_legacy_render_cache(OPL);
-    for( i=0; i < length ; i++ )
-	{
-		/*            channel A         channel B         channel C      */
-		/* LFO */
-		const OPLModulation lfo = sample_modulation(&amsCnt, &vibCnt);
-		outd[0] = 0;
-		render_fm_channels(OPL, rythm, lfo);
-		/* limit check */
-		data = Limit( outd[0] , OPL_MAXOUT, OPL_MINOUT );
-		/* store to sound buffer */
-		buf[i] = data >> OPL_OUTSB;
-	}
+    const int channel_count = rythm ? 6 : 9;
+    OPL_CH *active[9];
+    int active_count = channel_count;
+    /* Small updates retain the original loop. For a larger block, no
+     * register writes can occur between samples, so a terminal envelope
+     * stays terminal throughout the block. */
+    if (length >= 16) {
+        active_count = 0;
+        for (int c = 0; c < channel_count; ++c) {
+            OPL_CH *ch = &OPL->P_CH[c];
+            if (finished_melodic_slot(&ch->SLOT[0]) &&
+                finished_melodic_slot(&ch->SLOT[1])) {
+                /* The silent modulator shifts in zero every sample.
+                 * After at least two samples both history entries are 0. */
+                ch->op1_out[0] = ch->op1_out[1] = 0;
+            } else {
+                active[active_count++] = ch;
+            }
+        }
+    }
+    int first = 0;
+#ifdef EASTWOOD_OPL_AVX2
+    /* Only send a completely stable melodic active set to SIMD. Mixed
+     * blocks and rhythm retain their faster sample-major scalar path.
+     * The list was populated above for every length >= 64. */
+    if (length >= 64 && !rythm && active_count > 0) {
+        int stable = 1;
+        for (int c = 0; c < active_count; ++c) {
+            const OPL_CH *ch = active[c];
+            if (ch->FB || !stable_melodic_slot(&ch->SLOT[0]) ||
+                          !stable_melodic_slot(&ch->SLOT[1])) {
+                stable = 0;
+                break;
+            }
+        }
+        if (stable && eastwood_opl_avx2_available()) {
+            first = length & ~7;
+#ifdef EASTWOOD_OPL_TEST_HOOK
+            ++opl_simd_calls_test;
+#endif
+            render_stable_channels_avx2(active, active_count, buf, first);
+            amsCnt += (UINT32)first * (UINT32)amsIncr;
+            vibCnt += (UINT32)first * (UINT32)vibIncr;
+            if (active[active_count-1] != &OPL->P_CH[8])
+                feedback2 = 0;
+        }
+    }
+#endif
+    if (active_count == channel_count) {
+        for (i = first; i < length; ++i) {
+            const OPLModulation lfo = sample_modulation(&amsCnt, &vibCnt);
+            outd[0] = 0;
+            render_fm_channels(OPL, rythm, lfo);
+            data = Limit(outd[0], OPL_MAXOUT, OPL_MINOUT);
+            buf[i] = data >> OPL_OUTSB;
+        }
+    } else if (active_count == 0 && !rythm) {
+        /* Unsigned counter arithmetic is modulo 2^32, exactly as in
+         * sample_modulation. No operator or percussion state changes. */
+        amsCnt += (UINT32)length * (UINT32)amsIncr;
+        vibCnt += (UINT32)length * (UINT32)vibIncr;
+        outd[0] = feedback2 = 0;
+        memset(buf, 0, (size_t)length * sizeof(*buf));
+    } else {
+        for (i = first; i < length; ++i) {
+            const OPLModulation lfo = sample_modulation(&amsCnt, &vibCnt);
+            outd[0] = 0;
+            for (int c = 0; c < active_count; ++c)
+                OPL_CALC_CH(active[c], lfo);
+            if (rythm)
+                OPL_CALC_RH(OPL, lfo);
+            data = Limit(outd[0], OPL_MAXOUT, OPL_MINOUT);
+            buf[i] = data >> OPL_OUTSB;
+        }
+        /* Preserve the legacy scratch value when the final melodic
+         * channel was silent; it is not an input to the next sample. */
+        if (!rythm && active[active_count-1] != &OPL->P_CH[8])
+            feedback2 = 0;
+    }
 
 	OPL->amsCnt = amsCnt;
 	OPL->vibCnt = vibCnt;

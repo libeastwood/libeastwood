@@ -363,10 +363,20 @@ if(LIBEASTWOOD_USE_CPUINFO)
 endif()
 add_test(NAME aud-kernels-bitexact COMMAND eastwood-aud-kernels-test)
 
-# Experimental channel-major OPL synthesis/mixing. Not linked to the
-# library or used for dispatch; run manually to compare against FMOPL.
-if(LIBEASTWOOD_BUILD_BENCHMARKS AND UNIX AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-  add_executable(eastwood-opl-simd-experiment opl_simd_experiment.c)
+# Compare the real FMOPL entry point with the original sample-major
+# implementation. The standalone executable also supports --bench.
+if(UNIX AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+  add_executable(eastwood-opl-simd-experiment opl_simd_experiment.c
+    ../src/adl/OplSimdDispatch.cpp)
   target_include_directories(eastwood-opl-simd-experiment PRIVATE "${LIBEASTWOOD_SOURCE_DIR}/include")
+  target_compile_definitions(eastwood-opl-simd-experiment PRIVATE EASTWOOD_OPL_ENABLE_SIMD=1)
+  if(EASTWOOD_HAS_STD_SIMD)
+    target_compile_definitions(eastwood-opl-simd-experiment PRIVATE EASTWOOD_PCM_STD_SIMD=1)
+  endif()
+  if(LIBEASTWOOD_USE_CPUINFO)
+    target_compile_definitions(eastwood-opl-simd-experiment PRIVATE ${LIBEASTWOOD_CPUINFO_DEFINITIONS})
+    target_link_libraries(eastwood-opl-simd-experiment PRIVATE PkgConfig::DRAKX_CPUINFO)
+  endif()
   target_link_libraries(eastwood-opl-simd-experiment PRIVATE m)
+  add_test(NAME opl-operator-bitexact COMMAND eastwood-opl-simd-experiment)
 endif()
