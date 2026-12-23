@@ -1380,13 +1380,37 @@ static inline __m512i noise_avx512(FM_OPL *chip, __m512i steps)
             _mm512_srlv_epi32(_mm512_set1_epi32(bits), ticks), _mm512_set1_epi32(1))));
 }
 
+__attribute__((target("avx512f,avx512bw"),always_inline))
+static inline __m512i other_drums_avx512(OPL_CH *ch, __m512i amps, __m512i vibes, __m512i steps,
+                                         __m512i bass, __m512i white)
+{
+    OPL_SLOT *hat = &ch[7].SLOT[0], *snare = &ch[7].SLOT[1];
+    OPL_SLOT *tom = &ch[8].SLOT[0], *cymbal = &ch[8].SLOT[1];
+    OPL_SLOT *slots[] = {hat, snare, tom, cymbal};
+    __m512i env[4];
+    for (int k = 0; k < 4; ++k) {
+        env[k] = envelope_avx512(slots[k], steps);
+        if (slots[k]->ams) env[k] = _mm512_add_epi32(env[k], amps);
+    }
+    const __m512i hp = drum_phase(hat, 2u * hat->Incr, vibes, steps);
+    const __m512i sp = drum_phase(snare, ch[7].fc * 8u, vibes, steps);
+    const __m512i tp = drum_phase(tom, tom->Incr, vibes, steps);
+    const __m512i cp = drum_phase(cymbal, ch[8].fc * 48u, vibes, steps);
+    /* Match the cross-wired phase and envelope sources in OPL_CALC_RH. */
+    const __m512i tone = _mm512_add_epi32(sp, drum_sample(cymbal, cp, white));
+    const __m512i sd = drum_sample(hat, hp, _mm512_add_epi32(env[1], white));
+    const __m512i hh = drum_sample(snare, tone, _mm512_add_epi32(env[0], white));
+    const __m512i top = drum_sample(snare, tone, env[3]);
+    const __m512i tam = drum_sample(tom, tp, env[2]);
+    return _mm512_add_epi32(_mm512_add_epi32(bass, _mm512_slli_epi32(sd, 3)),
+        _mm512_slli_epi32(_mm512_add_epi32(tam, _mm512_add_epi32(hh, top)), 1));
+}
+
 __attribute__((target("avx512f,avx512bw"),noinline))
 static __m512i render_drums_avx512(FM_OPL *chip, __m512i amps, __m512i vibes, __m512i steps,
                                   int uniform_amp, int uniform_vib)
 {
     OPL_CH *ch = chip->P_CH;
-    OPL_SLOT *hat = &ch[7].SLOT[0], *snare = &ch[7].SLOT[1];
-    OPL_SLOT *tom = &ch[8].SLOT[0], *cymbal = &ch[8].SLOT[1];
     const __m512i white = noise_avx512(chip, steps);
     OPL_CH *bd = &ch[6];
     __m512i bass;
@@ -1514,30 +1538,14 @@ static __m512i render_drums_avx512(FM_OPL *chip, __m512i amps, __m512i vibes, __
         bass = _mm512_slli_epi32(operator_avx512(&bd->SLOT[1], mod, steps,
             &audible, 1, amps, vibes, uniform_amp, uniform_vib), 1);
     }
-    OPL_SLOT *slots[] = {hat, snare, tom, cymbal};
-    __m512i env[4];
-    for (int k = 0; k < 4; ++k) {
-        env[k] = envelope_avx512(slots[k], steps);
-        if (slots[k]->ams) env[k] = _mm512_add_epi32(env[k], amps);
-    }
-    const __m512i hp = drum_phase(hat, 2u * hat->Incr, vibes, steps);
-    const __m512i sp = drum_phase(snare, ch[7].fc * 8u, vibes, steps);
-    const __m512i tp = drum_phase(tom, tom->Incr, vibes, steps);
-    const __m512i cp = drum_phase(cymbal, ch[8].fc * 48u, vibes, steps);
-    /* Match the cross-wired phase and envelope sources in OPL_CALC_RH. */
-    const __m512i tone = _mm512_add_epi32(sp, drum_sample(cymbal, cp, white));
-    const __m512i sd = drum_sample(hat, hp, _mm512_add_epi32(env[1], white));
-    const __m512i hh = drum_sample(snare, tone, _mm512_add_epi32(env[0], white));
-    const __m512i top = drum_sample(snare, tone, env[3]);
-    const __m512i tam = drum_sample(tom, tp, env[2]);
-    return _mm512_add_epi32(_mm512_add_epi32(bass, _mm512_slli_epi32(sd, 3)),
-        _mm512_slli_epi32(_mm512_add_epi32(tam, _mm512_add_epi32(hh, top)), 1));
+    return other_drums_avx512(ch, amps, vibes, steps, bass, white);
 }
 
 /* One chip sample per iteration, one independent channel per lane.
  * Restrict this kernel to steady, audible operators without LFO. */
 #ifdef EASTWOOD_OPL_TEST_HOOK
-static unsigned channelBlocks;
+static unsigned channelBlocks, dynamicChannelBlocks;
+static int dynamicThreshold;
 static int channelThreshold = 7;
 #endif
 
@@ -1607,6 +1615,113 @@ static void render_feedback_avx512(OPL_CH *const *active, int count, INT16 *buf,
     feedback2 = active[count-1]->CON ? 0 : prev[count-1];
 }
 
+__attribute__((target("avx512f,avx512bw"),noinline))
+static void render_dynamic_channels(FM_OPL *chip, OPL_CH *const *active, int count, INT16 *buf, int length, int rhythm)
+{
+#ifdef EASTWOOD_OPL_TEST_HOOK
+    ++dynamicChannelBlocks;
+#endif
+    _Alignas(64) UINT32 phase[2][16] = {0}, step[2][16] = {0};
+    _Alignas(64) INT32 wave[2][16] = {0}, env[2][16] = {0};
+    _Alignas(64) INT32 prev[16] = {0}, old[16] = {0}, shift[16] = {0};
+    _Alignas(64) INT32 counter[2][16] = {0}, rate[2][16] = {0}, limit[2][16] = {0};
+    __mmask16 am[2] = {0}, vib[2] = {0}, additive = 0;
+    /* The final rhythm lane always uses serial routing and double gain. */
+    const __mmask16 bass = rhythm ? 1u << (count-1) : 0;
+    const __mmask16 mask = (1u << count) - 1;
+    for (int k = 0; k < count; ++k) {
+        OPL_CH *ch = active[k];
+        for (int op = 0; op < 2; ++op) {
+            OPL_SLOT *s = &ch->SLOT[op];
+            phase[op][k] = s->Cnt;
+            step[op][k] = s->Incr;
+            wave[op][k] = (INT32)(s->wavetable - shared_tables->waveforms);
+            env[op][k] = s->TLL;
+            counter[op][k] = s->evc;
+            rate[op][k] = s->evs;
+            limit[op][k] = s->eve;
+            if (s->ams) am[op] |= 1u << k;
+            if (s->vib) vib[op] |= 1u << k;
+        }
+        prev[k] = ch->op1_out[0];
+        old[k] = ch->op1_out[1];
+        shift[k] = ch->FB;
+        if (ch->CON) additive |= 1u << k;
+    }
+    __m512i m = _mm512_load_si512(phase[0]), c = _mm512_load_si512(phase[1]);
+    __m512i x = _mm512_load_si512(prev), y = _mm512_load_si512(old);
+    const __m512i dm = _mm512_load_si512(step[0]), dc = _mm512_load_si512(step[1]);
+    const __m512i wm = _mm512_load_si512(wave[0]), wc = _mm512_load_si512(wave[1]);
+    const __m512i em = _mm512_load_si512(env[0]), ec = _mm512_load_si512(env[1]);
+    const __m512i shifts = _mm512_load_si512(shift);
+    additive &= ~bass;
+    UINT32 ac = chip->amsCnt, vc = chip->vibCnt;
+    const __m512i steps = _mm512_setr_epi32(1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16);
+    _Alignas(64) INT32 drums[16] = {0};
+    for (int j = 0; j < length; ++j) {
+        if (rhythm && !(j & 15)) {
+            const __m512i av = _mm512_add_epi32(_mm512_set1_epi32(ac),
+                _mm512_mullo_epi32(steps, _mm512_set1_epi32(amsIncr)));
+            const __m512i vv = _mm512_add_epi32(_mm512_set1_epi32(vc),
+                _mm512_mullo_epi32(steps, _mm512_set1_epi32(vibIncr)));
+            _mm512_store_si512(drums, other_drums_avx512(chip->P_CH,
+                _mm512_i32gather_epi32(_mm512_srli_epi32(av, AMS_SHIFT), ams_table, 4),
+                _mm512_i32gather_epi32(_mm512_srli_epi32(vv, VIB_SHIFT), vib_table, 4),
+                steps, _mm512_setzero_si512(), noise_avx512(chip, steps)));
+        }
+        const OPLModulation lfo = sample_modulation(&ac, &vc);
+        __m512i levels[2], delta[2];
+        __mmask16 audible[2];
+        for (int op = 0; op < 2; ++op) {
+            __m512i pos = _mm512_add_epi32(_mm512_load_si512(counter[op]), _mm512_load_si512(rate[op]));
+            unsigned changed = mask & _mm512_cmpge_epi32_mask(pos, _mm512_load_si512(limit[op]));
+            /* Only boundary lanes need the original envelope state machine. */
+            while (changed) {
+                const unsigned k = __builtin_ctz(changed);
+                OPL_SLOT *slot = &active[k]->SLOT[op];
+                slot->evc = counter[op][k];
+                OPL_CALC_SLOT(slot, 0);
+                rate[op][k] = slot->evs;
+                limit[op][k] = slot->eve;
+                pos = _mm512_mask_set1_epi32(pos, 1u << k, slot->evc);
+                changed &= changed - 1;
+            }
+            _mm512_store_si512(counter[op], pos);
+            const __m512i curve = _mm512_i32gather_epi32(_mm512_srli_epi32(pos, ENV_BITS), ENV_CURVE, 4);
+            levels[op] = _mm512_add_epi32(curve, op ? ec : em);
+            levels[op] = _mm512_mask_add_epi32(levels[op], am[op], levels[op],
+                                                _mm512_set1_epi32(lfo.amplitude));
+            audible[op] = mask & _mm512_cmplt_epu32_mask(levels[op], _mm512_set1_epi32(EG_ENT-1));
+            const __m512i inc = op ? dc : dm;
+            delta[op] = _mm512_mask_mov_epi32(inc, vib[op], _mm512_srli_epi32(
+                _mm512_mullo_epi32(inc, _mm512_set1_epi32(lfo.vibrato)), 8));
+        }
+        m = _mm512_mask_add_epi32(m, audible[0], m, delta[0]);
+        c = _mm512_mask_add_epi32(c, audible[1], c, delta[1]);
+        const __m512i fb = _mm512_srav_epi32(_mm512_add_epi32(x, y), shifts);
+        y = x;
+        x = channel_lookup_avx512(_mm512_add_epi32(m, fb), wm, levels[0], audible[0]);
+        const __m512i angle = _mm512_mask_add_epi32(c, mask & ~additive, c, x);
+        const __m512i car = channel_lookup_avx512(angle, wc, levels[1], audible[1]);
+        const __m512i mix = _mm512_mask_add_epi32(car, additive, car, x);
+        outd[0] = drums[j & 15] + _mm512_reduce_add_epi32(_mm512_mask_add_epi32(mix, bass, mix, car));
+        buf[j] = Limit(outd[0], OPL_MAXOUT, OPL_MINOUT) >> OPL_OUTSB;
+    }
+    _mm512_store_si512(phase[0], m);
+    _mm512_store_si512(phase[1], c);
+    _mm512_store_si512(prev, x);
+    _mm512_store_si512(old, y);
+    for (int k = 0; k < count; ++k) {
+        active[k]->SLOT[0].evc = counter[0][k];
+        active[k]->SLOT[1].evc = counter[1][k];
+        active[k]->SLOT[0].Cnt = phase[0][k];
+        active[k]->SLOT[1].Cnt = phase[1][k];
+        active[k]->op1_out[0] = prev[k];
+        active[k]->op1_out[1] = old[k];
+    }
+    feedback2 = !rhythm && active[count-1]->CON ? 0 : prev[count-1];
+}
+
 static int parallel_feedback_ready(OPL_CH *const *active, int count)
 {
 #ifdef EASTWOOD_OPL_TEST_HOOK
@@ -1623,6 +1738,22 @@ static int parallel_feedback_ready(OPL_CH *const *active, int count)
                 return 0;
         }
     }
+    return 1;
+}
+
+static int dynamic_channels_ready(OPL_CH *const *active, int count)
+{
+    /* Gather cost varies by microarchitecture. The dynamic path lost
+     * on EPYC, so keep the previous renderer outside the Intel path.
+     * Feature and OS-state checks have already passed at dispatch. */
+#ifdef EASTWOOD_OPL_TEST_HOOK
+    if (dynamicThreshold) {
+        if (count < dynamicThreshold) return 0;
+    } else
+#endif
+    if (count < 7 || !__builtin_cpu_is("intel")) return 0;
+    for (int k = 0; k < count; ++k)
+        if (!active[k]->FB) return 0;
     return 1;
 }
 
@@ -1768,9 +1899,12 @@ void YM3812UpdateOne(FM_OPL *OPL, INT16 *buffer, int length)
 #ifdef EASTWOOD_OPL_TEST_HOOK
             ++opl_avx512_calls_test;
 #endif
+            if (rythm) active[active_count] = &OPL->P_CH[6];
             if (mixed && !rythm && parallel_feedback_ready(active, active_count)) {
                 first = length;
                 render_feedback_avx512(active, active_count, buf, first);
+            } else if (mixed && dynamic_channels_ready(active, active_count + !!rythm)) {
+                render_dynamic_channels(OPL, active, active_count + !!rythm, buf, first, rythm);
             } else if (mixed) {
 #ifdef EASTWOOD_OPL_TEST_HOOK
                 ++opl_extended_calls_test;

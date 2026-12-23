@@ -387,6 +387,61 @@ static void channelPatch(FM_OPL *chip, int voices)
     }
 }
 
+static void dynamicPatch(FM_OPL *chip, int voices, unsigned mode)
+{
+    patch(chip,voices,mode == 96 ? 39 : 71);
+    for (int k = 0; k < 9; ++k)
+        writeReg(chip,0xc0+k,2*(1+k%7)+(k&1));
+    if (mode != 98) {
+        for (int k=voices; k<9; ++k)
+            for (int op=0; op<2; ++op) {
+                OPL_SLOT *slot=&chip->P_CH[k].SLOT[op];
+                slot->evc=EG_OFF;
+                slot->eve=EG_OFF+1;
+                slot->evs=0;
+            }
+    }
+    if (mode == 98) {
+        writeReg(chip,0xc6,15);
+        writeReg(chip,0xbd,0xff);
+    }
+}
+
+static int dynamicParity(void)
+{
+    const int rates[] = {8000,44100,48000,96000};
+    const int sizes[] = {64,65,127,256,513};
+    for (unsigned mode=96; mode<=98; ++mode)
+        for (int r=0; r<4; ++r) {
+            FM_OPL *x=OPLCreate(OPL_TYPE_YM3812,3579545,rates[r]);
+            FM_OPL *y=OPLCreate(OPL_TYPE_YM3812,3579545,rates[r]);
+            if (!x || !y) return 0;
+            dynamicPatch(x,9,mode);
+            dynamicPatch(y,9,mode);
+            x->amsCnt=y->amsCnt=-17;
+            x->vibCnt=y->vibCnt=-31;
+            INT16 a[513],b[513];
+            unsigned before=dynamicChannelBlocks;
+            for (int j=0; j<60; ++j) {
+                int n=sizes[j%5];
+                if (j==20 || j==40) {
+                    writeReg(x,0xb2,j==20?14:46);
+                    writeReg(y,0xb2,j==20?14:46);
+                }
+                referenceRender(x,a,n);
+                YM3812UpdateOne(y,b,n);
+                if (!sameState(x,y) || memcmp(a,b,n*sizeof(*a))) {
+                    fprintf(stderr,"dynamic mismatch mode=%u rate=%d block=%d\n",mode,rates[r],j);
+                    return 0;
+                }
+            }
+            OPLDestroy(x);
+            OPLDestroy(y);
+            if (before==dynamicChannelBlocks) return 0;
+        }
+    return 1;
+}
+
 static int channelParity(int threshold)
 {
     const int sizes[] = {64,65,127,256,513};
@@ -419,12 +474,13 @@ static double measure(Render fn,int voices,int size,unsigned seed)
     FM_OPL* chip=OPLCreate(OPL_TYPE_YM3812,3579545,48000);
     if(!chip)exit(1);
 #ifdef EASTWOOD_OPL_AVX2
-    if (seed == 15) channelPatch(chip, voices);
+    if (seed >= 96) dynamicPatch(chip,voices,seed);
+    else if (seed == 15) channelPatch(chip, voices);
     else
 #endif
         patch(chip,voices,seed>=89?87:seed);
-    if(seed>=80) writeReg(chip,0xbd,0xff);
-    if(seed>=89) sustainBass(chip,seed==91);
+    if(seed>=80 && seed<96) writeReg(chip,0xbd,0xff);
+    if(seed>=89 && seed<96) sustainBass(chip,seed==91);
 #ifdef OPL_EXPERIMENT_AVX2
     initWaveOffsets();
 #endif
@@ -463,6 +519,22 @@ int main(int argc,char** argv)
 {
 #ifdef EASTWOOD_OPL_AVX2
     if (eastwood_opl_avx512_available()) {
+        dynamicThreshold=7;
+        if (!dynamicParity()) return 1;
+        dynamicThreshold=0;
+        printf("Dynamic feedback parity passed (%u blocks)\n",dynamicChannelBlocks);
+        if (argc==2 && !strcmp(argv[1],"--bench-dynamic")) {
+            for (unsigned mode=96; mode<=98; ++mode)
+                for (int n=7; n<=(mode==98?7:9); ++n) {
+                    dynamicThreshold=10;
+                    double a=median(YM3812UpdateOne,n,256,mode);
+                    dynamicThreshold=7;
+                    double b=median(YM3812UpdateOne,n,256,mode);
+                    printf("%s channels=%d old/new %.2f/%.2f ns %.3fx\n",
+                           mode==96?"dynamic":mode==97?"dynamic+LFO":"rhythm+LFO",n,a,b,a/b);
+                }
+            return 0;
+        }
         if (!channelParity(channelThreshold)) return 1;
         channelThreshold = 1;
         if (!channelParity(channelThreshold)) return 1;
