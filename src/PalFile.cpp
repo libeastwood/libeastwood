@@ -1,4 +1,5 @@
 #include <array>
+#include "PaletteKernels.h"
 #include <istream>
 
 #include "eastwood/StdDef.h"
@@ -12,17 +13,6 @@ namespace {
 
 using PackedPalette = std::array<uint8_t, 256 * 3>;
 
-template <unsigned Shift>
-void expandPalette(const PackedPalette& rgb, Color* colors)
-{
-    for (std::size_t i = 0; i < 256; ++i) {
-        const auto offset = i * 3;
-        colors[i] = {static_cast<uint8_t>(rgb[offset] << Shift),
-                     static_cast<uint8_t>(rgb[offset + 1] << Shift),
-                     static_cast<uint8_t>(rgb[offset + 2] << Shift), 0};
-    }
-}
-
 }
 
 PalFile::PalFile(std::istream &stream, bool fullpal) : _palette(256)
@@ -34,9 +24,9 @@ PalFile::PalFile(std::istream &stream, bool fullpal) : _palette(256)
 
     // Choose the depth once and expand into the already-sized palette.
     if (fullpal)
-        expandPalette<0>(rgb, _palette._palette.data());
+        palette_kernels::expand<0>(rgb.data(), _palette._palette.data(), 256);
     else
-        expandPalette<2>(rgb, _palette._palette.data());
+        palette_kernels::expand<2>(rgb.data(), _palette._palette.data(), 256);
 }
 
 PalFile::~PalFile()

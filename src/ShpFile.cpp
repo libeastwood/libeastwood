@@ -1,3 +1,4 @@
+#include "PaletteKernels.h"
 #include <algorithm>
 #include <array>
 #include <cstdarg>
@@ -255,11 +256,8 @@ void decodeDuneFormat2(std::span<const uint8_t> encoded, std::span<uint8_t> outp
 
 void remapDunePalette(const std::array<uint8_t, 16>& palette, std::span<uint8_t> pixels)
 {
-    for (auto& pixel : pixels) {
-        if (pixel >= palette.size())
-            throw Exception(LOG_ERROR, "ShpFile", "Pixel is outside the SHP palette remap");
-        pixel = palette[pixel];
-    }
+    if (!palette_kernels::remap(pixels.data(), pixels.size(), palette))
+        throw Exception(LOG_ERROR, "ShpFile", "Pixel is outside the SHP palette remap");
 }
 
 } // namespace
