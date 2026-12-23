@@ -57,8 +57,8 @@ int main()
 #ifdef EASTWOOD_PCM_STD_SIMD
         measure<redMean>("stdsimd", pal, targets, bestStandard<redMean>);
 #endif
-#ifdef EASTWOOD_PCM_X86_TARGETS
-        if (eastwood::pcm::selectedBackend() == eastwood::pcm::Backend::avx512)
+#ifdef EASTWOOD_SIMD_X86_TARGETS
+        if (eastwood::simd::selectedBackend() == eastwood::simd::Backend::avx512)
             measure<redMean>("avx512", pal, targets, bestAvx512<redMean>);
 #endif
         measure<redMean>("dispatch", pal, targets, best<redMean>);

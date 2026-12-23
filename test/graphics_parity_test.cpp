@@ -12,7 +12,7 @@
 namespace {
 
 using Bytes = std::vector<uint8_t>;
-using Backend = eastwood::pcm::Backend;
+using Backend = eastwood::simd::Backend;
 using Scan = eastwood::graphics_scan::Backend;
 
 [[noreturn]] void fail(const char* name, int n, int mode, int offset)
@@ -85,7 +85,7 @@ void checkKernels()
 {
     checkLiterals(Scan::scalar);
     checkTails(Backend::scalar);
-    const auto selected = eastwood::pcm::selectedBackend();
+    const auto selected = eastwood::simd::selectedBackend();
     std::puts("Checking scalar kernels");
     if (selected == Backend::avx512) {
         std::puts("Checking AVX-512 kernels");

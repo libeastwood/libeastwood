@@ -38,6 +38,18 @@ int main()
             std::cerr << "PAL input did not consume exactly one palette at the current position\n";
             return 1;
         }
+        for (uint16_t i = 0; i < 256; ++i) {
+            const auto& color = loaded[i];
+            const unsigned shift = fullDepth ? 0 : 2;
+            const auto channel = [&](std::size_t c) {
+                return static_cast<uint8_t>(static_cast<uint8_t>(bytes[3*i+c]) << shift);
+            };
+            if (color.r != channel(0) || color.g != channel(1) ||
+                color.b != channel(2) || color.unused != 0) {
+                std::cerr << "PAL import did not preserve depth, RGB order or unused byte\n";
+                return 1;
+            }
+        }
     }
 
     std::ostream failed(nullptr);

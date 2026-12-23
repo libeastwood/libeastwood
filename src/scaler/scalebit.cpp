@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include <cstdint>
+#include "IndexedScaleKernels.h"
 #include "eastwood/scaler/scalebit.h"
 #include "eastwood/scaler/scale2x.h"
 #include "eastwood/scaler/scale3x.h"
@@ -39,6 +40,19 @@ void scale(Scaler mode, uint8_t* dst, uint16_t dstPitch, const uint8_t* src,
 {
     if (!scale_precondition(mode, bpp, width, height))
         return;
+
+#ifdef EASTWOOD_SIMD_X86_TARGETS
+    // Wide unaligned row kernels for all supported pixel sizes.
+    const auto accelerated=[&]<unsigned Bytes>() {
+        if (mode == Scale2X) return indexed_scale::tryBitmap<2,Bytes>(dst, dstPitch, src, srcPitch, width, height);
+        if (mode == Scale3X) return indexed_scale::tryBitmap<3,Bytes>(dst, dstPitch, src, srcPitch, width, height);
+        return false;
+    };
+    if ((bpp == 1 && accelerated.template operator()<1>()) ||
+        (bpp == 2 && accelerated.template operator()<2>()) ||
+        (bpp == 4 && accelerated.template operator()<4>()))
+        return;
+#endif
 
     unsigned options = 0;
     // SIMD loads require both bitmap bases and every row to be aligned.

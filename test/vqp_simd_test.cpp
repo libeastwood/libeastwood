@@ -22,8 +22,8 @@ static void compare(const PaletteChannels& pal, int r, int g, int b)
 #ifdef EASTWOOD_PCM_STD_SIMD
     if (bestStandard<RedMean>(pal, r, g, b) != expected) fail("standard");
 #endif
-#ifdef EASTWOOD_PCM_X86_TARGETS
-    if (eastwood::pcm::selectedBackend() == eastwood::pcm::Backend::avx512 &&
+#ifdef EASTWOOD_SIMD_X86_TARGETS
+    if (eastwood::simd::selectedBackend() == eastwood::simd::Backend::avx512 &&
         bestAvx512<RedMean>(pal, r, g, b) != expected) fail("AVX-512");
 #endif
 }
@@ -68,5 +68,5 @@ int main()
     static_assert(distance<false>(0, 0, 0, 255, 255, 255) == 3 * 65025);
     static_assert(distance<true>(0, 0, 0, 255, 255, 255) > 0);
     std::cout << "VQP parity: all cases passed; CPU dispatch="
-              << static_cast<int>(eastwood::pcm::selectedBackend()) << '\n';
+              << static_cast<int>(eastwood::simd::selectedBackend()) << '\n';
 }

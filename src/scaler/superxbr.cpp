@@ -181,7 +181,7 @@ void superXbrScale2x(const uint8_t* source, uint8_t* dest, int width, int height
 
     // A constant clamp that includes the pixel itself is a no-op. Only
     // bypass such pixels. Every other write must feed the next window.
-    const auto backend = pcm::selectedBackend();
+    const auto backend = simd::selectedBackend();
     for (int y = outHeight - 1; y >= 0; --y) {
         const uint8_t* rows[4];
         for (int j = 0; j < 4; ++j)

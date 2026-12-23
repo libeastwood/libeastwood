@@ -1,7 +1,7 @@
 #ifndef EASTWOOD_GRAPHICS_SCAN_KERNELS_H
 #define EASTWOOD_GRAPHICS_SCAN_KERNELS_H
 
-#include "PcmKernels.h" // Shared OS-aware runtime dispatch, optionally DrakXtools/cpuinfo.
+#include "SimdDispatch.h" // Shared OS-aware runtime dispatch, optionally DrakXtools/cpuinfo.
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -12,10 +12,10 @@ enum class Backend { scalar, avx2, avx512 };
 
 inline Backend selectedBackend() noexcept
 {
-#ifdef EASTWOOD_PCM_X86_TARGETS
-    switch (pcm::selectedBackend()) {
-    case pcm::Backend::avx512: return Backend::avx512;
-    case pcm::Backend::avx2: return Backend::avx2;
+#ifdef EASTWOOD_SIMD_X86_TARGETS
+    switch (simd::selectedBackend()) {
+    case simd::Backend::avx512: return Backend::avx512;
+    case simd::Backend::avx2: return Backend::avx2;
     default: break;
     }
 #endif
@@ -43,7 +43,7 @@ inline std::size_t xorPrefixScalar(const uint8_t* previous, const uint8_t* next,
     return matched;
 }
 
-#ifdef EASTWOOD_PCM_X86_TARGETS
+#ifdef EASTWOOD_SIMD_X86_TARGETS
 __attribute__((target("avx2"), noinline))
 static std::size_t differingPrefixAvx2(const uint8_t* previous,
                                        const uint8_t* next, std::size_t end) noexcept
@@ -114,7 +114,7 @@ static std::size_t xorPrefixAvx512(const uint8_t* previous, const uint8_t* next,
                                    delta, count - matched);
 }
 
-#endif // EASTWOOD_PCM_X86_TARGETS
+#endif // EASTWOOD_SIMD_X86_TARGETS
 
 // Find the first zero XOR delta or four-equal-byte XOR run in a literal.
 // The caller already consumed the first nonzero non-repeat byte. Each
@@ -136,7 +136,7 @@ inline std::size_t literalStopScalar(const uint8_t* a, const uint8_t* b,
     return i;
 }
 
-#ifdef EASTWOOD_PCM_X86_TARGETS
+#ifdef EASTWOOD_SIMD_X86_TARGETS
 __attribute__((target("avx2"), noinline))
 static std::size_t literalStopAvx2(const uint8_t* a, const uint8_t* b,
                                    std::size_t count, std::size_t lookahead) noexcept
@@ -201,7 +201,7 @@ inline std::size_t literalStop(const uint8_t* a, const uint8_t* b,
                                std::size_t count, std::size_t lookahead,
                                Backend backend) noexcept
 {
-#ifdef EASTWOOD_PCM_X86_TARGETS
+#ifdef EASTWOOD_SIMD_X86_TARGETS
     if (backend == Backend::avx512 && count >= 64 && lookahead >= 67)
         return literalStopAvx512(a, b, count, lookahead);
     if (backend == Backend::avx2 && count >= 32 && lookahead >= 35)
@@ -212,7 +212,7 @@ inline std::size_t literalStop(const uint8_t* a, const uint8_t* b,
     return literalStopScalar(a, b, count, lookahead);
 }
 
-#ifdef EASTWOOD_PCM_X86_TARGETS
+#ifdef EASTWOOD_SIMD_X86_TARGETS
 // Bits i..i+2 are set together exactly when bytes i..i+3 form a fill.
 // Joining the masks before testing triples covers the AVX2 lane boundary.
 __attribute__((target("avx2"), noinline))
@@ -240,7 +240,7 @@ static inline std::size_t literalLength(const uint8_t* p, std::size_t remaining,
                                         Backend backend) noexcept
 {
     constexpr std::size_t limit = 63;
-#ifdef EASTWOOD_PCM_X86_TARGETS
+#ifdef EASTWOOD_SIMD_X86_TARGETS
     if (remaining >= 66 && backend != Backend::scalar) {
         const auto mask = backend == Backend::avx512 ? adjacentMaskAvx512(p + 1)
                                                      : adjacentMaskAvx2(p + 1);
@@ -267,7 +267,7 @@ inline std::size_t differingPrefix(const uint8_t* previous, const uint8_t* next,
     // vector if a single scalar comparison already determines the answer.
     if (!end || previous[end - 1] != next[end - 1])
         return end;
-#ifdef EASTWOOD_PCM_X86_TARGETS
+#ifdef EASTWOOD_SIMD_X86_TARGETS
     if (backend == Backend::avx512 && end >= 64)
         return differingPrefixAvx512(previous, next, end);
     if (backend != Backend::scalar && end >= 32)
@@ -288,7 +288,7 @@ inline std::size_t xorPrefix(const uint8_t* previous, const uint8_t* next,
     const auto prefix = xorPrefixScalar(previous, next, delta, probe);
     if (prefix != probe || prefix == count)
         return prefix;
-#ifdef EASTWOOD_PCM_X86_TARGETS
+#ifdef EASTWOOD_SIMD_X86_TARGETS
     if (backend == Backend::avx512 && count - prefix >= 64)
         return prefix + xorPrefixAvx512(previous + prefix, next + prefix,
                                        delta, count - prefix);

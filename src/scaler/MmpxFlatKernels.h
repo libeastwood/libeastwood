@@ -4,7 +4,7 @@
 // The MMPX edge rules are intentionally scalar and ordered. SIMD only
 // recognizes blocks whose complete 3x3 neighbourhood is one palette index.
 // For such blocks, all four output pixels are provably the centre index.
-#include "../PcmKernels.h"
+#include "../SimdDispatch.h"
 #include <cstddef>
 #include <cstdint>
 #if defined(__aarch64__) && defined(__ARM_NEON)
@@ -18,12 +18,12 @@ enum class FlatBackend { scalar, sse2, avx2, avx512, neon };
 
 inline FlatBackend selectedFlatBackend()
 {
-#ifdef EASTWOOD_PCM_X86_TARGETS
-    switch (pcm::selectedBackend()) {
-    case pcm::Backend::avx512: return FlatBackend::avx512;
-    case pcm::Backend::avx2: return FlatBackend::avx2;
-    case pcm::Backend::sse2:
-    case pcm::Backend::standard: return FlatBackend::sse2;
+#ifdef EASTWOOD_SIMD_X86_TARGETS
+    switch (simd::selectedBackend()) {
+    case simd::Backend::avx512: return FlatBackend::avx512;
+    case simd::Backend::avx2: return FlatBackend::avx2;
+    case simd::Backend::sse2:
+    case simd::Backend::standard: return FlatBackend::sse2;
     default: break;
     }
 #elif defined(EASTWOOD_MMPX_ARM64_NEON)
@@ -45,7 +45,7 @@ inline bool bordersEqual(const uint8_t* above, const uint8_t* center,
            below[x - 1] == value && below[x + block] == value;
 }
 
-#ifdef EASTWOOD_PCM_X86_TARGETS
+#ifdef EASTWOOD_SIMD_X86_TARGETS
 __attribute__((target("sse2"), noinline))
 static bool uniform8(const uint8_t* above, const uint8_t* center,
                      const uint8_t* below, int x, uint8_t value) noexcept
@@ -133,7 +133,7 @@ inline unsigned flatBlock(const uint8_t* above, const uint8_t* center,
                           const uint8_t* below, int x, int width,
                           uint8_t value, FlatBackend backend) noexcept
 {
-#ifdef EASTWOOD_PCM_X86_TARGETS
+#ifdef EASTWOOD_SIMD_X86_TARGETS
     if (backend == FlatBackend::avx512 &&
         bordersEqual(above, center, below, x, width, 64, value) &&
         uniform64(above, center, below, x, value))

@@ -2,6 +2,8 @@
 #include <cstring>
 #include <limits>
 
+#include "GraphicsDecodeKernels.h"
+
 #include "eastwood/StdDef.h"
 
 #include "eastwood/Decode.h"
@@ -69,43 +71,6 @@ std::streamsize Decode::streamSize()
     const auto size = _stream.tellg();
     _stream.seekg(pos);
     return static_cast<std::streamsize>(size);
-}
-
-static inline void copyFormat80(uint8_t* output, std::size_t destination,
-                                std::size_t source, std::size_t count)
-{
-    if (!count || destination == source)
-        return;
-    auto* dst = output + destination;
-    const auto* src = output + source;
-    if (source > destination) {
-        // Preserve the historical low-to-high copy for this legacy case.
-        std::memmove(dst, src, count);
-        return;
-    }
-    const auto distance = destination - source;
-    if (distance >= count) {
-        std::memcpy(dst, src, count);
-        return;
-    }
-    if (distance == 1) {
-        std::memset(dst, *src, count);
-        return;
-    }
-    if (count <= 16) {
-        for (std::size_t i = 0; i < count; ++i)
-            dst[i] = src[i];
-        return;
-    }
-
-    // Start by copying one period. The bytes just written are now safe
-    // source data; double the available run with non-overlapping copies.
-    std::memcpy(dst, src, distance);
-    for (std::size_t copied = distance; copied < count;) {
-        const auto chunk = std::min(copied, count - copied);
-        std::memcpy(dst + copied, dst, chunk);
-        copied += chunk;
-    }
 }
 
 void Decode::decodeRLE(uint8_t *image_out)
@@ -200,7 +165,7 @@ std::size_t decode80Bytes(std::istream &input, uint8_t *output, std::size_t capa
             if (distance > written)
                 throw Exception(LOG_ERROR, "decode80From", "Decode80 position is outside memory area (format probably not supported yet)");
             checkRange(written, count);
-            copyFormat80(output, written, written - distance, count);
+            graphics_decode::repeat(output, written, written - distance, count);
         } else if ((command & 0x40) == 0) {
             count = command & 0x3f;
             if (!count)
@@ -222,7 +187,7 @@ std::size_t decode80Bytes(std::istream &input, uint8_t *output, std::size_t capa
             checkRange(written, count);
             checkRange(position, count);
             if (count)
-                copyFormat80(output, written, position, count);
+                graphics_decode::repeat(output, written, position, count);
         }
         written += count;
     }
@@ -274,14 +239,15 @@ std::size_t decode40Bytes(const uint8_t *input, std::size_t inputSize,
     const auto fill = [&](std::size_t count) {
         const auto value = takeByte();
         checkOutput(count);
-        for (std::size_t i = 0; i < count; ++i)
-            output[written++] ^= value;
+        if (count) graphics_decode::xorFill(output + written, count, value);
+        written += count;
     };
     const auto copy = [&](std::size_t count) {
         checkInput(count);
         checkOutput(count);
-        for (std::size_t i = 0; i < count; ++i)
-            output[written++] ^= input[consumed++];
+        if (count) graphics_decode::xorCopy(output + written, input + consumed, count);
+        written += count;
+        consumed += count;
     };
     const auto skip = [&](std::size_t count) {
         checkOutput(count);

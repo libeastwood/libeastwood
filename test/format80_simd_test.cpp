@@ -50,7 +50,7 @@ int main()
                 const auto exp = kernels::equalPrefixScalar(p, n, 0x57);
                 require(kernels::equalPrefix(p, n, 0x57, backend) == exp,
                         "dispatch byte prefix");
-#ifdef EASTWOOD_PCM_X86_TARGETS
+#ifdef EASTWOOD_SIMD_X86_TARGETS
                 if (backend != scan::Backend::scalar && n >= 32)
                     require(kernels::equalPrefixAvx2(p, n, 0x57) == exp, "AVX2");
                 if (backend == scan::Backend::avx512 && n >= 64)

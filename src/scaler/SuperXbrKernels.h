@@ -1,10 +1,15 @@
 #ifndef EASTWOOD_SUPERXBR_KERNELS_H
 #define EASTWOOD_SUPERXBR_KERNELS_H
 
-#include "../PcmKernels.h"
+#include "../SimdDispatch.h"
 #include <bit>
 #include <cstdint>
 #include <cstring>
+
+#ifdef EASTWOOD_PCM_STD_SIMD
+#include <simd>
+#include <span>
+#endif
 
 namespace eastwood::superxbr {
 
@@ -12,7 +17,7 @@ namespace eastwood::superxbr {
 // neighbour and the same pair one row above. Compare all four at matching
 // byte positions. Only a contiguous suffix of complete RGB triples can be
 // skipped. A difference in any channel ends the skip before that pixel.
-#ifdef EASTWOOD_PCM_X86_TARGETS
+#ifdef EASTWOOD_SIMD_X86_TARGETS
 __attribute__((target("avx2"), noinline))
 static int flatTail32(const uint8_t* end, const uint8_t* aboveEnd) noexcept
 {
@@ -43,22 +48,22 @@ static int flatTail64(const uint8_t* end, const uint8_t* aboveEnd) noexcept
 // end and aboveEnd point just past column x. The shifted loads need one
 // extra RGB pixel on the left. Reject a nonuniform first pixel cheaply.
 static inline int flatTail(const uint8_t* end, const uint8_t* aboveEnd,
-                           int rowBytes, pcm::Backend backend) noexcept
+                           int rowBytes, simd::Backend backend) noexcept
 {
     if (rowBytes < 6 || std::memcmp(end - 3, end - 6, 3) != 0 ||
         std::memcmp(end - 6, aboveEnd - 6, 6) != 0)
         return 0;
-#ifdef EASTWOOD_PCM_X86_TARGETS
-    if (backend == pcm::Backend::avx512 && rowBytes >= 67)
+#ifdef EASTWOOD_SIMD_X86_TARGETS
+    if (backend == simd::Backend::avx512 && rowBytes >= 67)
         return flatTail64(end, aboveEnd);
-    if ((backend == pcm::Backend::avx2 || backend == pcm::Backend::avx512) &&
+    if ((backend == simd::Backend::avx2 || backend == simd::Backend::avx512) &&
         rowBytes >= 35)
         return flatTail32(end, aboveEnd);
 #endif
 #ifdef EASTWOOD_PCM_STD_SIMD
     using V = std::simd::vec<uint8_t>;
     constexpr int count = V::size();
-    if (backend == pcm::Backend::standard && count >= 3 && rowBytes >= count + 3) {
+    if (backend == simd::Backend::standard && count >= 3 && rowBytes >= count + 3) {
         const auto load = [](const uint8_t* p) {
             return std::simd::unchecked_load<V>(std::span(p - V::size(), V::size()));
         };
@@ -68,7 +73,7 @@ static inline int flatTail(const uint8_t* end, const uint8_t* aboveEnd,
             return count / 3;
     }
 #endif
-#if !defined(EASTWOOD_PCM_X86_TARGETS) && !defined(EASTWOOD_PCM_STD_SIMD)
+#if !defined(EASTWOOD_SIMD_X86_TARGETS) && !defined(EASTWOOD_PCM_STD_SIMD)
     (void)backend;
 #endif
     return 1;
