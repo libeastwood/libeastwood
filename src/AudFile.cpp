@@ -1,4 +1,5 @@
 #include "eastwood/AudFile.h"
+#include "AudKernels.h"
 
 #include <algorithm>
 #include <array>
@@ -29,30 +30,6 @@ void readRecord(std::istream& input, std::array<unsigned char, size>& bytes)
         throw Exception(LOG_ERROR, "AudFile", "Incomplete AUD header or chunk");
 }
 
-struct ImaState {
-    int predictor = 0;
-    int index = 0;
-
-    uint16_t next(unsigned code)
-    {
-        constexpr std::array steps{
-            7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37,
-            41, 45, 50, 55, 60, 66, 73, 80, 88, 97, 107, 118, 130, 143, 157, 173,
-            190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658,
-            724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066,
-            2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894,
-            6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899, 15289,
-            16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767,
-        };
-        constexpr int adjustments[]{-1, -1, -1, -1, 2, 4, 6, 8};
-        const auto magnitude = static_cast<int>(code & 7);
-        const auto delta = ((2 * magnitude + 1) * steps[index]) >> 3;
-        predictor = std::clamp(predictor + ((code & 8) ? -delta : delta), -32768, 32767);
-        index = std::clamp(index + adjustments[magnitude], 0, 88);
-        return static_cast<uint16_t>(predictor);
-    }
-};
-
 // SND1 starts each chunk at PCM midpoint; equal lengths mean raw PCM.
 void decodeSnd1(std::span<const uint8_t> input, std::span<uint8_t> output)
 {
@@ -61,7 +38,6 @@ void decodeSnd1(std::span<const uint8_t> input, std::span<uint8_t> output)
         return;
     }
 
-    constexpr std::array delta4{-9, -8, -6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 8};
     int sample = 128;
     const auto emitDelta = [&](int delta, uint8_t& dest) {
         sample = std::clamp(sample + delta, 0, 255);
@@ -83,15 +59,8 @@ void decodeSnd1(std::span<const uint8_t> input, std::span<uint8_t> output)
         input = input.subspan(consumed);
         output = output.subspan(produced);
         if (mode < 2) {
-            const unsigned width = mode == 0 ? 2 : 4;
-            const unsigned mask = (1u << width) - 1;
-            std::size_t pos = 0;
-            for (const auto byte : source) {
-                for (unsigned shift = 0; shift < 8; shift += width) {
-                    const auto code = (byte >> shift) & mask;
-                    emitDelta(mode == 0 ? static_cast<int>(code) - 2 : delta4[code], dest[pos++]);
-                }
-            }
+            sample=mode==0?aud::decodeDelta<2>(source.data(),source.size(),dest.data(),sample):
+                           aud::decodeDelta<4>(source.data(),source.size(),dest.data(),sample);
         } else if (single) {
             // The mode bit is separate from the signed five-bit delta.
             const int bits = command & 0x1f;
@@ -129,7 +98,7 @@ AudFile::AudFile(std::istream& input) : _frequency(0), _channels(0), _sampleBits
 
     // Keep one state per channel across chunks. A compressed byte holds
     // two consecutive samples of one channel, low nibble first.
-    std::array<ImaState, 2> state;
+    std::array<aud::ImaState, 2> state;
     std::vector<uint8_t> packed;
     while (remaining) {
         std::array<unsigned char, 8> chunk;
@@ -154,15 +123,9 @@ AudFile::AudFile(std::istream& input) : _frequency(0), _channels(0), _sampleBits
             decodeSnd1(packed, std::span(_pcm).subspan(start));
             continue;
         }
-        for (std::size_t pos = 0; pos < packed.size(); pos += _channels) {
-            for (unsigned shift : {0, 4}) {
-                for (uint8_t channel = 0; channel < _channels; ++channel) {
-                    const auto sample = state[channel].next((packed[pos + channel] >> shift) & 15);
-                    _pcm.push_back(static_cast<uint8_t>(sample & 0xff));
-                    _pcm.push_back(static_cast<uint8_t>(sample >> 8));
-                }
-            }
-        }
+        const auto start = _pcm.size();
+        _pcm.resize(start + unpackedBytes);
+        aud::decodeIma(packed.data(),packed.size(),_pcm.data()+start,state,_channels);
     }
     if (_pcm.size() != decodedBytes)
         throw Exception(LOG_ERROR, "AudFile", "AUD decoded size does not match header");

@@ -351,3 +351,22 @@ if(LIBEASTWOOD_USE_CPUINFO)
   target_link_libraries(eastwood-indexed-scale-simd-test PRIVATE PkgConfig::DRAKX_CPUINFO)
 endif()
 add_test(NAME indexed-scale-simd-bitexact COMMAND eastwood-indexed-scale-simd-test)
+
+# AUD delta scan and state transitions: bit-exact kernel checks and optional --bench.
+add_executable(eastwood-aud-kernels-test aud_kernels_test.cpp)
+if(EASTWOOD_HAS_STD_SIMD)
+  target_compile_definitions(eastwood-aud-kernels-test PRIVATE EASTWOOD_PCM_STD_SIMD=1)
+endif()
+if(LIBEASTWOOD_USE_CPUINFO)
+  target_compile_definitions(eastwood-aud-kernels-test PRIVATE ${LIBEASTWOOD_CPUINFO_DEFINITIONS})
+  target_link_libraries(eastwood-aud-kernels-test PRIVATE PkgConfig::DRAKX_CPUINFO)
+endif()
+add_test(NAME aud-kernels-bitexact COMMAND eastwood-aud-kernels-test)
+
+# Experimental channel-major OPL synthesis/mixing. Not linked to the
+# library or used for dispatch; run manually to compare against FMOPL.
+if(LIBEASTWOOD_BUILD_BENCHMARKS AND UNIX AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+  add_executable(eastwood-opl-simd-experiment opl_simd_experiment.c)
+  target_include_directories(eastwood-opl-simd-experiment PRIVATE "${LIBEASTWOOD_SOURCE_DIR}/include")
+  target_link_libraries(eastwood-opl-simd-experiment PRIVATE m)
+endif()
