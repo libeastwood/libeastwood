@@ -210,7 +210,46 @@ static void renderAvx2Only(FM_OPL *chip,INT16 *buffer,int length)
     opl_backend_limit_test=2;
 }
 
-static void renderPrevious(FM_OPL *chip,INT16 *buffer,int length)
+/* Cover all low-byte noise table entries, phase boundaries, and
+ * feedback changes across a vector block followed by a scalar tail. */
+static int drumParity(void)
+{
+    const int rates[] = { 44100, 48000, 96000, 8000 };
+    for (unsigned r = 0; r < sizeof rates / sizeof rates[0]; ++r) {
+        FM_OPL *x = OPLCreate(OPL_TYPE_YM3812,3579545,rates[r]);
+        FM_OPL *y = OPLCreate(OPL_TYPE_YM3812,3579545,rates[r]);
+        if (!x || !y) return 0;
+        patch(x,0,87);
+        patch(y,0,87);
+        int ok = 1;
+        for (unsigned k = 0; k < 256 && ok; ++k) {
+            FM_OPL *chips[] = {x,y};
+            for (int j = 0; j < 2; ++j) {
+                FM_OPL *chip = chips[j];
+                OPLState *state = (OPLState *)chip;
+                writeReg(chip,0xbd,0xe0);
+                writeReg(chip,0xbd,0xff);
+                writeReg(chip,0xc6,k & 15);
+                state->noise = 0x512300u | k;
+                state->noise_phase = (k & 1) ? (unsigned)rates[r] * 72u - 1u : 0u;
+                chip->P_CH[6].op1_out[0] = 1234;
+                chip->P_CH[6].op1_out[1] = -321;
+            }
+            INT16 a[79], b[79];
+            const int n = 64 + (k & 15);
+            referenceRender(x,a,n);
+            YM3812UpdateOne(y,b,n);
+            ok = !memcmp(a,b,n*sizeof(*a)) && sameState(x,y);
+            if (!ok) fprintf(stderr,"drum mismatch rate=%d seed=%u\n",rates[r],k);
+        }
+        OPLDestroy(x);
+        OPLDestroy(y);
+        if (!ok) return 0;
+    }
+    return 1;
+}
+
+static void renderWithoutRhythmSimd(FM_OPL *chip,INT16 *buffer,int length)
 {
     opl_rhythm_test=0;
     YM3812UpdateOne(chip,buffer,length);
@@ -349,7 +388,7 @@ int main(int argc,char** argv)
     puts("OPL selected-renderer parity passed");
 #ifdef EASTWOOD_OPL_AVX2
     if(eastwood_opl_avx512_available()) {
-        if(!maskEdgeParity() || !mixedEdgeParity() || !opl_extended_calls_test || !opl_rhythm_calls_test ||
+        if(!drumParity() || !maskEdgeParity() || !mixedEdgeParity() || !opl_extended_calls_test || !opl_rhythm_calls_test ||
            !opl_feedback_blocks_test || !opl_lfo_blocks_test || !opl_avx512_calls_test || !opl_dynamic_blocks_test ||
            !opl_transition_blocks_test || !opl_partial_masks_test) {
             fprintf(stderr,"AVX512 coverage failure: calls=%u dynamic=%u transition=%u partial=%u\n",
@@ -388,8 +427,8 @@ int main(int argc,char** argv)
                     printf("OPL %s %d voices n=%d scalar/selected %.2f/%.2f ns (%.2fx)",
                         seed==7?"mixed":seed==23?"stable":seed==39?"dynamic":seed==55?"LFO":seed==71?"feedback/LFO":seed==87?"drums+FB":"drums",voices,n,a,b,a/b);
 #ifdef EASTWOOD_OPL_AVX2
-                    double v=median(renderPrevious,voices,n,seed);
-                    printf(" previous dispatch %.2f ns (%.2fx)",v,v/b);
+                    double v=median(renderWithoutRhythmSimd,voices,n,seed);
+                    printf(" without rhythm SIMD %.2f ns (%.2fx)",v,v/b);
 #endif
                     putchar('\n');
                 }
