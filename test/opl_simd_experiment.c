@@ -405,8 +405,9 @@ int main(int argc,char** argv)
 {
 #if defined(EASTWOOD_OPL_AVX2) && !defined(EASTWOOD_OPL_EXPERIMENTAL_BASS_FEEDBACK)
     if(argc==2 && !strcmp(argv[1],"--bench-bass")) {
+        opl_pair_bass_test=1;
         if(!eastwood_opl_avx512_available() || !drumParity()) return 1;
-        if(!opl_silent_bass_test)return 1;
+        if(!opl_silent_bass_test || !opl_audible_bass_test)return 1;
         for(unsigned seed=87;seed<=91;seed+=2)
         for(int voices=0;voices<=6;voices+=3)
             for(int n=64;n<=256;n*=4) {
@@ -414,15 +415,17 @@ int main(int argc,char** argv)
                 for(int i=0;i<9;++i) {
                     double times[2];
                     for(int j=0;j<2;++j) {
-                        opl_serial_bass_test=(i+j)&1;
-                        times[opl_serial_bass_test]=measure(YM3812UpdateOne,voices,n,seed);
+                        const int baseline=(i+j)&1;
+                        opl_serial_bass_test=baseline && seed==91;
+                        opl_pair_bass_test=!baseline;
+                        times[baseline]=measure(YM3812UpdateOne,voices,n,seed);
                     }
                     ratio[i]=times[1]/times[0];
                     for(int j=i;j>0 && ratio[j]<ratio[j-1];--j) {
                         double tmp=ratio[j];ratio[j]=ratio[j-1];ratio[j-1]=tmp;
                     }
                 }
-                printf("Bass %s voices=%d n=%d serial/new median %.3fx (quartiles %.3f %.3f)\n",
+                printf("Bass %s voices=%d n=%d baseline/candidate median %.3fx (quartiles %.3f %.3f)\n",
                        seed==91?"silent-mod":seed==89?"sustain":"attack",voices,n,ratio[4],ratio[2],ratio[6]);
                 fflush(stdout);
             }
@@ -433,6 +436,11 @@ int main(int argc,char** argv)
     puts("OPL selected-renderer parity passed");
 #ifdef EASTWOOD_OPL_AVX2
     if(eastwood_opl_avx512_available()) {
+#ifndef EASTWOOD_OPL_EXPERIMENTAL_BASS_FEEDBACK
+        opl_pair_bass_test=1;
+        if(!drumParity() || !opl_audible_bass_test)return 1;
+        opl_pair_bass_test=0;
+#endif
         if(!drumParity() || !maskEdgeParity() || !mixedEdgeParity() || !opl_extended_calls_test || !opl_rhythm_calls_test ||
            !opl_feedback_blocks_test || !opl_lfo_blocks_test || !opl_avx512_calls_test || !opl_dynamic_blocks_test ||
            !opl_transition_blocks_test || !opl_partial_masks_test) {

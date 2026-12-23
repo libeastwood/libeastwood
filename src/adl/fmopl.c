@@ -1089,6 +1089,10 @@ static unsigned opl_rhythm_calls_test;
 static int opl_rhythm_test = 1;
 static int opl_serial_bass_test;
 static unsigned opl_silent_bass_test;
+#ifndef EASTWOOD_OPL_EXPERIMENTAL_BASS_FEEDBACK
+static unsigned opl_audible_bass_test;
+static int opl_pair_bass_test;
+#endif
 static int opl_backend_limit_test = 2; /* 0 scalar, 1 AVX2, 2 best available */
 #endif
 
@@ -1405,6 +1409,43 @@ static __m512i render_drums_avx512(FM_OPL *chip, __m512i amps, __m512i vibes, __
             const __m512i car = operator_avx512(&bd->SLOT[1], _mm512_setzero_si512(),
                 steps, &audible, 1, amps, vibes, uniform_amp, uniform_vib);
             bass = _mm512_slli_epi32(car, 1);
+#ifdef EASTWOOD_OPL_TEST_HOOK
+        /* Benchmark candidate only: pair scheduling can regress on
+         * sparse mixes. Keep production feedback on the scalar path. */
+        } else if (opl_pair_bass_test && !m->evs && m->evc < m->eve &&
+                   !bd->SLOT[1].evs && bd->SLOT[1].evc < bd->SLOT[1].eve &&
+                   uniform_amp >= 0 && uniform_vib >= 0 &&
+                   m->TLL + ENV_CURVE[m->evc >> ENV_BITS] + (m->ams ? uniform_amp : 0) < EG_ENT - 1 &&
+                   bd->SLOT[1].TLL + ENV_CURVE[bd->SLOT[1].evc >> ENV_BITS] +
+                       (bd->SLOT[1].ams ? uniform_amp : 0) < EG_ENT - 1) {
+            ++opl_audible_bass_test;
+            /* Both operators stay audible. Process pairs so the first
+             * carrier lookup can overlap the next feedback lookup. */
+            OPL_SLOT *c = &bd->SLOT[1];
+            const int em = m->TLL + ENV_CURVE[m->evc >> ENV_BITS] + (m->ams ? uniform_amp : 0);
+            const int ec = c->TLL + ENV_CURVE[c->evc >> ENV_BITS] + (c->ams ? uniform_amp : 0);
+            const UINT32 dm = m->vib ? m->Incr * uniform_vib / VIB_RATE : m->Incr;
+            const UINT32 dc = c->vib ? c->Incr * uniform_vib / VIB_RATE : c->Incr;
+            UINT32 pm = m->Cnt, pc = c->Cnt;
+            INT32 x = bd->op1_out[0], y = bd->op1_out[1];
+            const unsigned shift = bd->FB;
+            _Alignas(64) INT32 samples[16];
+            for (int j = 0; j < 16; j += 2) {
+                pm += dm;
+                y = m->wavetable[((pm + ((x + y) >> shift)) >> (FREQ_BITS - 11)) & (SIN_ENT - 1)][em];
+                pm += dm;
+                x = m->wavetable[((pm + ((x + y) >> shift)) >> (FREQ_BITS - 11)) & (SIN_ENT - 1)][em];
+                pc += dc;
+                samples[j] = 2 * c->wavetable[((pc + y) >> (FREQ_BITS - 11)) & (SIN_ENT - 1)][ec];
+                pc += dc;
+                samples[j+1] = 2 * c->wavetable[((pc + x) >> (FREQ_BITS - 11)) & (SIN_ENT - 1)][ec];
+            }
+            bd->SLOT[0].Cnt = pm;
+            c->Cnt = pc;
+            bd->op1_out[0] = feedback2 = x;
+            bd->op1_out[1] = y;
+            bass = _mm512_loadu_si512(samples);
+#endif
         } else {
             _Alignas(64) INT32 samples[16];
             _Alignas(64) INT32 a[16], v[16];
