@@ -1,4 +1,5 @@
 #include <eastwood/Decode.h>
+#include <eastwood/Exception.h>
 #include <eastwood/GraphicsCompression.h>
 #include <eastwood/ShpFile.h>
 #include <eastwood/WsaFile.h>
@@ -98,6 +99,60 @@ bool matchesFormat40()
         return true;
     }
     return false;
+}
+
+bool matchesWideFormat40()
+{
+    for (const std::size_t n : {511u,512u,513u,1024u,16383u}) {
+        std::vector<uint8_t> data(2*n+10,0x6a), expected=data;
+        std::vector<uint8_t> delta;
+        const auto command = [&](unsigned word) {
+            delta.push_back(0x80);
+            delta.push_back(static_cast<uint8_t>(word));
+            delta.push_back(static_cast<uint8_t>(word>>8));
+        };
+        delta.push_back(0x83); // skip three bytes
+        command(0xc000u | static_cast<unsigned>(n));
+        delta.push_back(0xbc);
+        command(0x8000u | static_cast<unsigned>(n));
+        for (std::size_t i=0;i<n;++i) {
+            delta.push_back(static_cast<uint8_t>(i*37));
+            expected[3+i] ^= 0xbc;
+            expected[3+n+i] ^= delta.back();
+        }
+        command(0);
+        if (CompressionDecoder::decode40(delta,data)!=2*n+3 || data!=expected)
+            return false;
+        auto invalid=delta;
+        invalid.resize(6+n/2); // incomplete extended literal command
+        try {
+            CompressionDecoder::decode40(invalid,data);
+            return false;
+        } catch (const eastwood::Exception&) {}
+    }
+    return true;
+}
+
+bool matchesWideFormat80()
+{
+    for (const std::size_t period : {2u,4u,8u,16u,32u}) {
+        for (const std::size_t n : {127u,128u,513u,2048u,2049u,65535u}) {
+            std::vector<uint8_t> encoded{static_cast<uint8_t>(0x80|period)};
+            for (std::size_t i=0;i<period;++i)
+                encoded.push_back(static_cast<uint8_t>(i*37+1));
+            encoded.insert(encoded.end(),{0xff,static_cast<uint8_t>(n),
+                static_cast<uint8_t>(n>>8),0,0,0x80});
+            std::vector<uint8_t> output(n+period+8,0x5a);
+            std::istringstream stream(asString(encoded),std::ios::binary);
+            if (CompressionDecoder::decode80Size(stream,std::span(output).subspan(3,n+period),
+                                                  encoded.size())!=n+period)
+                return false;
+            for (std::size_t i=0;i<n+period;++i)
+                if (output[i+3]!=encoded[1+i%period]) return false;
+            if (output[2]!=0x5a || output[n+period+3]!=0x5a) return false;
+        }
+    }
+    return true;
 }
 
 bool matchesGeneratedWsa()
@@ -213,7 +268,7 @@ bool matchesFormat80()
 
 int main()
 {
-    if (!matchesFormat2() || !matchesFormat40() || !matchesFormat80() || !copiesLongFormat80Pattern() || !matchesFormat80Backrefs() || !matchesGeneratedWsa()) {
+    if (!matchesFormat2() || !matchesFormat40() || !matchesFormat80() || !copiesLongFormat80Pattern() || !matchesFormat80Backrefs() || !matchesGeneratedWsa() || !matchesWideFormat40() || !matchesWideFormat80()) {
         std::cerr << "Graphics compression did not round-trip\n";
         return 1;
     }
