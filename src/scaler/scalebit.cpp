@@ -42,14 +42,16 @@ void scale(Scaler mode, uint8_t* dst, uint16_t dstPitch, const uint8_t* src,
         return;
 
 #ifdef EASTWOOD_SIMD_X86_TARGETS
-    // Indexed images can use wider unaligned row kernels. Other pixel
-    // formats and scale modes retain the pinned upstream implementation.
-    if (bpp == 1) {
-        if (mode == Scale2X && indexed_scale::tryBitmap<2>(dst, dstPitch, src, srcPitch, width, height))
-            return;
-        if (mode == Scale3X && indexed_scale::tryBitmap<3>(dst, dstPitch, src, srcPitch, width, height))
-            return;
-    }
+    // Wide unaligned row kernels for all supported pixel sizes.
+    const auto accelerated=[&]<unsigned Bytes>() {
+        if (mode == Scale2X) return indexed_scale::tryBitmap<2,Bytes>(dst, dstPitch, src, srcPitch, width, height);
+        if (mode == Scale3X) return indexed_scale::tryBitmap<3,Bytes>(dst, dstPitch, src, srcPitch, width, height);
+        return false;
+    };
+    if ((bpp == 1 && accelerated.template operator()<1>()) ||
+        (bpp == 2 && accelerated.template operator()<2>()) ||
+        (bpp == 4 && accelerated.template operator()<4>()))
+        return;
 #endif
 
     unsigned options = 0;
