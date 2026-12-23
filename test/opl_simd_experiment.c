@@ -133,7 +133,7 @@ static void patch(FM_OPL* chip,int voices,unsigned seed)
             writeReg(chip,0x80+s,seed>=32?0x48+((seed+c)&3):seed>=16?0x17:0x37+((seed+c)&3));
             writeReg(chip,0xe0+s,(seed+c+i)&3);
         }
-        writeReg(chip,0xc0+c,seed>=16 && seed<64?(seed+c)&1:(seed+c*3)&15);
+        writeReg(chip,0xc0+c,seed>=16 && (seed<64 || seed==88)?(seed+c)&1:(seed+c*3)&15);
         writeReg(chip,0xa0+c,0xa0+c*9);
         writeReg(chip,0xb0+c,(c<voices?0x20:0)|0x0e);
     }
@@ -184,7 +184,7 @@ static int parity(Render fn)
             for(unsigned k=0;k<90;++k) {
                 int n=sizes[(k+seed)%(sizeof sizes/sizeof sizes[0])];
                 if(k==30 || k==60) {
-                    unsigned value=k==30?0x3f:0;
+                    unsigned value=k==30?(0x20 | (seed&31) | ((seed&3)<<6)):0;
                     writeReg(x,0xbd,value);writeReg(y,0xbd,value);
                 }
                 if(k%13==0) {
@@ -212,9 +212,9 @@ static void renderAvx2Only(FM_OPL *chip,INT16 *buffer,int length)
 
 static void renderPrevious(FM_OPL *chip,INT16 *buffer,int length)
 {
-    opl_extended_test=0;
+    opl_rhythm_test=0;
     YM3812UpdateOne(chip,buffer,length);
-    opl_extended_test=1;
+    opl_rhythm_test=1;
 }
 
 static void renderScalarOnly(FM_OPL *chip,INT16 *buffer,int length)
@@ -308,6 +308,7 @@ static double measure(Render fn,int voices,int size,unsigned seed)
     FM_OPL* chip=OPLCreate(OPL_TYPE_YM3812,3579545,48000);
     if(!chip)exit(1);
     patch(chip,voices,seed);
+    if(seed>=80) writeReg(chip,0xbd,0xff);
 #ifdef OPL_EXPERIMENT_AVX2
     initWaveOffsets();
 #endif
@@ -348,7 +349,7 @@ int main(int argc,char** argv)
     puts("OPL selected-renderer parity passed");
 #ifdef EASTWOOD_OPL_AVX2
     if(eastwood_opl_avx512_available()) {
-        if(!maskEdgeParity() || !mixedEdgeParity() || !opl_extended_calls_test ||
+        if(!maskEdgeParity() || !mixedEdgeParity() || !opl_extended_calls_test || !opl_rhythm_calls_test ||
            !opl_feedback_blocks_test || !opl_lfo_blocks_test || !opl_avx512_calls_test || !opl_dynamic_blocks_test ||
            !opl_transition_blocks_test || !opl_partial_masks_test) {
             fprintf(stderr,"AVX512 coverage failure: calls=%u dynamic=%u transition=%u partial=%u\n",
@@ -378,14 +379,14 @@ int main(int argc,char** argv)
     }
 #endif
     if(argc>1 && !strcmp(argv[1],"--bench")) {
-        const unsigned seeds[]={7,23,39,55,71};
+        const unsigned seeds[]={7,23,39,55,71,87,88};
         for(unsigned j=0;j<sizeof seeds/sizeof seeds[0];++j)
-            for(int voices=3;voices<=9;voices+=3)
+            for(int voices=seeds[j]>=80?0:3;voices<=(seeds[j]>=80?6:9);voices+=3)
                 for(int n=64;n<=512;n*=4) {
                     unsigned seed=seeds[j];
                     double a=median(referenceRender,voices,n,seed),b=median(YM3812UpdateOne,voices,n,seed);
                     printf("OPL %s %d voices n=%d scalar/selected %.2f/%.2f ns (%.2fx)",
-                        seed==7?"mixed":seed==23?"stable":seed==39?"dynamic":seed==55?"LFO":"feedback/LFO",voices,n,a,b,a/b);
+                        seed==7?"mixed":seed==23?"stable":seed==39?"dynamic":seed==55?"LFO":seed==71?"feedback/LFO":seed==87?"drums+FB":"drums",voices,n,a,b,a/b);
 #ifdef EASTWOOD_OPL_AVX2
                     double v=median(renderPrevious,voices,n,seed);
                     printf(" previous dispatch %.2f ns (%.2fx)",v,v/b);
