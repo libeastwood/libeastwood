@@ -23,6 +23,7 @@ SET( LIBEASTWOOD_HEADERS
   eastwood/InstallShieldFile.h
   eastwood/IsoFile.h
   eastwood/IffFile.h
+  eastwood/DuneMapSeed.h
   eastwood/IniFile.h
   eastwood/IOStream.h
   eastwood/IStream.h

@@ -151,12 +151,6 @@ ADD_SUBDIRECTORY( python )
 ENDIF(LIBEASTWOOD_BUILD_PYTHON)
 
 
-# Separate GPL-2.0-or-later Dune map generator add-on; not linked into LGPL core.
-option(LIBEASTWOOD_BUILD_GPL_DUNEMAP "Build separately GPL-licensed Dune II map add-on" OFF)
-if(LIBEASTWOOD_BUILD_GPL_DUNEMAP)
-  add_subdirectory(extras/dune-map)
-endif()
-
 # Small standalone API examples for library consumers. Default OFF.
 option(LIBEASTWOOD_BUILD_EXAMPLES "Build C++ consumer examples" OFF)
 if(LIBEASTWOOD_BUILD_EXAMPLES)

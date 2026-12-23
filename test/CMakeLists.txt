@@ -286,3 +286,7 @@ add_executable(eastwood-emc-vm-test emc_vm_test.cpp)
 target_link_libraries(eastwood-emc-vm-test PRIVATE eastwood)
 add_test(NAME emc-bytecode-interpreter COMMAND eastwood-emc-vm-test)
 set_tests_properties(emc-bytecode-interpreter xmidi-opl-rendering opl-instrument-rhythm PROPERTIES TIMEOUT 30)
+
+add_executable(eastwood-dunemap-test dune_map_test.cpp)
+target_link_libraries(eastwood-dunemap-test PRIVATE eastwood Threads::Threads)
+add_test(NAME dune-map-seed-parity COMMAND eastwood-dunemap-test)
