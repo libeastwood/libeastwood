@@ -1,5 +1,6 @@
 /* Standalone reference, sparse-render regression and experimental AVX2
- * stable-envelope synthesis. Not linked into the library.
+ * stable-envelope synthesis, AVX-512 transition and mask regression.
+ * Not linked into the library.
  * gcc -O3 -std=gnu23 -Iinclude test/opl_simd_experiment.c -lm -o opl-simd-experiment
  */
 #define EASTWOOD_OPL_TEST_HOOK 1
@@ -128,8 +129,8 @@ static void patch(FM_OPL* chip,int voices,unsigned seed)
             const int s=slot+3*i;
             writeReg(chip,0x20+s,seed>=16?0x21:0x21|((seed+c+i)&3)*0x40);
             writeReg(chip,0x40+s,(seed+c*3+i*2)&15);
-            writeReg(chip,0x60+s,seed>=16?0xff:0xf2+((seed+c)&3));
-            writeReg(chip,0x80+s,seed>=16?0x17:0x37+((seed+c)&3));
+            writeReg(chip,0x60+s,seed>=32?0x84+((seed+c)&3):seed>=16?0xff:0xf2+((seed+c)&3));
+            writeReg(chip,0x80+s,seed>=32?0x48+((seed+c)&3):seed>=16?0x17:0x37+((seed+c)&3));
             writeReg(chip,0xe0+s,(seed+c+i)&3);
         }
         writeReg(chip,0xc0+c,seed>=16?(seed+c)&1:(seed+c*3)&15);
@@ -156,10 +157,10 @@ static int sameState(const FM_OPL* a,const FM_OPL* b)
 static int parity(Render fn)
 {
     static const int rates[]={8000,16000,44100,48000,96000};
-    static const int sizes[]={1,2,7,8,9,15,16,17,63,64,65,128,511,512,513};
+    static const int sizes[]={1,2,7,8,9,15,16,17,31,32,33,63,64,65,79,127,128,129,511,512,513};
     INT16 a[515],b[515];
     for(unsigned r=0;r<sizeof rates/sizeof rates[0];++r)
-        for(unsigned seed=0;seed<32;++seed) {
+        for(unsigned seed=0;seed<48;++seed) {
             FM_OPL *x=OPLCreate(OPL_TYPE_YM3812,3579545,rates[r]),*y=OPLCreate(OPL_TYPE_YM3812,3579545,rates[r]);
             if(!x||!y)return 0;
             patch(x,seed%10,seed);patch(y,seed%10,seed);
@@ -181,7 +182,7 @@ static int parity(Render fn)
                 if(memcmp(a,b,513*sizeof(*a))||!sameState(x,y))return 0;
             }
             for(unsigned k=0;k<90;++k) {
-                int n=sizes[(k+seed)%15];
+                int n=sizes[(k+seed)%(sizeof sizes/sizeof sizes[0])];
                 if(k==30 || k==60) {
                     unsigned value=k==30?0x3f:0;
                     writeReg(x,0xbd,value);writeReg(y,0xbd,value);
@@ -201,6 +202,53 @@ static int parity(Render fn)
     return 1;
 }
 
+#ifdef EASTWOOD_OPL_AVX2
+static void renderAvx2Only(FM_OPL *chip,INT16 *buffer,int length)
+{
+    opl_backend_limit_test=1;
+    YM3812UpdateOne(chip,buffer,length);
+    opl_backend_limit_test=2;
+}
+
+static void renderScalarOnly(FM_OPL *chip,INT16 *buffer,int length)
+{
+    opl_backend_limit_test=0;
+    YM3812UpdateOne(chip,buffer,length);
+    opl_backend_limit_test=2;
+}
+
+/* The last modulator sample becomes silent, so exactly one zero is
+ * shifted into history, even though the rest of the 64-sample block is
+ * audible. The phase counter must advance 63 times, not 64. */
+static int maskEdgeParity(void)
+{
+    FM_OPL *x=OPLCreate(OPL_TYPE_YM3812,3579545,48000);
+    FM_OPL *y=OPLCreate(OPL_TYPE_YM3812,3579545,48000);
+    if(!x||!y)return 0;
+    INT16 a[66],b[66];
+    int ok=1;
+    for(int tail=0;tail<=1;++tail) {
+        patch(x,1,32);patch(y,1,32);
+        FM_OPL *chips[]={x,y};
+        for(int j=0;j<2;++j) {
+            OPL_CH *ch=&chips[j]->P_CH[0];
+            OPL_SLOT *slot=&ch->SLOT[0];
+            slot->TLL=100;
+            slot->evc=EG_DST+((EG_ENT-1-slot->TLL-64)<<ENV_BITS);
+            slot->eve=EG_OFF;slot->evs=1<<ENV_BITS;slot->evm=ENV_MOD_RR;
+            slot->Cnt=0xfffffff1u;
+            ch->op1_out[0]=123;ch->op1_out[1]=-456;
+        }
+        memset(a,0x5a,sizeof a);memset(b,0x5a,sizeof b);
+        referenceRender(x,a,64+tail);YM3812UpdateOne(y,b,64+tail);
+        if(memcmp(a,b,sizeof a)||!sameState(x,y)||
+           y->P_CH[0].op1_out[0]!=0||y->P_CH[0].op1_out[1]!=(tail?0:123))ok=0;
+    }
+    OPLDestroy(x);OPLDestroy(y);
+    return ok;
+}
+#endif
+
 static double measure(Render fn,int voices,int size,unsigned seed)
 {
     INT16 buffer[512];
@@ -210,11 +258,21 @@ static double measure(Render fn,int voices,int size,unsigned seed)
 #ifdef OPL_EXPERIMENT_AVX2
     initWaveOffsets();
 #endif
+    OPL_CH initial[9];
+    memcpy(initial,chip->P_CH,sizeof initial);
+    const INT32 initial_am=chip->amsCnt,initial_vib=chip->vibCnt;
     fn(chip,buffer,size);
     struct timespec a,b;
     const int iterations=200000/size;
     timespec_get(&a,TIME_UTC);
     for(int i=0;i<iterations;++i) {
+        /* Dynamic benchmark restores the initial note-on state every
+         * block, so it measures evolving envelopes rather than sustain.
+         * Restore overhead is identical for all implementations. */
+        if(seed>=32) {
+            memcpy(chip->P_CH,initial,sizeof initial);
+            chip->amsCnt=initial_am;chip->vibCnt=initial_vib;
+        }
         fn(chip,buffer,size);
 #if defined(__GNUC__) || defined(__clang__)
         __asm__ volatile("" ::: "memory");
@@ -236,15 +294,23 @@ int main(int argc,char** argv)
     if(!parity(YM3812UpdateOne))return 1;
     puts("OPL selected-renderer parity passed");
 #ifdef EASTWOOD_OPL_AVX2
-    if(eastwood_opl_avx2_available()) {
-        if(!opl_simd_calls_test) {
-            fputs("Production AVX2 dispatch was not exercised\n",stderr);
+    if(eastwood_opl_avx512_available()) {
+        if(!maskEdgeParity() || !opl_avx512_calls_test || !opl_dynamic_blocks_test ||
+           !opl_transition_blocks_test || !opl_partial_masks_test) {
+            fprintf(stderr,"AVX512 coverage failure: calls=%u dynamic=%u transition=%u partial=%u\n",
+                opl_avx512_calls_test,opl_dynamic_blocks_test,opl_transition_blocks_test,opl_partial_masks_test);
             return 1;
         }
-        printf("OPL production AVX2 dispatch exercised (%u calls)\n",opl_simd_calls_test);
-    } else {
-        puts("OPL production AVX2 unavailable; scalar path verified");
+        printf("OPL AVX512 calls=%u dynamic=%u transition=%u partial=%u\n",
+            opl_avx512_calls_test,opl_dynamic_blocks_test,opl_transition_blocks_test,opl_partial_masks_test);
     }
+    if(eastwood_opl_avx2_available()) {
+        opl_simd_calls_test=0;
+        if(!parity(renderAvx2Only) || !opl_simd_calls_test)return 1;
+        printf("OPL forced AVX2 dispatch exercised (%u calls)\n",opl_simd_calls_test);
+    }
+    if(!parity(renderScalarOnly))return 1;
+    puts("OPL forced scalar parity passed");
 #endif
 #ifdef OPL_EXPERIMENT_AVX2
     __builtin_cpu_init();
@@ -252,20 +318,21 @@ int main(int argc,char** argv)
     if(avx2) {
         stableBlocks=0;
         if(!parity(renderBlock) || !stableBlocks)return 1;
-        printf("OPL stable SIMD parity passed (%u vector operator-pair blocks)\n",stableBlocks);
+        printf("OPL experimental SIMD parity passed (%u vector operator-pair blocks)\n",stableBlocks);
     }
 #endif
     if(argc>1 && !strcmp(argv[1],"--bench")) {
-        for(unsigned seed=7;seed<=23;seed+=16)
-            for(int voices=0;voices<=9;voices+=3)
+        const unsigned seeds[]={7,23,39};
+        for(unsigned j=0;j<sizeof seeds/sizeof seeds[0];++j)
+            for(int voices=3;voices<=9;voices+=3)
                 for(int n=64;n<=512;n*=4) {
+                    unsigned seed=seeds[j];
                     double a=median(referenceRender,voices,n,seed),b=median(YM3812UpdateOne,voices,n,seed);
-                    printf("OPL %s %d voices n=%d scalar/selected %.2f/%.2f ns (%.2fx)",seed==7?"mixed":"stable",voices,n,a,b,a/b);
-#ifdef OPL_EXPERIMENT_AVX2
-                    if(avx2) {
-                        double v=median(renderBlock,voices,n,seed);
-                        printf(" experimental %.2f ns vs selected %.2fx",v,b/v);
-                    }
+                    printf("OPL %s %d voices n=%d scalar/selected %.2f/%.2f ns (%.2fx)",
+                        seed==7?"mixed":seed==23?"stable":"dynamic",voices,n,a,b,a/b);
+#ifdef EASTWOOD_OPL_AVX2
+                    double v=median(renderAvx2Only,voices,n,seed);
+                    printf(" previous AVX2/fallback %.2f ns (%.2fx)",v,v/b);
 #endif
                     putchar('\n');
                 }

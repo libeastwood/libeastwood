@@ -49,6 +49,7 @@
 #define EASTWOOD_OPL_AVX2 1
 #include <immintrin.h>
 __attribute__((visibility("hidden"))) int eastwood_opl_avx2_available(void);
+__attribute__((visibility("hidden"))) int eastwood_opl_avx512_available(void);
 #endif
 
 #ifndef PI
@@ -1071,6 +1072,8 @@ static int finished_melodic_slot(const OPL_SLOT *slot)
 #ifdef EASTWOOD_OPL_AVX2
 #ifdef EASTWOOD_OPL_TEST_HOOK
 static unsigned opl_simd_calls_test;
+static unsigned opl_avx512_calls_test, opl_dynamic_blocks_test, opl_transition_blocks_test, opl_partial_masks_test;
+static int opl_backend_limit_test = 2; /* 0 scalar, 1 AVX2, 2 best available */
 #endif
 
 static int stable_melodic_slot(const OPL_SLOT *slot)
@@ -1128,6 +1131,142 @@ static void render_stable_channels_avx2(OPL_CH *const *active, int count, OPLSAM
         _mm_storeu_si128((__m128i *)(buf + i), pcm);
     }
 }
+/* Dynamic envelopes are independent of the waveform/phase when feedback,
+ * vibrato and amplitude modulation are disabled. Other voices retain the
+ * legacy scalar renderer. The exact envelope transition procedure is used
+ * whenever a 16-sample block crosses its current phase boundary. */
+static int dynamic_melodic_slot(const OPL_SLOT *slot)
+{
+    return !slot->ams && !slot->vib && slot->evs >= 0 &&
+           slot->evc >= 0 && slot->evc <= EG_OFF &&
+           slot->TLL >= 0 && slot->TLL <= TL_MAX;
+}
+
+__attribute__((target("avx512f,avx512bw"),always_inline))
+static inline __m512i envelope_avx512(OPL_SLOT *slot, __m512i steps)
+{
+    const int64_t end = (int64_t)slot->evc + 16 * (int64_t)slot->evs;
+    if (end < slot->eve && end <= EG_OFF) {
+#ifdef EASTWOOD_OPL_TEST_HOOK
+        ++opl_dynamic_blocks_test;
+#endif
+        const __m512i evc = _mm512_add_epi32(_mm512_set1_epi32(slot->evc),
+            _mm512_mullo_epi32(_mm512_set1_epi32(slot->evs), steps));
+        slot->evc = (INT32)end;
+        return _mm512_add_epi32(_mm512_set1_epi32(slot->TLL),
+            _mm512_i32gather_epi32(_mm512_srli_epi32(evc, ENV_BITS), ENV_CURVE, sizeof(INT32)));
+    }
+    /* Envelope transitions can change both the step and counter. Reuse
+     * the scalar state machine for these uncommon blocks, in sample order. */
+#ifdef EASTWOOD_OPL_TEST_HOOK
+    ++opl_transition_blocks_test;
+#endif
+    UINT32 env[16];
+    for (int j = 0; j < 16; ++j)
+        env[j] = OPL_CALC_SLOT(slot, 0);
+    return _mm512_loadu_si512(env);
+}
+
+__attribute__((target("avx512f,avx512bw"),always_inline))
+static inline __m512i operator_avx512(OPL_SLOT *slot, __m512i modulation,
+                                      __m512i steps, __mmask16 *audible_out)
+{
+    const __m512i zero = _mm512_setzero_si512();
+    /* Constant envelope: avoid the mask/prefix scan and indexed
+     * per-lane envelope addition. Use the scalar envelope as the base
+     * address, just as in the original AVX2 stable kernel. */
+    if (slot->evs == 0 && slot->evc < slot->eve) {
+        const int env = slot->TLL + ENV_CURVE[slot->evc >> ENV_BITS];
+        if (env >= EG_ENT - 1) {
+            *audible_out = 0;
+            return zero;
+        }
+        *audible_out = 0xffffu;
+        const __m512i phase = _mm512_add_epi32(_mm512_set1_epi32((INT32)slot->Cnt),
+            _mm512_mullo_epi32(_mm512_set1_epi32((INT32)slot->Incr), steps));
+        slot->Cnt += 16u * slot->Incr;
+        const __m512i index = _mm512_and_si512(
+            _mm512_srli_epi32(_mm512_add_epi32(phase, modulation), FREQ_BITS - 11),
+            _mm512_set1_epi32(SIN_ENT - 1));
+        const INT32 *offsets = shared_tables->wave_offsets +
+            (slot->wavetable - shared_tables->waveforms);
+        const __m512i level = _mm512_i32gather_epi32(index, offsets, sizeof(INT32));
+        return _mm512_i32gather_epi32(level, shared_tables->total_level + env, sizeof(INT32));
+    }
+    const __m512i env = envelope_avx512(slot, steps);
+    const __mmask16 audible = _mm512_cmplt_epu32_mask(env, _mm512_set1_epi32(EG_ENT - 1));
+    *audible_out = audible;
+    if (!audible)
+        return zero;
+    __m512i counts = steps;
+    unsigned advance = 16;
+    if (audible != 0xffffu) {
+#ifdef EASTWOOD_OPL_TEST_HOOK
+        ++opl_partial_masks_test;
+#endif
+        /* Phase advances only on audible lanes in the legacy emulator.
+         * Scan the mask inclusively; a silent lane never advances Cnt. */
+        const __m512i lanes = _mm512_sub_epi32(steps, _mm512_set1_epi32(1));
+        counts = _mm512_maskz_mov_epi32(audible, _mm512_set1_epi32(1));
+        counts = _mm512_add_epi32(counts, _mm512_maskz_permutexvar_epi32(0xfffe,
+            _mm512_sub_epi32(lanes, _mm512_set1_epi32(1)), counts));
+        counts = _mm512_add_epi32(counts, _mm512_maskz_permutexvar_epi32(0xfffc,
+            _mm512_sub_epi32(lanes, _mm512_set1_epi32(2)), counts));
+        counts = _mm512_add_epi32(counts, _mm512_maskz_permutexvar_epi32(0xfff0,
+            _mm512_sub_epi32(lanes, _mm512_set1_epi32(4)), counts));
+        counts = _mm512_add_epi32(counts, _mm512_maskz_permutexvar_epi32(0xff00,
+            _mm512_sub_epi32(lanes, _mm512_set1_epi32(8)), counts));
+        advance = (unsigned)__builtin_popcount((unsigned)audible);
+    }
+    const __m512i phase = _mm512_add_epi32(_mm512_set1_epi32((INT32)slot->Cnt),
+        _mm512_mullo_epi32(_mm512_set1_epi32((INT32)slot->Incr), counts));
+    slot->Cnt += advance * slot->Incr;
+    const __m512i index = _mm512_and_si512(
+        _mm512_srli_epi32(_mm512_add_epi32(phase, modulation), FREQ_BITS - 11),
+        _mm512_set1_epi32(SIN_ENT - 1));
+    const INT32 *offsets = shared_tables->wave_offsets +
+        (slot->wavetable - shared_tables->waveforms);
+    const __m512i level = _mm512_mask_i32gather_epi32(zero, audible, index, offsets, sizeof(INT32));
+    return _mm512_mask_i32gather_epi32(zero, audible,
+        _mm512_add_epi32(level, env), shared_tables->total_level, sizeof(INT32));
+}
+
+__attribute__((target("avx512f,avx512bw"),always_inline))
+static inline INT32 last_avx512(__m512i v)
+{
+    return _mm_extract_epi32(_mm512_extracti32x4_epi32(v, 3), 3);
+}
+
+__attribute__((target("avx512f,avx512bw"),noinline))
+static void render_channels_avx512(OPL_CH *const *active, int count, OPLSAMPLE *buf, int length)
+{
+    const __m512i zero = _mm512_setzero_si512();
+    const __m512i steps = _mm512_setr_epi32(1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16);
+    for (int i = 0; i < length; i += 16) {
+        __m512i sum = zero;
+        for (int c = 0; c < count; ++c) {
+            OPL_CH *ch = active[c];
+            __mmask16 audible, car_audible;
+            const __m512i mod = operator_avx512(&ch->SLOT[0], zero, steps, &audible);
+            /* FB=0: audible samples leave history unchanged; each silent
+             * sample shifts in one zero, regardless of its position. */
+            const unsigned silent = (unsigned)(~audible) & 0xffffu;
+            if (silent) {
+                ch->op1_out[1] = (silent & (silent - 1)) ? 0 : ch->op1_out[0];
+                ch->op1_out[0] = 0;
+            }
+            const __m512i car = operator_avx512(&ch->SLOT[1], ch->CON ? zero : mod, steps, &car_audible);
+            sum = _mm512_add_epi32(sum, ch->CON ? _mm512_add_epi32(mod, car) : car);
+            feedback2 = ch->CON ? 0 : last_avx512(mod);
+        }
+        outd[0] = last_avx512(sum);
+        sum = _mm512_max_epi32(_mm512_set1_epi32(OPL_MINOUT),
+                              _mm512_min_epi32(sum, _mm512_set1_epi32(OPL_MAXOUT)));
+        sum = _mm512_srai_epi32(sum, OPL_OUTSB);
+        _mm256_storeu_si256((__m256i *)(buf + i), _mm512_cvtsepi32_epi16(sum));
+    }
+}
+
 #endif
 
 /* ---------- update one of chip ----------- */
@@ -1163,25 +1302,43 @@ void YM3812UpdateOne(FM_OPL *OPL, INT16 *buffer, int length)
     }
     int first = 0;
 #ifdef EASTWOOD_OPL_AVX2
-    /* Only send a completely stable melodic active set to SIMD. Mixed
-     * blocks and rhythm retain their faster sample-major scalar path.
-     * The list was populated above for every length >= 64. */
+    /* A complete feedback-free melodic active set can run across time.
+     * AVX-512 handles evolving envelopes; AVX2 retains the stable-only
+     * kernel. Mixed feedback/LFO and percussion use the scalar renderer. */
     if (length >= 64 && !rythm && active_count > 0) {
-        int stable = 1;
+        int eligible = 1, stable = 1;
         for (int c = 0; c < active_count; ++c) {
             const OPL_CH *ch = active[c];
-            if (ch->FB || !stable_melodic_slot(&ch->SLOT[0]) ||
-                          !stable_melodic_slot(&ch->SLOT[1])) {
-                stable = 0;
+            if (ch->FB || !dynamic_melodic_slot(&ch->SLOT[0]) ||
+                          !dynamic_melodic_slot(&ch->SLOT[1])) {
+                eligible = stable = 0;
                 break;
             }
+            if (!stable_melodic_slot(&ch->SLOT[0]) || !stable_melodic_slot(&ch->SLOT[1]))
+                stable = 0;
         }
-        if (stable && eastwood_opl_avx2_available()) {
+        if (eligible &&
+#ifdef EASTWOOD_OPL_TEST_HOOK
+            opl_backend_limit_test >= 2 &&
+#endif
+            eastwood_opl_avx512_available()) {
+            first = length & ~15;
+#ifdef EASTWOOD_OPL_TEST_HOOK
+            ++opl_avx512_calls_test;
+#endif
+            render_channels_avx512(active, active_count, buf, first);
+        } else if (stable &&
+#ifdef EASTWOOD_OPL_TEST_HOOK
+                   opl_backend_limit_test >= 1 &&
+#endif
+                   eastwood_opl_avx2_available()) {
             first = length & ~7;
 #ifdef EASTWOOD_OPL_TEST_HOOK
             ++opl_simd_calls_test;
 #endif
             render_stable_channels_avx2(active, active_count, buf, first);
+        }
+        if (first) {
             amsCnt += (UINT32)first * (UINT32)amsIncr;
             vibCnt += (UINT32)first * (UINT32)vibIncr;
             if (active[active_count-1] != &OPL->P_CH[8])
