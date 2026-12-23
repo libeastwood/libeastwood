@@ -359,12 +359,70 @@ static int mixedEdgeParity(void)
 
 #endif
 
+#ifdef EASTWOOD_OPL_AVX2
+static void channelPatch(FM_OPL *chip, int voices)
+{
+    patch(chip,voices,23);
+    for (int k = 0; k < 9; ++k) {
+        writeReg(chip,0xc0+k,2*(1+k%7)+(k&1));
+        if (k >= voices) {
+            for (int op = 0; op < 2; ++op) {
+                OPL_SLOT *s = &chip->P_CH[k].SLOT[op];
+                s->evc = EG_OFF;
+                s->eve = EG_OFF + 1;
+                s->evs = 0;
+            }
+            continue;
+        }
+        OPL_CH *ch = &chip->P_CH[k];
+        ch->op1_out[0] = 12345+k;
+        ch->op1_out[1] = -54321+k;
+        for (int op = 0; op < 2; ++op) {
+            OPL_SLOT *s = &ch->SLOT[op];
+            s->evc = EG_DST + ((k*31+op) << ENV_BITS);
+            s->eve = EG_OFF;
+            s->evs = 0;
+            s->Cnt = 0xfffffff1u - 1234567u*k;
+        }
+    }
+}
+
+static int channelParity(int threshold)
+{
+    const int sizes[] = {64,65,127,256,513};
+    for (int n = 1; n <= 9; ++n) {
+        FM_OPL *x = OPLCreate(OPL_TYPE_YM3812,3579545,48000);
+        FM_OPL *y = OPLCreate(OPL_TYPE_YM3812,3579545,48000);
+        if (!x || !y) return 0;
+        channelPatch(x,n);
+        channelPatch(y,n);
+        INT16 a[513], b[513];
+        for (unsigned j = 0; j < sizeof sizes/sizeof sizes[0]; ++j) {
+            unsigned before = channelBlocks;
+            referenceRender(x,a,sizes[j]);
+            YM3812UpdateOne(y,b,sizes[j]);
+            if (channelBlocks != before + (n >= threshold) || !sameState(x,y) || memcmp(a,b,sizes[j]*sizeof(*a))) {
+                fprintf(stderr,"channel parity failed voices=%d length=%d blocks=%u\n",n,sizes[j],channelBlocks);
+                return 0;
+            }
+        }
+        OPLDestroy(x);
+        OPLDestroy(y);
+    }
+    return 1;
+}
+#endif
+
 static double measure(Render fn,int voices,int size,unsigned seed)
 {
     INT16 buffer[512];
     FM_OPL* chip=OPLCreate(OPL_TYPE_YM3812,3579545,48000);
     if(!chip)exit(1);
-    patch(chip,voices,seed>=89?87:seed);
+#ifdef EASTWOOD_OPL_AVX2
+    if (seed == 15) channelPatch(chip, voices);
+    else
+#endif
+        patch(chip,voices,seed>=89?87:seed);
     if(seed>=80) writeReg(chip,0xbd,0xff);
     if(seed>=89) sustainBass(chip,seed==91);
 #ifdef OPL_EXPERIMENT_AVX2
@@ -403,6 +461,26 @@ static double median(Render fn,int voices,int size,unsigned seed) {
 }
 int main(int argc,char** argv)
 {
+#ifdef EASTWOOD_OPL_AVX2
+    if (eastwood_opl_avx512_available()) {
+        if (!channelParity(channelThreshold)) return 1;
+        channelThreshold = 1;
+        if (!channelParity(channelThreshold)) return 1;
+        channelThreshold = 7;
+        printf("OPL channel parity passed (%u blocks)\n",channelBlocks);
+        if (argc == 2 && !strcmp(argv[1],"--bench-channels")) {
+            for (int n = 3; n <= 9; ++n) {
+                channelThreshold = 10;
+                double a = median(YM3812UpdateOne,n,256,15);
+                channelThreshold = 1;
+                double b = median(YM3812UpdateOne,n,256,15);
+                printf("channels=%d current/parallel %.2f/%.2f ns %.3fx\n",n,a,b,a/b);
+            }
+            return 0;
+        }
+    }
+#endif
+
 #if defined(EASTWOOD_OPL_AVX2) && !defined(EASTWOOD_OPL_EXPERIMENTAL_BASS_FEEDBACK)
     if(argc==2 && !strcmp(argv[1],"--bench-bass")) {
         opl_pair_bass_test=1;

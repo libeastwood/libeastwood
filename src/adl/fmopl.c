@@ -1534,6 +1534,98 @@ static __m512i render_drums_avx512(FM_OPL *chip, __m512i amps, __m512i vibes, __
         _mm512_slli_epi32(_mm512_add_epi32(tam, _mm512_add_epi32(hh, top)), 1));
 }
 
+/* One chip sample per iteration, one independent channel per lane.
+ * Restrict this kernel to steady, audible operators without LFO. */
+#ifdef EASTWOOD_OPL_TEST_HOOK
+static unsigned channelBlocks;
+static int channelThreshold = 7;
+#endif
+
+__attribute__((target("avx512f,avx512bw"),always_inline))
+static inline __m512i channel_lookup_avx512(__m512i phase, __m512i wave, __m512i level, __mmask16 mask)
+{
+    const __m512i index = _mm512_add_epi32(wave, _mm512_and_si512(
+        _mm512_srli_epi32(phase, FREQ_BITS - 11), _mm512_set1_epi32(SIN_ENT - 1)));
+    const __m512i offset = _mm512_mask_i32gather_epi32(_mm512_setzero_si512(),
+        mask, index, shared_tables->wave_offsets, 4);
+    return _mm512_mask_i32gather_epi32(_mm512_setzero_si512(), mask,
+        _mm512_add_epi32(offset, level), shared_tables->total_level, 4);
+}
+
+__attribute__((target("avx512f,avx512bw"),noinline))
+static void render_feedback_avx512(OPL_CH *const *active, int count, INT16 *buf, int length)
+{
+#ifdef EASTWOOD_OPL_TEST_HOOK
+    ++channelBlocks;
+#endif
+    _Alignas(64) UINT32 phase[2][16] = {0}, step[2][16] = {0};
+    _Alignas(64) INT32 wave[2][16] = {0}, env[2][16] = {0};
+    _Alignas(64) INT32 prev[16] = {0}, old[16] = {0}, shift[16] = {0};
+    __mmask16 additive = 0;
+    const __mmask16 mask = (1u << count) - 1;
+    for (int k = 0; k < count; ++k) {
+        OPL_CH *ch = active[k];
+        for (int op = 0; op < 2; ++op) {
+            OPL_SLOT *s = &ch->SLOT[op];
+            phase[op][k] = s->Cnt;
+            step[op][k] = s->Incr;
+            wave[op][k] = (INT32)(s->wavetable - shared_tables->waveforms);
+            env[op][k] = s->TLL + ENV_CURVE[s->evc >> ENV_BITS];
+        }
+        prev[k] = ch->op1_out[0];
+        old[k] = ch->op1_out[1];
+        shift[k] = ch->FB;
+        if (ch->CON) additive |= 1u << k;
+    }
+    __m512i m = _mm512_load_si512(phase[0]), c = _mm512_load_si512(phase[1]);
+    __m512i x = _mm512_load_si512(prev), y = _mm512_load_si512(old);
+    const __m512i dm = _mm512_load_si512(step[0]), dc = _mm512_load_si512(step[1]);
+    const __m512i wm = _mm512_load_si512(wave[0]), wc = _mm512_load_si512(wave[1]);
+    const __m512i em = _mm512_load_si512(env[0]), ec = _mm512_load_si512(env[1]);
+    const __m512i shifts = _mm512_load_si512(shift);
+    for (int j = 0; j < length; ++j) {
+        m = _mm512_add_epi32(m, dm);
+        c = _mm512_add_epi32(c, dc);
+        const __m512i fb = _mm512_srav_epi32(_mm512_add_epi32(x, y), shifts);
+        y = x;
+        x = channel_lookup_avx512(_mm512_add_epi32(m, fb), wm, em, mask);
+        const __m512i angle = _mm512_mask_add_epi32(c, mask & ~additive, c, x);
+        const __m512i car = channel_lookup_avx512(angle, wc, ec, mask);
+        outd[0] = _mm512_reduce_add_epi32(_mm512_mask_add_epi32(car, additive, car, x));
+        buf[j] = Limit(outd[0], OPL_MAXOUT, OPL_MINOUT) >> OPL_OUTSB;
+    }
+    _mm512_store_si512(phase[0], m);
+    _mm512_store_si512(phase[1], c);
+    _mm512_store_si512(prev, x);
+    _mm512_store_si512(old, y);
+    for (int k = 0; k < count; ++k) {
+        active[k]->SLOT[0].Cnt = phase[0][k];
+        active[k]->SLOT[1].Cnt = phase[1][k];
+        active[k]->op1_out[0] = prev[k];
+        active[k]->op1_out[1] = old[k];
+    }
+    feedback2 = active[count-1]->CON ? 0 : prev[count-1];
+}
+
+static int parallel_feedback_ready(OPL_CH *const *active, int count)
+{
+#ifdef EASTWOOD_OPL_TEST_HOOK
+    if (count < channelThreshold) return 0;
+#else
+    if (count < 7) return 0;
+#endif
+    for (int k = 0; k < count; ++k) {
+        if (!active[k]->FB) return 0;
+        for (int op = 0; op < 2; ++op) {
+            const OPL_SLOT *slot = &active[k]->SLOT[op];
+            if (!stable_melodic_slot(slot) ||
+                slot->TLL + ENV_CURVE[slot->evc >> ENV_BITS] >= EG_ENT - 1)
+                return 0;
+        }
+    }
+    return 1;
+}
+
 /* Across-time synthesis for mixed melodic channels. The first operator
  * with feedback is a recurrence, so only that operator runs in sample
  * order; the carrier and independent modulators can still use SIMD. */
@@ -1676,7 +1768,10 @@ void YM3812UpdateOne(FM_OPL *OPL, INT16 *buffer, int length)
 #ifdef EASTWOOD_OPL_TEST_HOOK
             ++opl_avx512_calls_test;
 #endif
-            if (mixed) {
+            if (mixed && !rythm && parallel_feedback_ready(active, active_count)) {
+                first = length;
+                render_feedback_avx512(active, active_count, buf, first);
+            } else if (mixed) {
 #ifdef EASTWOOD_OPL_TEST_HOOK
                 ++opl_extended_calls_test;
                 if (rythm) ++opl_rhythm_calls_test;
