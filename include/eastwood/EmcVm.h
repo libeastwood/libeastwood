@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -65,7 +66,17 @@ public:
     [[nodiscard]] uint16_t argument(std::size_t position) const;
     void resume(uint16_t result);
 
+    // Save a suspended or successfully completed session, including its program.
+    [[nodiscard]] std::vector<uint8_t> serialize() const;
+    // No bytecode is run during restore. Supply the host's budget ceiling and
+    // expected script when loading game data from outside the current process.
+    [[nodiscard]] static EmcVmSession restore(
+        std::span<const uint8_t> data,
+        std::size_t maxBudget = (std::numeric_limits<std::size_t>::max)(),
+        const EmcVm* expectedProgram = nullptr);
+
 private:
+    EmcVmSession(std::unique_ptr<EmcVm::Execution> execution, EmcVm program);
     EmcVm program_;
     std::unique_ptr<EmcVm::Execution> execution_;
 };
